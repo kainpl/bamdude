@@ -53,6 +53,10 @@ logger = logging.getLogger(__name__)
 
 #: From one try to the next.
 PAUSE = timedelta(minutes=5)
+#: A report that has not gone for so long is told of.
+_SILENT = timedelta(hours=1)
+#: How long after its report the rating of a parcel is awaited.
+_RATED_WITHIN = timedelta(days=60)
 
 # A refusal the person has to do something about; after any other the report waits and goes by itself.
 _FOR_GOOD = (
@@ -88,6 +92,33 @@ async def on_the_way(db: AsyncSession, take_id: int) -> list[DrukArmyReport]:
     """The reports of a take (its number there) that DrukArmy does not have, the oldest first."""
     query = _of(take_id).where(DrukArmyReport.state.not_in(FINISHED_REPORTS))
     return list(await db.scalars(query.execution_options(populate_existing=True)))
+
+
+def unrated():
+    """The takes (their rows) with a parcel there whose rating is still awaited."""
+    since = drukarmy_takes._now() - _RATED_WITHIN
+    return select(DrukArmyReport.take_id).where(
+        DrukArmyReport.state == "there", DrukArmyReport.quality.is_(None), DrukArmyReport.created_at >= since
+    )
+
+
+async def unsent(db: AsyncSession) -> list[tuple[int, DrukArmyReport]]:
+    """What nobody was told of yet: the reports DrukArmy refused and those that have not gone for an hour, each
+    with its take's number there. With this they are told of; the caller commits."""
+    rows = await db.execute(
+        select(DrukArmyTake.da_id, DrukArmyReport)
+        .join(DrukArmyReport, DrukArmyReport.take_id == DrukArmyTake.id)
+        .where(DrukArmyReport.state.not_in(FINISHED_REPORTS))
+        .order_by(DrukArmyReport.id)
+        .execution_options(populate_existing=True)
+    )
+    late = drukarmy_takes._now() - _SILENT
+    found = [
+        (take_id, row) for take_id, row in rows if not row.told and (row.state == "refused" or row.created_at <= late)
+    ]
+    for _, row in found:
+        await _put(db, row, told={"unsent": True})
+    return found
 
 
 async def due(db: AsyncSession) -> set[int]:
@@ -172,7 +203,7 @@ async def intend(
         db.add(row)
     elif row.state != "dropped":
         raise _changed()
-    row.created_by_id = actor.id
+    row.created_by_id, row.created_at = actor.id, drukarmy_takes._now()
     row.method, row.comment, row.unshared = data.method, _clean(data.comment), None
     row.state, row.try_after, row.reason, row.asks, row.told = "waiting", None, None, None, None
     await db.flush()
@@ -684,7 +715,7 @@ async def pressed(db: AsyncSession, report_id: int, *states: str) -> AsyncIterat
 
 def _anew(row: DrukArmyReport) -> None:
     """It may be tried now. A sending that nobody answered keeps its pause: that one may still arrive."""
-    row.state, row.try_after, row.reason, row.asks, row.told = "waiting", None, None, None, None
+    row.state, row.try_after, row.reason, row.asks = "waiting", None, None, None
 
 
 async def retry(db: AsyncSession, report_id: int) -> None:

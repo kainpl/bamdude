@@ -73,6 +73,7 @@ from backend.app.services.drukarmy_connection import _refusal, code_of, words_of
 from backend.app.services.drukarmy_quantity import Move, Sides, decide, ends, printed
 from backend.app.services.drukarmy_reading import TakeFacts
 from backend.app.services.drukarmy_restore import HELD, MARKER
+from backend.app.services.entity_codes import code_for
 from backend.app.services.order_fulfilment import lock_order
 from backend.app.services.order_line_edit import LineChanged, edit_line
 from backend.app.services.order_metrics import grouped_figures
@@ -90,6 +91,8 @@ _RETRY = 5 * 60.0
 _READINGS = 6
 #: How often the files of a take are compared with DrukArmy's.
 _FILES = timedelta(days=1)
+#: How often a take is read that only the rating of a parcel is awaited of.
+_RATINGS = timedelta(days=1)
 #: DrukArmy takes back a small take that stood still for two days, and warns after one.
 _SAID_IN_WORK_AFTER = timedelta(hours=20)
 #: A queue nobody prints is no work: it would hold somebody else's request for ever.
@@ -179,6 +182,20 @@ async def followed(db: AsyncSession, user_id: int | None = None) -> list[DrukArm
                 DrukArmyTake.id.in_(reports),
             ),
         )
+    )
+    if user_id is not None:
+        query = query.where(DrukArmyTake.user_id == user_id)
+    return list(await db.scalars(query.order_by(DrukArmyTake.da_id).execution_options(populate_existing=True)))
+
+
+async def awaited(db: AsyncSession, user_id: int | None = None) -> list[DrukArmyTake]:
+    """The takes with a parcel nobody has rated yet that were not read for a day, whatever became of their
+    orders: where the parcel is, and what the recipient made of it, is all that is still to be known."""
+    now, read_at = drukarmy_takes._now(), DrukArmyTake.read_at
+    query = select(DrukArmyTake).where(
+        DrukArmyTake.da_id.is_not(None),
+        DrukArmyTake.id.in_(drukarmy_reports.unrated()),
+        or_(read_at.is_(None), read_at <= now - _RATINGS, read_at > now),  # the clock was set back
     )
     if user_id is not None:
         query = query.where(DrukArmyTake.user_id == user_id)
@@ -559,9 +576,7 @@ async def settle(
         async with drukarmy_takes.lock_soon(take_id) if by_person else drukarmy_takes.lock(take_id):
             for left in reversed(range(_READINGS + len(await drukarmy_reports.on_the_way(db, take_id)))):
                 row, parcels = await drukarmy_takes.of_take(db, take_id), await drukarmy_reports.on_the_way(db, take_id)
-                told = await drukarmy_reports.tells_a_waybill(db, take_id)
-                wanted = row is not None and (row.project_id is not None or parcels or told or row.closing == "due")
-                if not wanted or (user := await taker(db, row)) is None:
+                if row is None or (user := await taker(db, row)) is None:
                     await db.commit()
                     return
                 try:
@@ -937,6 +952,7 @@ class SyncRuntime:
             for user_id in sorted(people):
                 if self._open() and _monotonic() >= self._due.setdefault(user_id, self._first):
                     self._after(user_id, await self._round(user_id))
+            await self._tell_unsent()
 
     async def _lines(self) -> set[int]:
         """Settle the takes whose number here has just stood still for long enough, those with a report to send,
@@ -944,6 +960,7 @@ class SyncRuntime:
         async with database.async_session() as db:
             stands = [(row, await standing(db, row)) for row in await followed(db)]
             ship = await drukarmy_reports.due(db)
+            people = {row.user_id for row in await awaited(db)}
         for take_id in _SEEN.keys() - {row.da_id for row, _ in stands}:
             del _SEEN[take_id]
         silent: set[int | None] = set()  # whose DrukArmy did not answer: their other parcels wait a minute more
@@ -958,15 +975,30 @@ class SyncRuntime:
             silent.add(row.user_id)
             if changed:
                 self._due[row.user_id] = min(self._due.get(row.user_id, self._first), _monotonic() + _RETRY)
-        return {row.user_id for row, _ in stands if row.user_id is not None}
+        return (people | {row.user_id for row, _ in stands}) - {None}
+
+    async def _tell_unsent(self) -> None:
+        """Tell of the reports that do not go, each once, when everything was tried."""
+        news = []
+        async with database.async_session() as db:
+            for take_id, row in await drukarmy_reports.unsent(db):
+                reason, take = row.reason, await drukarmy_takes.of_take(db, take_id)
+                if await taker(db, take) is None:
+                    reason = words_of(disconnected())
+                note = code_for("dispatch_note", row.issue_id)
+                facts = {"note": note, "quantity": row.quantity, "reason": reason, "asks": row.state == "asking"}
+                news.append((take_id, facts))
+            await db.commit()
+        for take_id, facts in news:
+            await drukarmy_news.tell(take_id, "unsent", **facts)
 
     async def _round(self, user_id: int) -> bool:
-        """Every followed take of a person: one request for the fifty newest, one for each that is not
-        among them. False – DrukArmy did not answer."""
+        """Every followed take of a person, and those read once a day: one request for the fifty newest, one for
+        each that is not among them. False – DrukArmy did not answer."""
         async with database.async_session() as db:
             user, numbers = None, []
-            for row in await followed(db, user_id):
-                if (found := await taker(db, row)) is not None:
+            for row in [*await followed(db, user_id), *await awaited(db, user_id)]:
+                if row.da_id not in numbers and (found := await taker(db, row)) is not None:
                     user = found
                     numbers.append(row.da_id)
             if user is None:

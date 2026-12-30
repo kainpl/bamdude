@@ -4312,13 +4312,22 @@ class NotificationService:
         return {"inbox_recipients": len(inbox_ids), "channels": len(external)}
 
     async def on_drukarmy_take(
-        self, db: AsyncSession, *, user_id: int, project_id: int, request: str, order: str, headline: str, what: str
+        self,
+        db: AsyncSession,
+        *,
+        user_id: int,
+        project_id: int | None,
+        request: str,
+        order: str,
+        headline: str,
+        what: str,
     ) -> None:
         """What became of a take from PrintArmy (``drukarmy_news`` has the words): the inbox of who took it
-        (``user_id``), and every provider and Telegram chat that turned ``drukarmy_take`` on."""
+        (``user_id``), and every provider and Telegram chat that turned ``drukarmy_take`` on. With no order any
+        more it leads to the orders, where such takes are."""
         from backend.app.api.routes.settings import get_setting
 
-        page = f"/projects/{project_id}"  # an order's page; the app has no /orders
+        page = f"/projects/{project_id}" if project_id is not None else "/projects"  # the app has no /orders
         external_url = (await get_setting(db, "external_url") or "").strip().rstrip("/")
         variables = {
             "request": request,

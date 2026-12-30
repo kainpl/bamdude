@@ -82,6 +82,13 @@
       "headline": "the connection ended",
       "what": "BamDude no longer follows what you have taken. Connect PrintArmy again in Settings."
     },
+    "unsent": {
+      "headline": "the report was not sent",
+      "what": "Dispatch note {note} of {quantity} pcs did not reach PrintArmy. {reason}",
+      "asks": "There is a report like it on the site: say whether it is this one.",
+      "waits": "PrintArmy does not have it yet, and BamDude keeps trying."
+    },
+    "no_order": "the order was deleted",
     "day": "%Y-%m-%d"
   }
 }

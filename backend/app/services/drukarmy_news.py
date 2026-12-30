@@ -16,6 +16,7 @@ from sqlalchemy import select
 from backend.app.core import database
 from backend.app.core.timezones import server_timezone
 from backend.app.i18n import current_language, t
+from backend.app.i18n.api_errors import translate_sentence
 from backend.app.models.drukarmy import DrukArmyTake
 from backend.app.models.project import Project
 from backend.app.schemas.drukarmy import DrukArmyText
@@ -24,6 +25,9 @@ from backend.app.services.notification_service import notification_service
 
 logger = logging.getLogger(__name__)
 
+#: What concerns its person with the order deleted as well.
+_OF_NO_ORDER = ("unsent", "disconnected")
+
 
 async def tell(take_id: int, what: str, **facts: Any) -> None:
     """Tell who took it, on a session of its own. Never raises: a notice is no reason to stop a reading."""
@@ -31,19 +35,21 @@ async def tell(take_id: int, what: str, **facts: Any) -> None:
         async with database.async_session() as db:
             found = await db.execute(
                 select(DrukArmyTake.user_id, DrukArmyTake.request_id, Project.id, Project.name)
-                .join(Project, Project.id == DrukArmyTake.project_id)
+                .outerjoin(Project, Project.id == DrukArmyTake.project_id)
                 .where(DrukArmyTake.da_id == take_id, DrukArmyTake.user_id.is_not(None))
             )
             if (row := found.one_or_none()) is None:
                 return
             user_id, request_id, project_id, order = row
+            if project_id is None and what not in _OF_NO_ORDER:
+                return
             headline, words = _words(what, facts)
             await notification_service.on_drukarmy_take(
                 db,
                 user_id=user_id,
                 project_id=project_id,
                 request=str(request_id),
-                order=order,
+                order=order if project_id is not None else t(current_language(), "notify_ui", "drukarmy.no_order"),
                 headline=headline,
                 what=words,
             )
@@ -67,6 +73,10 @@ def _words(what: str, facts: dict[str, Any]) -> tuple[str, str]:
             facts[name] = here(value).strftime(said("day"))
         elif isinstance(value, DrukArmyText):
             facts[name] = in_language(value, lang)
+    if what == "unsent":
+        asks, reason = facts.pop("asks"), facts["reason"]
+        waits = said("unsent.asks" if asks else "unsent.waits")
+        facts["reason"] = translate_sentence(reason, lang) if reason and not asks else waits
     if what == "rejected" and not facts["verdict"]:
         what = "rejected_plainly"
     return said(f"{what}.headline"), said(f"{what}.what", **facts)
