@@ -243,7 +243,7 @@ export function Modal({
                 header
               ) : (
                 <>
-                  {icon}
+                  {icon && <span className="shrink-0">{icon}</span>}
                   {title !== undefined && (
                     <h2 id={titleId} className="text-lg font-semibold text-white">
                       {title}

@@ -781,7 +781,7 @@ export function PlanBlock({
             count: selectedItems.reduce((sum, item) => sum + item.count, 0),
           })}</p>
           {selectedItems.length === 0 && <p>{t('orders.plan.nothingOutstanding')}</p>}
-          {(plan?.truncated || selectedLines.some((line) => line.unsatisfiable.length > 0 || line.not_sliced.length > 0))
+          {(plan?.truncated || selectedLines.some((line) => line.unsatisfiable.length > 0))
             && <p className="text-amber-700 dark:text-amber-300">{t('orders.plan.queueConfirm.incomplete')}</p>}
         </>}
         {optionsBlocked && <p role="alert">{t('orderPrintOptions.unsaved')}</p>}

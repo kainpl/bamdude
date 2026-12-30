@@ -969,6 +969,7 @@ export function AssembleProjectModal({
 
   let body;
   let footer;
+  let asks;
   if (phase === 'summary') {
     const partNames = form ? form.parts.map((part) => part.name) : [];
     body = (
@@ -1213,7 +1214,6 @@ export function AssembleProjectModal({
         </section>
 
         {issues.includes('process') && <p role="alert" className="text-sm text-red-300">{t('batchProcess.invalid')}</p>}
-        {refusedLayer && layer !== undefined && <LayerWarning issue={refusedLayer} layer={layer} onTake={takeLayer} />}
         <BatchProcessPanel revision={layersTaken} slicer={slicer.forPresets} values={form.processOverrides ?? {}} onChange={(processOverrides) => update((current) => ({ ...current, processOverrides }))} />
         {order && <AskedOfParts from={order} pattern={pattern} />}
 
@@ -1312,6 +1312,8 @@ export function AssembleProjectModal({
         </section>
       </div>
     );
+    // What holds the start back stays in sight, wherever the fields are scrolled to.
+    asks = refusedLayer && layer !== undefined && <LayerWarning issue={refusedLayer} layer={layer} onTake={takeLayer} />;
     footer = (
       <>
         <Button variant="secondary" onClick={onClose} disabled={submit.isPending}>
@@ -1337,10 +1339,11 @@ export function AssembleProjectModal({
         relayout ? <p className="px-4 pb-2 text-xs text-bambu-gray break-all">{mode.filename}</p> : undefined
       }
       alert={
-        submitError ? (
-          <p className="px-4 py-2 text-sm text-red-300" role="alert">
-            {submitError}
-          </p>
+        submitError || asks ? (
+          <div className="space-y-2 border-t border-bambu-dark-tertiary px-4 py-2">
+            {submitError && <p className="text-sm text-red-300" role="alert">{submitError}</p>}
+            {asks}
+          </div>
         ) : undefined
       }
       footer={footer}

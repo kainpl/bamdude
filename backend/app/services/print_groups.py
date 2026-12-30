@@ -1,8 +1,8 @@
 """Which parts of an order one project can hold – the rules (spec drukarmy-prepare §1–§2).
 
-Pure: ``order_print_groups`` reads the order and asks here, and so does the door that assembles. A project is printed in one filament with one set of
-process settings, so parts stand together only when the same is asked for all of them. «Not said» is a value of its
-own, and what was not understood is compared as it was written.
+Pure: ``order_print_groups`` reads the order and asks here, and so does the door that assembles. A project is printed
+in one filament with one set of process settings, so parts stand together only when the same is asked for all of them.
+«Not said» is a value of its own, and what was not understood is compared as it was written.
 """
 
 from __future__ import annotations

@@ -2645,6 +2645,15 @@ describe('PlanBlock', () => {
       ...plan, lines: [plan.lines[0], { ...plan.lines[0], line_id: 11 }],
     };
 
+    it('a project that is not sliced leaves nothing out of a plan that makes every part', async () => {
+      vi.spyOn(api, 'getOrderPlan').mockResolvedValue({ ...plan, lines: [{ ...plan.lines[0], unsatisfiable: [], not_sliced: [300] }] });
+      render(<PlanBlock order={order} canEdit queueRequest={request} onQueueRequestClose={vi.fn()} />);
+      const confirm = await screen.findByRole('dialog');
+      await waitFor(() => expect(within(confirm).getByRole('button', { name: 'Send to auto queue' })).toBeEnabled());
+      expect(confirm).toHaveTextContent('Total: 2 print runs');
+      expect(confirm).not.toHaveTextContent('does not cover every outstanding part');
+    });
+
     it('reviews the whole order, then sends both duplicate-product lines exactly once', async () => {
       vi.spyOn(api, 'getOrderPlan').mockResolvedValue(duplicatePlan);
       const send = vi.spyOn(api, 'enqueueOrderPlan').mockResolvedValue({ created: [] });

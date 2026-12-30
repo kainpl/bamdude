@@ -1290,7 +1290,10 @@ def plan_lines(
     ``outstanding`` is :func:`lacking` per counted part: what the archives still
     owe, minus what is on a printer right now, minus what somebody has already
     queued for this line. Unsliced
-    plates are reported under ``not_sliced`` and never planned; a part with
+    plates are never planned; ``not_sliced`` names the ones somebody may still
+    slice for this line: whose contents are not known, or that make a part no
+    candidate does. A project that was sliced stays in the product beside its
+    G-code and waits for nobody. A part with
     outstanding work that no candidate plate yields at all is ``unsatisfiable``
     — note that a part the iteration guard simply ran out of prints for is NOT,
     because the guard is a defence and not a verdict about the plate. That the
@@ -1319,9 +1322,6 @@ def plan_lines(
         already = queued.get(line.id) or {}
         outstanding = {pf.part_id: lacking(pf, already) for pf in parts}
         recipes = recipes_by_product.get(line.product_id) or []
-        # An unsliced plate has no filaments to match a material against, so it
-        # is listed whole — the operator slices it and it becomes a candidate.
-        not_sliced = [plate.id for plate, _file, recipe in recipes if not recipe.sliced]
         candidates = [
             row
             for row in recipes
@@ -1343,6 +1343,10 @@ def plan_lines(
         yielded: set[int] = set()
         for _plate, _file, recipe in candidates:
             yielded |= set(line_yield(recipe, counted))
+        # An unsliced plate has no filaments to match a material against — the
+        # operator slices it and it becomes a candidate.
+        raw = [(plate.id, set(line_yield(recipe, counted))) for plate, _file, recipe in recipes if not recipe.sliced]
+        not_sliced = [plate_id for plate_id, made in raw if not made or made - yielded]
         unsatisfiable = sorted(pid for pid, n in outstanding.items() if n > 0 and pid not in yielded)
         # WS-13 E1 OR5a: an unsliced plate next to a covering one is no reason — only
         # a part that NO candidate yields gets one, from the first rule that fits.

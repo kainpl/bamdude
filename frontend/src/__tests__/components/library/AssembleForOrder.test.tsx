@@ -300,7 +300,9 @@ describe('the layer and the nozzle', () => {
   it('0.3 with a 0.4 nozzle: said at once, «Take 0.28», start only after it', async () => {
     open(from(PARTS, REAL));
     await formOpen();
-    expect(await screen.findByText('X1C: a 0.4 nozzle takes a layer of up to 0.28 mm, and 0.3 is set.')).toBeInTheDocument();
+    const said = await screen.findByText('X1C: a 0.4 nozzle takes a layer of up to 0.28 mm, and 0.3 is set.');
+    // Beside the button it holds back, wherever the fields are scrolled to.
+    expect(said.closest('.overflow-y-auto')).not.toContainElement(screen.getByRole('textbox', { name: 'Name of the result' }));
     expect(start()).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Take 0.28' }));
     expect(screen.queryByText(/takes a layer of up to/)).toBeNull();

@@ -73,7 +73,7 @@ async def test_a_take_of_two_settings(bench: Bench, slices):  # noqa: F811
     assert went == ["no_plate", "no_plate", "assembled", "sliced", "assembled", "sliced"]
 
     plan = await shop.plan()
-    assert (plan.unsatisfiable, plan.surplus_after) == ([], {})
+    assert (plan.unsatisfiable, plan.surplus_after, plan.not_sliced) == ([], {}, []), "the project waits for nobody"
     assert [row.count for row in plan.rows] == [2, 2], "ten of each, five on a plate"
     assert await shop.parts() == ["body", "lid"], "no part is made of what the product knows"
 

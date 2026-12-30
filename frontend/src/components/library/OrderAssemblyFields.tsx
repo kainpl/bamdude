@@ -137,13 +137,14 @@ export function LayerWarning({ issue, layer, onTake }: { issue: LayerIssue; laye
   };
   const { offer } = issue;
   return (
-    <div className="space-y-2" role="alert">
-      {[...new Set(issue.refusing.map(told))].map((text) => (
-        <Warning key={text}>{text}</Warning>
-      ))}
-      {offer === null ? (
-        <Warning>{t('prepare.layer.none')}</Warning>
-      ) : (
+    <div className="flex flex-wrap items-center justify-between gap-2" role="alert">
+      <div className="space-y-1">
+        {[...new Set(issue.refusing.map(told))].map((text) => (
+          <Warning key={text}>{text}</Warning>
+        ))}
+        {offer === null && <Warning>{t('prepare.layer.none')}</Warning>}
+      </div>
+      {offer !== null && (
         <Button variant="secondary" size="sm" onClick={() => onTake(offer)}>
           {t('prepare.layer.take', { layer: offer })}
         </Button>

@@ -482,7 +482,7 @@ def test_not_sliced_plates_are_listed_not_planned():
     p = _part(1, 10, "a", 1)
     line = _line(100, 10, 2)
     ctx = _ctx([line], [p])
-    raw = _cand(1, 10, {1: 10}, secs=None, sliced=False)
+    raw = _cand(1, 10, {}, secs=None, sliced=False)  # what lies on it is not known before it is sliced
     ready = _cand(2, 10, {1: 1}, secs=100)
     lp = plan_lines(ctx, {line.id: _figs(line, [p], {1: 2})}, {10: [raw, ready]}, {}, None).lines[0]
     assert lp.not_sliced == [1]
@@ -701,6 +701,25 @@ def test_an_unplanned_part_says_why_one_reason_each():
     assert lp.unsatisfiable_reasons == {1: "material_mismatch", 2: "needs_slicing", 3: "no_plate"}
 
 
+def test_an_unsliced_project_is_named_only_for_what_no_sliced_plate_makes():
+    """A project assembled here and sliced stays in the product beside its G-code: it waits for nobody."""
+    a, b, zeroed = _part(1, 10, "a", 1), _part(2, 10, "b", 1), _part(3, 10, "c", 0)
+    line = _line(100, 10, 2)
+    ctx = _ctx([line], [a, b, zeroed])
+    figures = {line.id: _figs(line, [a, b], {1: 2, 2: 2})}
+    ready = _cand(1, 10, {1: 1})
+    done = _cand(2, 10, {1: 5}, secs=None, sliced=False, index=2)
+    also_b = _cand(3, 10, {1: 5, 2: 1}, secs=None, sliced=False, index=3)
+    not_ours = _cand(4, 10, {3: 1}, secs=None, sliced=False, index=4)
+    lp = plan_lines(ctx, figures, {10: [ready, done, also_b, not_ours]}, {}, None).lines[0]
+    assert lp.not_sliced == [3, 4]
+    # Nothing sliced prints in the line's material: the project may still be cut for it.
+    pla = _line(100, 10, 2, material="PLA")
+    petg = _cand(1, 10, {1: 1}, materials=("PETG",))
+    other = plan_lines(_ctx([pla], [a, b, zeroed]), figures, {10: [petg, done]}, {}, None).lines[0]
+    assert other.not_sliced == [2]
+
+
 def test_an_unsliced_alternative_beside_a_covering_plate_is_no_reason():
     p = _part(1, 10, "a", 1)
     line = _line(100, 10, 2)
@@ -709,7 +728,7 @@ def test_an_unsliced_alternative_beside_a_covering_plate_is_no_reason():
     raw = _cand(2, 10, {1: 5}, secs=None, sliced=False, index=2)
     lp = plan_lines(ctx, {line.id: _figs(line, [p], {1: 2})}, {10: [ready, raw]}, {}, None).lines[0]
     assert lp.unsatisfiable == [] and lp.unsatisfiable_reasons == {}
-    assert lp.not_sliced == [2]  # still listed for the operator — just not a reason
+    assert lp.not_sliced == []  # nothing waits for it to be sliced
 
 
 def test_a_covered_line_has_no_reason_at_all():

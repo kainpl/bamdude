@@ -66,7 +66,7 @@ beforeEach(() => {
   vi.spyOn(api, 'getUiPreferences').mockImplementation(async () => ({ currency: 'UAH', use_slicer_api: slicing, date_format: 'iso' }) as never);
   vi.spyOn(api, 'drukarmyStatus').mockResolvedValue(STATUS);
 });
-function show(files: DrukArmyOrderFile[], groups: LinePrintGroups | Error, { active = true, mine = true } = {}) {
+function show(files: DrukArmyOrderFile[], groups: LinePrintGroups | Error, { active = true, mine = true, products = [7] } = {}) {
   const block = { ...ORDER, mine, files };
   vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(block);
   vi.spyOn(api, 'drukarmyReadOrder').mockResolvedValue(block);
@@ -76,7 +76,7 @@ function show(files: DrukArmyOrderFile[], groups: LinePrintGroups | Error, { act
   render(
     <PrepareProvider projectId={12} active={active}>
       <OrderDrukarmy
-        order={makeOrder({ id: 12, status: active ? 'active' : 'completed', lines: [makeLine({ id: 10, product_id: 7, quantity: 20 })] })}
+        order={makeOrder({ id: 12, status: active ? 'active' : 'completed', lines: products.map((product_id, index) => makeLine({ id: 10 + index, product_id, quantity: 20 })) })}
         canEdit
         onOrderAction={vi.fn()}
       />
@@ -177,6 +177,18 @@ describe('the files of a request', () => {
     expect(await group(1)).toHaveTextContent('Sliced: a file you cannot see in the Library');
   });
 
+  it('a hidden project is said while it is what the group waits with, and no more once the group is sliced', async () => {
+    const hidden = groupPlate(null, { state: 'assembled' });
+    const waiting = printGroup([part(1, 'case', { state: 'assembled' })], { state: 'assembled', plates: [hidden] });
+    const done = printGroup([part(3, 'bush', { state: 'sliced' })], {
+      number: 2, state: 'sliced', plates: [groupPlate(91, { name: 'bushes.gcode.3mf', counts: { 3: 5 } }), hidden],
+    });
+    show([CASE, BUSH], lineGroups([waiting, done]));
+    expect(await group(1)).toHaveTextContent('Assembled, not sliced: a file you cannot see in the Library');
+    expect(await group(2)).toHaveTextContent('Sliced: bushes.gcode.3mf');
+    expect(await group(2)).not.toHaveTextContent('a file you cannot see');
+  });
+
   it('the request asks otherwise than the product', async () => {
     const asked = params({ layer_height: 0.2, wall_loops: 4, materials: ['PLA'] });
     const HERE = printGroup([part(1, 'case', {}, { asked }), part(2, 'lid')], { params: REAL });
@@ -187,11 +199,15 @@ describe('the files of a request', () => {
     expect(second).not.toHaveTextContent('PrintArmy asks');
   });
 
-  it('a model that cannot be put into a project says why', async () => {
-    const mixed = printGroup([part(1, 'case', {}, { problem: 'too_large' }), part(2, 'lid')]);
+  it.each([
+    ['too_large', 'a STEP file larger than 64 MB'],
+    ['no_step', 'STEP support is not installed on this server'],
+  ] as const)('a model that cannot be put into a project says why: %s', async (problem, why) => {
+    const mixed = printGroup([part(1, 'case', {}, { problem }), part(2, 'lid')]);
     show([file(1, 'case.step'), LID], lineGroups([mixed]));
-    const [first] = rows(await group(1));
-    expect(first).toHaveTextContent('a STEP file larger than 64 MB');
+    const [first, second] = rows(await group(1));
+    expect(first).toHaveTextContent(why);
+    expect(second).not.toHaveTextContent('STEP');
   });
 
   it('the infill type was not read', async () => {
@@ -241,6 +257,15 @@ describe('what no project is assembled of', () => {
     expect((windows.slice as Parameters<typeof SliceModal>[0]).source).toEqual({
       kind: 'libraryFile', id: 74, filename: 'plate.3mf', assembled: false,
     });
+  });
+
+  it.each([
+    ['of several products', [7, 8]],
+    ['of none', []],
+  ])('an order %s: where the yield is said is not guessed', async (_, products) => {
+    show([PROJECT], lineGroups([]), { products });
+    expect(await screen.findByText(/This is a ready project/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open the product' })).toBeNull();
   });
 
   it.each([
