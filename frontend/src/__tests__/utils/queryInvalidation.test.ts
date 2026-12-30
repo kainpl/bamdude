@@ -160,6 +160,8 @@ describe('invalidateOrderViews', () => {
       'order-printer-resources',
       'project-archives',
       'project-plan',
+      // What of the order can be assembled moves with its lines and its prints.
+      'order-print-groups',
       'order-print-options',
       // spec workshop-order-stage: every order mutation writes the journal the feed shows.
       'project-timeline',
