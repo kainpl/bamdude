@@ -459,6 +459,11 @@
     "column": "known_ids",
     "policy": "DrukArmy's numbers of the person's earlier takes: remote ids, never local ones."
   },
+  "drukarmy_takes.counted": {
+    "table": "drukarmy_takes",
+    "column": "counted",
+    "policy": "DrukArmy's numbers of the reports there when the order was made: remote ids, never local ones."
+  },
   "drukarmy_takes.files": {
     "table": "drukarmy_takes",
     "column": "files",

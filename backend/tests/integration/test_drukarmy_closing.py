@@ -91,7 +91,7 @@ async def test_the_archive_waits_for_the_parcels(ships):
     """PrintArmy would cancel a take that goes there with a parcel still to come."""
     report = ships.there.ship(ships.number, 20)  # one of as many, and nobody can say whose
     await ships.goes(20, waybill=A, complete=True)
-    assert await ships.states() == ["asking"]
+    assert await ships.states() == ["asking", "there"]
     await ships.passes(ROUND + 1)
     assert (archived(ships), await closing(ships)) == ([], "due")
     await ships.done("answer", site_report=report, same=True)
@@ -417,11 +417,7 @@ async def test_an_older_one_asks_for_no_note(ships):
     ships.there.one(ships.number)["fulfillment_reports"].clear()
     number = ships.farm.taken_there(20, state="accepted")
     ships.there.ship(number, 5)
-    ships.there.clock.forward(60)
     ships.number, ships.project = number, (await ships.farm.order(number))["project_id"]
-    made = ships.there.clock.now.replace(tzinfo=None)
-    await ships.db.execute(update(Project).where(Project.id == ships.project).values(created_at=made))
-    await ships.db.commit()
     await ships.passes(ROUND + 1)
     assert await ships.rows() == []
 
@@ -498,9 +494,13 @@ async def test_one_that_may_be_a_note_s_is_nobody_else_s(ships):
     report = ships.there.ship(ships.number, 8)
     await ships.goes(8, waybill=A)
     await ships.passes(ROUND)
-    assert await ships.states() == ["asking"]
+    assert await ships.states() == ["asking", "there"]
+    (shown,) = ships.farm.said(await ships.farm.client.get(f"{API}/orders/{ships.project}"))["shipments"]
+    assert (shown["issue_id"], shown["asks"]["number"]) == (ships.issue, report)
     await ships.done("answer", site_report=report, same=False)
     assert [(row.issue_id, row.da_id == report) for row in await ships.rows()] == [(ships.issue, False), (None, True)]
+    page = ships.farm.said(await ships.farm.client.get(f"{API}/orders/{ships.project}"))
+    assert [found["issue_id"] for found in page["shipments"]] == [ships.issue, None]
 
 
 # --- gone from the take --------------------------------------------------------------------------------

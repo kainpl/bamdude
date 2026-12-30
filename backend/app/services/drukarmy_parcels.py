@@ -2,13 +2,13 @@
 why it does not go, and what this reader may do about it. From what is kept: nothing is asked for or written.
 
 A parcel is a dispatch note with units of the take's product, reported or not, or a report made on DrukArmy's site
-since the order was. A take without a live order has only the reports that did not go: :func:`strip`.
+that the order does not count. A take without a live order has only the reports that did not go: :func:`strip`.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -21,6 +21,7 @@ from backend.app.models.project import Project
 from backend.app.models.stock_issue import StockIssue
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
+    DrukArmyAskedReport,
     DrukArmyNoteRef,
     DrukArmyPhotoOut,
     DrukArmyShipment,
@@ -52,20 +53,21 @@ async def of_order(
     for photo in await drukarmy_photos.of_order(db, row.project_id):
         photos[photo.report_id].append(photo)
     shipments, unreported = [], []
-    for issue, report, units in await _notes(db, row.project_id, product_id):
+    notes = await _notes(db, row.project_id, product_id)
+    asked = await _asked_about(db, [report for _, report, _ in notes if report is not None])
+    for issue, report, units in notes:
         if report is None or report.state == "dropped":
             report = None
             unreported.append((issue, units))
         actions = _of_a_note(issue, report, reader, why_not=why_not)
         pictures = photos[report.id] if report is not None else []
-        shipments.append(_shipment(report, issue, units, actions=actions, photos=pictures))
-    of_take = await drukarmy_reports.of_take(db, row.da_id)
-    asked = {report.asks for report in of_take if report.state == "asking"}
-    for report in of_take:
-        if not drukarmy_reports.of_the_site(report) or report.created_at < order.created_at:
+        shipments.append(_shipment(report, issue, units, actions=actions, photos=pictures, asked=asked))
+    elsewhere = {*asked, *(row.counted or ())}  # the question names it, or the order was made without it
+    for report in await drukarmy_reports.of_take(db, row.da_id):
+        if not drukarmy_reports.of_the_site(report) or report.da_id in elsewhere:
             continue
         may_be, actions = [], []
-        if _ships(reader) and report.da_id not in asked:
+        if _ships(reader):
             may_be = [_named(issue) for issue, units in unreported if units == report.quantity]
             actions = (["issue"] if order.status == "active" else []) + (["note"] if may_be else [])
         shipments.append(_shipment(report, None, report.quantity, actions=actions, may_be=may_be))
@@ -92,6 +94,13 @@ async def _notes(
     return rows.tuples().all()
 
 
+async def _asked_about(db: AsyncSession, reports: Iterable[DrukArmyReport]) -> dict[int, DrukArmyReport]:
+    """The reports made on the site that a person is asked about, by their numbers there."""
+    numbers = {report.asks for report in reports if report.asks is not None}
+    rows = await db.scalars(select(DrukArmyReport).where(DrukArmyReport.da_id.in_(numbers)))
+    return {row.da_id: row for row in rows}
+
+
 def _named(issue: StockIssue) -> DrukArmyNoteRef:
     return DrukArmyNoteRef(issue_id=issue.id, issue_code=code_for("dispatch_note", issue.id))
 
@@ -104,8 +113,9 @@ def _shipment(
     actions: Sequence[str],
     photos: Sequence[DrukArmyPhotoOut] = (),
     may_be: Sequence[DrukArmyNoteRef] = (),
+    asked: Mapping[int, DrukArmyReport] | None = None,
 ) -> DrukArmyShipment:
-    """``report`` – None too when nobody is to report it."""
+    """``report`` – None too when nobody is to report it; ``asked`` – what its question is about."""
     said: dict[str, Any] = {"quantity": units, "state": "none"}
     if report is not None:
         sent = report.da_quantity if report.da_quantity is not None else report.quantity
@@ -123,11 +133,19 @@ def _shipment(
             "rejected": max(0, sent - report.accepted) if rated else 0,
             "state": report.state,
             "reason": translate_sentence(report.reason, refusal_language()) if report.reason else None,
-            "asks": report.asks,
+            "asks": _asks(report.asks, asked or {}),
         }
     if issue is not None:
         said |= {**_named(issue).model_dump(), "waybill": issue.waybill or None}
     return DrukArmyShipment(**said, photos=photos, may_be=may_be, actions=actions)
+
+
+def _asks(number: int | None, asked: Mapping[int, DrukArmyReport]) -> DrukArmyAskedReport | None:
+    if number is None:
+        return None
+    if (there := asked.get(number)) is None:
+        return DrukArmyAskedReport(number=number)
+    return DrukArmyAskedReport(number=number, code=there.da_code, waybill=there.da_waybill, made_at=there.created_at)
 
 
 def _other_waybill(report: DrukArmyReport, issue: StockIssue | None) -> str | None:
@@ -198,11 +216,13 @@ async def strip(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]:
     go yet – what became of such a parcel is seen nowhere else."""
     going: dict[int, list[DrukArmyShipment]] = defaultdict(list)
     left: dict[int, DrukArmyTake] = {}
-    for take, report, issue in await _going_nowhere(db, user):
+    rows = await _going_nowhere(db, user)
+    asked = await _asked_about(db, [report for _, report, _ in rows])
+    for take, report, issue in rows:
         left[take.da_id] = take
         # Its photos went with the order, and what is said with it is changed on the order's own page.
         actions = [action for action in _of_going(report) if action != "change"] if _ships(user) else []
-        going[take.da_id].append(_shipment(report, issue, report.quantity, actions=actions))
+        going[take.da_id].append(_shipment(report, issue, report.quantity, actions=actions, asked=asked))
     takes = await drukarmy_takes.unordered(db, user, also=left)
     return [
         take.model_copy(update={"shipments": going[take.take_id], "can_order": False}) if take.take_id in left else take

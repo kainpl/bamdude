@@ -6894,8 +6894,8 @@ export interface DrukArmyShipment {
   state: 'none' | 'waiting' | 'asking' | 'refused' | 'there';
   /** Why it does not go; of one that is there – why its waybill was not accepted. */
   reason: string | null;
-  /** The number of the report on the site that may be this one. */
-  asks: number | null;
+  /** The report on the site that may be this one, as a person would know it there. */
+  asks: { number: number; code: string | null; waybill: string | null; made_at: string | null } | null;
   photos: DrukArmyPhoto[];
   /** Of a report made on the site: the notes without a report that may be it. */
   may_be: { issue_id: number; issue_code: string }[];

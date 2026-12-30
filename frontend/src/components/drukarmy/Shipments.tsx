@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { Loader2 } from 'lucide-react';
 
 import { api, type DrukArmyOrder, type DrukArmyShipment } from '../../api/client';
+import { formatDateTime } from '../../utils/date';
 import { invalidateOrderViews } from '../../utils/queryInvalidation';
 import { Button } from '../Button';
 import { ConfirmModal } from '../ConfirmModal';
@@ -46,12 +47,19 @@ export function Shipments({ shipments, of }: { shipments: DrukArmyShipment[]; of
 /** How a parcel's report stands, in words; null – it is there and there is nothing to add. */
 function useReportWords(held: boolean) {
   const { t } = useTranslation();
-  return ({ issue_id, quantity, state, reason }: DrukArmyShipment): string | null => {
+  /** By what a person finds a report on the site; "" – nothing is known of it. */
+  const named = ({ code, waybill, made_at }: NonNullable<DrukArmyShipment['asks']>) => {
+    const number = waybill !== code && waybill && t('drukarmyShip.askingWaybill', { waybill });
+    return [code, number, formatDateTime(made_at)].filter(Boolean).join(', ');
+  };
+  return ({ issue_id, quantity, state, reason, asks }: DrukArmyShipment): string | null => {
     switch (state) {
       case 'none':
         return t('drukarmyShip.notReported');
-      case 'asking':
-        return t('drukarmyShip.asking', { count: quantity });
+      case 'asking': {
+        const report = asks && named(asks);
+        return report ? t('drukarmyShip.askingOf', { count: quantity, report }) : t('drukarmyShip.asking', { count: quantity });
+      }
       case 'refused':
         return t('drukarmyShip.refused', { reason });
       case 'waiting':
@@ -98,7 +106,7 @@ function Parcel({ parcel, of, onEdit }: { parcel: DrukArmyShipment; of?: Of; onE
     answer: () =>
       ([true, false] as const).map((same) =>
         presses(t(same ? 'drukarmyShip.action.same' : 'drukarmyShip.action.other'), () =>
-          api.drukarmyReportAnswer(reportId!, { site_report: asks!, same }),
+          api.drukarmyReportAnswer(reportId!, { site_report: asks!.number, same }),
         ),
       ),
     issue: () => of && button(t('drukarmyShip.action.issue'), () => of.onIssue({ report_id: reportId!, quantity, waybill_there: waybillThere })),

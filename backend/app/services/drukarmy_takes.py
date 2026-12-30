@@ -842,7 +842,7 @@ async def _make(
     row.project_id, row.line_id = project.id, intake.line.id
     for name, value in {**_ANEW, **_standing(facts, asked_at)}.items():
         setattr(row, name, value)
-    row.agreed, row.correction = facts.reserved, -facts.shipped
+    row.agreed, row.correction, row.counted = facts.reserved, -facts.shipped, sorted(facts.reports)
     row.da_variant_id = built.da_variant.id if built.da_variant else None
     row.notes = notes
     if files is not None:

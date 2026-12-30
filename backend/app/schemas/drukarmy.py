@@ -314,6 +314,15 @@ class DrukArmyNoteRef(BaseModel):
     issue_code: str
 
 
+class DrukArmyAskedReport(BaseModel):
+    """A report on DrukArmy's site that may be of a dispatch note here, as a person would know it there."""
+
+    number: int
+    code: str | None = None
+    waybill: str | None = None
+    made_at: datetime | None = None
+
+
 class DrukArmyShipment(BaseModel):
     """One parcel of a take: a dispatch note with the report it has, if any, or a report made on DrukArmy's site
     (``issue_id`` is None). What may be done about it is said here, for this reader."""
@@ -340,8 +349,8 @@ class DrukArmyShipment(BaseModel):
     state: Literal["none", "waiting", "asking", "refused", "there"]
     #: Why it does not go; of one that is there – why its waybill was not accepted.
     reason: str | None = None
-    #: The number of the report on the site that may be this one.
-    asks: int | None = None
+    #: The report on the site that may be this one.
+    asks: DrukArmyAskedReport | None = None
     photos: list[DrukArmyPhotoOut] = []
     #: Of a report made on the site: the notes without a report that may be it.
     may_be: list[DrukArmyNoteRef] = []

@@ -162,10 +162,14 @@ async def test_refused_for_something_else(ships):
 
 async def test_is_it_this_one(ships):
     """The report the question is about has no buttons of its own meanwhile."""
-    report = ships.there.ship(ships.number, 4)
+    report = ships.there.ship(ships.number, 4, ttn=C)
+    code, made = ships.there.reports()[0]["code"], ships.there.reports()[0]["created_at"]
     await ships.goes(4)
     shown = await parcel(ships)
-    assert (shown["state"], shown["asks"], shown["actions"]) == ("asking", report, ["answer", "change", "drop"])
+    assert (shown["state"], shown["actions"]) == ("asking", ["answer", "change", "drop"])
+    asks = shown["asks"]
+    assert (asks["number"], asks["code"], asks["waybill"]) == (report, code, C)
+    assert asks["made_at"][:19] == made[:19]
 
 
 async def test_asked_about_one_that_is_shown(ships):
@@ -178,9 +182,8 @@ async def test_asked_about_one_that_is_shown(ships):
     body = {"issue_id": ships.issue, "method": "np", "photos": photos}
     ships.farm.said(await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", body))
     await ships.runs()
-    note, site = await parcels(ships)
-    assert (note["state"], note["asks"]) == ("asking", report)
-    assert (site["issue_id"], site["actions"], site["may_be"]) == (None, [], [])
+    note = await parcel(ships)  # the question names the other one
+    assert (note["state"], note["asks"]["number"]) == ("asking", report)
 
 
 async def test_a_note_without_a_report(ships):
@@ -359,11 +362,12 @@ async def test_the_strip_sends_it_without_its_waybill(ships):
 
 
 async def test_the_strip_asks_too(ships):
-    report = ships.there.ship(ships.number, 4)
+    report = ships.there.ship(ships.number, 4, ttn=C)
     await ships.goes(4)
     await ships.becomes("cancelled")
     ((shown,),) = [take["shipments"] for take in await strip(ships)]
-    assert (shown["asks"], shown["actions"]) == (report, ["answer", "drop"])
+    assert (shown["asks"]["number"], shown["asks"]["waybill"]) == (report, C)
+    assert shown["actions"] == ["answer", "drop"]
     await ships.done("answer", site_report=report, same=True)
     ((take),) = await strip(ships)
     assert (take["shipments"], take["can_order"]) == ([], True)

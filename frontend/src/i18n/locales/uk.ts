@@ -5334,6 +5334,8 @@ export default {
     notSent: 'Звіт ще не відправлено.',
     refused: 'Звіт не прийнято. {{reason}}',
     asking: 'На сайті ДрукАрмії є звіт на {{count}} шт. Це ця посилка?',
+    askingOf: 'На сайті ДрукАрмії є звіт на {{count}} шт.: {{report}}. Це ця посилка?',
+    askingWaybill: 'ТТН {{waybill}}',
     parcelState: {
       untracked: 'не відстежується',
       created: 'накладну створено',

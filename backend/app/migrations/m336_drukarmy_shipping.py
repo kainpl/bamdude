@@ -8,6 +8,7 @@
   goes with one.
 - ``drukarmy_takes.closing`` -- a take whose order is closed goes to DrukArmy's archive once. The takes of
   orders closed before this are ``left`` as their people left them.
+- ``drukarmy_takes.counted`` -- the reports there when the order was made, by their numbers.
 
 No address, phone or signed link is stored. SQLite runs no foreign key action: the doors that delete an
 order, a dispatch note's order or an account clear the links through the tables' writers.
@@ -89,6 +90,7 @@ async def upgrade(conn):
     for index in _INDEXES:
         await conn.exec_driver_sql(index)
     await add_column(conn, "drukarmy_takes", "closing VARCHAR(8)")
+    await add_column(conn, "drukarmy_takes", f"counted {json_column_type()}")
 
 
 async def seed(session_factory):
@@ -101,6 +103,6 @@ async def seed(session_factory):
 
 
 async def replay(conn):
-    """Repeat-safe: tables, indexes and the column are made only when missing; the takes are not looked at
+    """Repeat-safe: tables, indexes and columns are made only when missing; the takes are not looked at
     again, for an order closed since is BamDude's to close."""
     await upgrade(conn)

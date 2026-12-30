@@ -8,8 +8,9 @@ it goes or not, and the report goes whatever became of the order or of the take 
 * **Nothing is sent before it is looked for.** ``sent_at`` is written before a sending and taken back only when
   it is known that nothing got there. While it is set, the report may be there: the take is read, and what is
   sent again is sent no sooner than :data:`PAUSE` after it, for an upload may still be going on.
-* **Whose a report there is, is decided by ``drukarmy_shipping.whose``.** Every one made since the order was and
-  bound to no note is compared, whenever BamDude learned of it: its person may have reported on the site first.
+* **Whose a report there is, is decided by ``drukarmy_shipping.whose``.** Every one bound to no note is compared,
+  whenever BamDude learned of it: its person may have reported on the site first. Only those the order was made
+  without (``DrukArmyTake.counted``) are not, and no clock says which they are: theirs and ours may differ by hours.
   What the numbers cannot tell, a person is asked, and the others do not wait for the answer.
 * **One after another, the oldest first.** One that waits holds the later ones: two parcels alike could not be
   told apart otherwise. One that is refused or asked about holds nobody.
@@ -40,7 +41,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.database import take_write_lock
 from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmyTake
-from backend.app.models.project import Project
 from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_report import DrukArmyReportAnswer, DrukArmyReportChange, DrukArmyReportIn
@@ -223,17 +223,6 @@ def of_the_site(row: DrukArmyReport) -> bool:
     return row.known is None
 
 
-async def _ordered_at(db: AsyncSession, take_id: int) -> datetime | None:
-    """When the order of a take (its number there) was made. None – it has none."""
-    order = select(Project.created_at).join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
-    return await db.scalar(order.where(DrukArmyTake.da_id == take_id))
-
-
-def _older(parcel: Parcel, since: datetime | None) -> bool:
-    """Reported before the order was made: it is counted in the order's quantity, and no note here is of it."""
-    return None not in (since, parcel.created_at) and parcel.created_at < since
-
-
 async def bind(
     db: AsyncSession,
     take: DrukArmyTake,
@@ -271,25 +260,17 @@ async def bind(
     return row
 
 
-async def _keep_made_there(
-    db: AsyncSession, user: User, take_id: int, parcels: Mapping[int, Parcel], since: datetime | None
-) -> None:
-    """The reports made on the site since the order was: it is not finished without a note of each. One that may
-    be of a note here is asked about first; a refused note asks nothing, so it hides none."""
-    rows = await of_take(db, take_id)
-    asking = [row for row in rows if row.state not in (*FINISHED_REPORTS, "refused")]
-    notes = await _waybills(db, asking)
+async def _keep_made_there(db: AsyncSession, user: User, take: DrukArmyTake, parcels: Iterable[Parcel]) -> None:
+    """The reports made on the site that the order does not count: it is not finished without a note of each.
+    One a person is asked about is kept too, for the question to name it."""
+    kept = {row.da_id for row in await of_take(db, take.da_id)}
     await db.commit()
-    numbers = {row.da_id for row in rows}
-    for parcel in parcels.values():
-        if parcel.number in numbers or None in (since, parcel.created_at) or _older(parcel, since):
+    for parcel in parcels:
+        if parcel.number in kept:
             continue
-        theirs = await _as_sent(db, user, parcel)
-        if any(whose(_mine(row, _goes_with(row, notes)), theirs) != "other" for row in asking):
-            continue
-        take = select(DrukArmyTake.id).where(DrukArmyTake.da_id == take_id).scalar_subquery()
-        made = {"take_id": take, "state": "there", "da_id": parcel.number, "created_at": parcel.created_at}
-        said = {"quantity": theirs.sent, "da_quantity": theirs.sent, "method": parcel.method, **_said(parcel)}
+        sent, at = (await _as_sent(db, user, parcel)).sent, parcel.created_at or drukarmy_takes._now()
+        made = {"take_id": take.id, "state": "there", "da_id": parcel.number, "created_at": at}
+        said = {"quantity": sent, "da_quantity": sent, "method": parcel.method, **_said(parcel)}
         await db.execute(insert(DrukArmyReport).values(**made, **said))
         await db.commit()
 
@@ -356,7 +337,8 @@ async def advance(
     """What a take just read says of its reports is kept, and the oldest one that can go is sent (``only`` –
     that one and no other). True – DrukArmy was written to, and the take is to be read again. Under the take's
     lock; raises when DrukArmy does not answer, as a reading does."""
-    if facts.parcels is None:
+    take = await drukarmy_takes.of_take(db, facts.take_id)
+    if facts.parcels is None or take is None:
         return False
     rows = await of_take(db, facts.take_id)
     parcels = {parcel.number: parcel for parcel in facts.parcels}
@@ -365,15 +347,16 @@ async def advance(
         rows = await of_take(db, facts.take_id)
     await _refresh(db, rows, parcels)
     going = [row for row in rows if row.state not in FINISHED_REPORTS]
-    notes, since = await _waybills(db, going), await _ordered_at(db, facts.take_id)
+    notes = await _waybills(db, going)
     await db.commit()
+    settled = {row.da_id for row in rows if not of_the_site(row)}.union(take.counted or ())
+    free = [parcel for number, parcel in parcels.items() if number not in settled]
     if going:
-        bound = {row.da_id for row in rows if not of_the_site(row)}
-        free = [parcel for number, parcel in parcels.items() if number not in bound and not _older(parcel, since)]
         there = await _theirs(db, user, free, going)
         for row in going:
             there = await _recognise(db, row, _goes_with(row, notes), there, parcels)
-    await _keep_made_there(db, user, facts.take_id, parcels, since)
+    if going or take.project_id is not None:
+        await _keep_made_there(db, user, take, free)
     now = drukarmy_takes._now()
     for row in going:
         if row.state != "waiting" or only not in (None, row.id):

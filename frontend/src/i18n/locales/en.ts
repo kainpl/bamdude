@@ -5248,6 +5248,8 @@ export default {
     notSent: 'The report is not sent yet.',
     refused: 'The report was not accepted. {{reason}}',
     asking: 'There is a report of {{count}} pcs on the PrintArmy site. Is it this parcel?',
+    askingOf: 'There is a report of {{count}} pcs on the PrintArmy site: {{report}}. Is it this parcel?',
+    askingWaybill: 'waybill {{waybill}}',
     parcelState: {
       untracked: 'not tracked',
       created: 'waybill made',

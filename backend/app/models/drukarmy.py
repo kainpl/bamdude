@@ -211,6 +211,9 @@ class DrukArmyTake(Base):
     #: number: the defects, which nobody prints again, less what went out before the order.
     agreed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     correction: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The numbers of the reports there when the order was made: their units are not in its quantity, and no note
+    #: of it is of them. NULL – none.
+    counted: Mapped[list | None] = mapped_column(JSON, nullable=True)
     #: The taken number as it was before its last change: a page of their site opened before it sends it again.
     reserved_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
     #: What BamDude sent last and when, until a reading settles it; written before it goes out.

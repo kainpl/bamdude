@@ -448,15 +448,38 @@ async def test_one_known_before_is_asked_about_too(ships):
     assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there", "there"])
 
 
-async def test_one_older_than_the_order_is_not_asked_about(ships):
-    """It is counted in the order's quantity, and no note of the order can be it."""
-    ships.there.ship(ships.number, 4)
-    ships.there.clock.forward(60)
-    made = ships.there.clock.now.replace(tzinfo=None)
-    await ships.db.execute(update(Project).where(Project.id == ships.project).values(created_at=made))
-    await ships.db.commit()
+async def test_one_counted_when_the_order_was_made_is_not_asked_about(ships):
+    """Its units are not in the order's quantity, so no note of the order can be it."""
+    number = ships.farm.taken_there(20, state="accepted")
+    ships.there.ship(number, 4)
+    ships.number, ships.project = number, (await ships.farm.order(number))["project_id"]
     await ships.goes(4)
     assert (ships.quantities_there(), await ships.states()) == ([4, 4], ["there"])
+
+
+async def clock_ahead(ships) -> None:
+    """This computer's clock was hours ahead of PrintArmy's when the order was made."""
+    made = drukarmy_takes._now() + timedelta(hours=3)
+    await ships.db.execute(update(Project).where(Project.id == ships.project).values(created_at=made))
+    await ships.db.commit()
+
+
+async def test_a_clock_ahead_hides_no_report_of_the_site(ships):
+    await clock_ahead(ships)
+    report = ships.there.ship(ships.number, 4)
+    await ships.goes(4)
+    row = await ships.report_row()
+    assert (ships.sent(), row.state, row.asks) == ([], "asking", report)
+    assert report in [found.da_id for found in await ships.rows()]
+
+
+@pytest.mark.parametrize("waybill", [None, WAYBILL])
+async def test_a_clock_ahead_hides_no_report_of_our_own(ships, waybill):
+    await clock_ahead(ships)
+    ships.there.report_answers.append((LOST, True))
+    await ships.goes(8, waybill=waybill)
+    await ships.passes(6)
+    assert (len(ships.sent()), ships.quantities_there(), await ships.states()) == (1, [8], ["there"])
 
 
 async def asked(ships) -> int:
@@ -494,7 +517,8 @@ async def test_the_one_asked_about_is_gone(ships):
 async def test_a_question_holds_no_other(ships):
     await asked(ships)
     await ships.goes(3)
-    assert (ships.quantities_there(), await ships.states()) == ([4, 3], ["asking", "there"])
+    # the one it is asked about has its own row too: nobody has said that it is the note's
+    assert (ships.quantities_there(), await ships.states()) == ([4, 3], ["asking", "there", "there"])
 
 
 async def test_rated_before_it_was_read(ships):

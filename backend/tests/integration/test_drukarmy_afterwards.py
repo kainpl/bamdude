@@ -89,7 +89,7 @@ async def test_a_report_of_a_completed_order_waits(ships):
     """As often as for an active order; the take is neither changed nor kept in work by it."""
     ships.there.ship(ships.number, 20)
     await ships.goes(20, complete=True)
-    assert await ships.states() == ["asking"]
+    assert await ships.states() == ["asking", "there"]
     await ships.passes(10)
     ships.reads()
     await ships.lives(2)
@@ -221,7 +221,7 @@ async def test_a_copy_older_than_its_report(ships, waybill):
     assert await ships.states() == ["waiting"]
     await goes_on(ships)
     await ships.passes(3)
-    assert await ships.states() == (["there"] if waybill else ["asking"])
+    assert await ships.states() == (["there"] if waybill else ["asking", "there"])
     if not waybill:
         await ships.done("answer", site_report=ships.there.reports()[0]["id"], same=True)
     await ships.passes(ROUND)

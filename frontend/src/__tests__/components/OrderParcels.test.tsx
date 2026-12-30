@@ -10,6 +10,7 @@ import { api, ApiError, type DrukArmyAsk, type DrukArmyOrder, type DrukArmyShipm
 import { OrderDrukarmy } from '../../components/drukarmy/OrderDrukarmy';
 import { ASK, ORDER, photo, SHIPMENT, SHIPPING } from '../fixtures/drukarmy';
 import { makeLine, makeOrder } from '../fixtures/orderDetail';
+import { formatDateTime } from '../../utils/date';
 import { render } from '../utils';
 
 const auth = vi.hoisted(() => ({ granted: new Set<string>() }));
@@ -157,19 +158,33 @@ describe('the parcels', () => {
   });
 });
 
+/** The report a question is about. */
+const ASKED = { number: 88, code: 'DA7001', waybill: '20450012345678', made_at: '2026-12-28T10:00:00' };
+
 describe('what is done about a parcel', () => {
+  it.each([
+    [{ ...ASKED, waybill: null }, `site: DA7001, ${formatDateTime(ASKED.made_at)}. Is`],
+    // Another way: their code stands where the waybill would be.
+    [{ ...ASKED, waybill: 'DA7001' }, `site: DA7001, ${formatDateTime(ASKED.made_at)}. Is`],
+    [{ number: 88, code: null, waybill: null, made_at: null }, 'There is a report of 8 pcs on the PrintArmy site. Is it this parcel?'],
+  ])('is asked with what is known of the report: %o', async (asks, words) => {
+    serve(parcels({ state: 'asking', asks, actions: ['answer', 'drop'] }));
+    show();
+    expect(await row()).toHaveTextContent(words);
+  });
+
   it.each<[string, Partial<DrukArmyShipment>, 'drukarmyReportRetry' | 'drukarmyReportWithoutWaybill' | 'drukarmyReportDrop' | 'drukarmyReportAnswer' | 'drukarmyReportNote', unknown[]]>([
     ['Retry', refusedParcel, 'drukarmyReportRetry', [6]],
     ['Send without the waybill', refusedParcel, 'drukarmyReportWithoutWaybill', [6]],
     ['Do not report', refusedParcel, 'drukarmyReportDrop', [6]],
-    ['Yes, it is this one', { state: 'asking', asks: 88, actions: ['answer', 'drop'] }, 'drukarmyReportAnswer', [6, { site_report: 88, same: true }]],
-    ['No, send this one', { state: 'asking', asks: 88, actions: ['answer', 'drop'] }, 'drukarmyReportAnswer', [6, { site_report: 88, same: false }]],
+    ['Yes, it is this one', { state: 'asking', asks: ASKED, actions: ['answer', 'drop'] }, 'drukarmyReportAnswer', [6, { site_report: 88, same: true }]],
+    ['No, send this one', { state: 'asking', asks: ASKED, actions: ['answer', 'drop'] }, 'drukarmyReportAnswer', [6, { site_report: 88, same: false }]],
     ['This is DN-0045', { issue_id: null, issue_code: null, actions: ['note'], may_be: [{ issue_id: 45, issue_code: 'DN-0045' }] }, 'drukarmyReportNote', [6, 45]],
   ])('«%s» is one press, and the block is read again', async (name, over, call, sent) => {
     const done = vi.spyOn(api, call).mockResolvedValue(undefined);
     serve(parcels(over), parcels({ parcel: 'headed' }));
     show();
-    if (over.state === 'asking') expect(await row()).toHaveTextContent('There is a report of 8 pcs on the PrintArmy site. Is it this parcel?');
+    if (over.state === 'asking') expect(await row()).toHaveTextContent(`There is a report of 8 pcs on the PrintArmy site: DA7001, waybill 20450012345678, ${formatDateTime(ASKED.made_at)}. Is it this parcel?`);
     await press(name);
     await waitFor(async () => expect(await row()).toHaveTextContent('on the way'));
     expect(done.mock.calls).toEqual([sent]);
