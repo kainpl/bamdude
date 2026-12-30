@@ -53,9 +53,9 @@ export function ProductPicker({ value, onChange, disabled, allowCreate, inputId,
   const keepOffered = useBoundIds(value);
   const bound = selectableProducts(products, keepOffered).filter((p) => p.id !== without);
   const query = filter.trim().toLowerCase();
-  // The picker's own flat list, already loaded — matched by name or by its PR code.
+  // The picker's own flat list, already loaded — matched by name, SKU or its PR code.
   const filtered = query
-    ? bound.filter((p) => p.name.toLowerCase().includes(query) || p.code.toLowerCase().includes(query))
+    ? bound.filter((p) => [p.name, p.sku, p.code].some((text) => text?.toLowerCase().includes(query)))
     : bound;
   const offerCreate = Boolean(allowCreate) && !fromStock && filtered.length === 0 && query.length > 0;
 
@@ -95,6 +95,7 @@ export function ProductPicker({ value, onChange, disabled, allowCreate, inputId,
             >
               {`${p.code} · ${p.name}`}
             </button>
+            {p.sku && <span className="text-xs text-bambu-gray font-mono">{p.sku}</span>}
             {p.is_active === false && (
               <span className="text-xs text-bambu-gray">{t('pickers.notInCatalog')}</span>
             )}
