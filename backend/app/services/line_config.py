@@ -474,6 +474,12 @@ def append_revision(
                     if qty > 0 or not (archived_edits and identity in archived_edits):
                         saved.append({**row, "identity": identity, "qty": qty})
             described = {row["identity"] for row in saved}
+            # A count put back to the standard is no change, as with a part the catalog has (`_validate`).
+            saved = [
+                row
+                for row in saved
+                if not (archived_edits and row["identity"] in archived_edits and row["qty"] == row["standard_qty"])
+            ]
             for identity, qty in (archived_edits or {}).items():
                 if qty > 0 and identity not in described:
                     row = old_parts[identity]

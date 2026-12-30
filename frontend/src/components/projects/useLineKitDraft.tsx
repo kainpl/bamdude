@@ -36,7 +36,9 @@ import {
  * line's reservation becomes. The figures are the server's; the section only says them.
  *
  * ⚠️ «Reset to standard» is the FULL reset — the standard options AND no changed count
- * (E5 R03). A group without a standard option stays unchosen through it (R11).
+ * (E5 R03), the counts the line was saved with and the parts added to it by hand among them. A
+ * group without a standard option stays unchosen through it (R11). What it puts back is not
+ * typed: it follows the option chosen next, as an untouched count does.
  *
  * Whether the chosen combination can be ordered is the server's answer
  * (`useCombinationState`, spec product-part-variant-combinations п. 25): a value that would
@@ -204,13 +206,17 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
   const catalog = [...(product?.parts ?? [])].filter((part) => !part.ignored).sort(byOrder);
   const byId = new Map(catalog.map((part) => [part.id, part]));
   const documentRows = line.configuration?.saved_parts;
+  const countIdentities = line.configuration?.count_identities;
+  // A part taken out of this line: its document has no row of it, only the count 0.
+  const takenOut = (part: ProductPart) => part.composition_identity != null
+    && countIdentities?.[part.id] === part.composition_identity && initialCounts[part.id] === 0;
   const documentById = new Map(documentRows?.map((row) => [row.part_id, row]));
   const isLive = (row: LineSavedPart) => row.in_catalog && byId.get(row.part_id)?.composition_identity === row.identity;
   const parts: EditablePart[] = catalog.flatMap((part) => {
     const row = documentById.get(part.id);
     const document = row && isLive(row) ? row : undefined;
     const isSaved = documentRows ? document != null : saved.has(part.id);
-    if (editingSaved && !isSaved) return [];
+    if (editingSaved && !isSaved && !takenOut(part)) return [];
     return [{
       ...part, name: document?.name ?? part.name, document, catalogIdentity: part.composition_identity,
       key: document?.identity ?? part.composition_identity ?? String(part.id), archived: false,
@@ -225,7 +231,6 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
   }
 
   // A zero override still belongs to the catalog identity that the order excluded.
-  const countIdentities = line.configuration?.count_identities;
   const liveCounts = (values: Record<number, number>) => countIdentities
     ? Object.fromEntries(Object.entries(values).filter(([id]) => {
         const part = byId.get(Number(id));
@@ -236,14 +241,33 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
   const body: LineConfigurationBody = editingSaved
     ? { choices: {}, part_counts: {} }
     : bodyOf(product, isParts, choices, inheritedCounts);
+
+  /** The row before a person touches it: `base` – what the kit gives, `standard` – what the options
+   *  give without the line's own counts, `qty` – with the count the line keeps. */
+  const untouched = (part: EditablePart) => {
+    if (editingSaved) {
+      const base = part.document?.qty ?? saved.get(part.id) ?? 0;
+      const standard = savedStandards.get(part.id) ?? base;
+      return { base, standard, qty: resetCounts ? standard : base };
+    }
+    const base = isParts || part.archived ? 0 : basePer(part, chosenSet, groups);
+    const manual = part.document?.manual && !resetCounts ? part.document.qty : undefined;
+    return { base, standard: base, qty: (part.archived ? undefined : inheritedCounts[part.id]) ?? manual ?? base };
+  };
+  const shownOf = (part: EditablePart) => editedCounts[part.key] ?? untouched(part).qty;
+  /** A count the chosen options would not give — typed now or saved with the line (E5-F06). */
+  const isChanged = (part: EditablePart) => !isParts && shownOf(part) !== untouched(part).standard;
   const savedEdits: Record<string, number> = {};
   const numericEdits: Record<number, number> = {};
   const catalogEdits: Record<string, number> = {};
   let removesArchived = false;
   if (revision != null) {
     for (const part of parts) {
-      const qty = editedCounts[part.key];
-      if (qty == null || (editingSaved && qty === (part.document?.qty ?? saved.get(part.id)))) continue;
+      // What a reset puts back is said to the server where it would keep the line's own count:
+      // any count while the options stay, a part added by hand whatever they are.
+      const keeps = editingSaved ? untouched(part).base : part.document?.manual ? part.document.qty : null;
+      const qty = editedCounts[part.key] ?? (resetCounts && keeps != null ? untouched(part).qty : null);
+      if (qty == null || (qty === keeps && (editingSaved || editedCounts[part.key] == null))) continue;
       if (part.document) {
         savedEdits[part.document.identity] = qty;
         removesArchived ||= part.archived && qty === 0;
@@ -340,16 +364,6 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
     },
   });
 
-  /** The row before a person touches it: `base` – what the kit gives, `qty` – with the count the line keeps. */
-  const untouched = (part: EditablePart) => {
-    const base = editingSaved
-      ? (part.document?.qty ?? saved.get(part.id) ?? 0)
-      : isParts || part.archived ? 0 : basePer(part, chosenSet, groups);
-    const inherited = editingSaved || part.archived ? undefined : inheritedCounts[part.id];
-    const manual = !editingSaved && part.document?.manual ? part.document.qty : undefined;
-    return { base, qty: inherited ?? manual ?? base };
-  };
-
   const setCount = (part: EditablePart, qty: number) => {
     if (revision != null) {
       // A count put back is no edit: kept, it would stay when the next option has another one.
@@ -383,10 +397,8 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
   const nonStandardOptions = (product?.variant_groups ?? []).some(
     (g) => (choices[g.id] ?? g.default_option_id ?? null) !== (g.default_option_id ?? null),
   );
-  // An override is what the body carries — a count the chosen options would not give anyway.
   // A draft key the options have since caught up with is no override (review M2).
-  const overrides = Object.keys(body.part_counts).length + Object.keys(savedEdits).length
-    + Object.keys(numericEdits).length + Object.keys(catalogEdits).length;
+  const overrides = parts.filter(isChanged).length;
   const canSave =
     saveAllowed({
       productRead: product != null,
@@ -455,14 +467,10 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
     initialChoices,
     choose,
     parts,
-    editingSaved,
-    savedStandards,
     chosenSet,
     untouched,
-    editedCounts,
-    body,
-    savedEdits,
-    catalogEdits,
+    shownOf,
+    isChanged,
     setCount,
     reset,
     overrides,

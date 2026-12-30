@@ -802,6 +802,121 @@ describe('a part’s own count beside a variant (spec drukarmy-orders, §3)', ()
     expect(await field()).toHaveValue(8);
   });
 
+  describe('on a line saved with its own kit', () => {
+    /** The jar as the catalog has it, and a line on «600» whose document holds what `rows` say. */
+    const catalog = {
+      ...jar,
+      parts: [
+        ...jar.parts.map((p) => ({ ...p, composition_identity: p.id === 5 ? 'bushing' : 'net' })),
+        { id: 7, kind: 'purchased', name: 'Screw', qty_per_unit: 2, sort_order: 2, variant_option_ids: [], variant_option_counts: {}, composition_identity: 'screw' },
+      ],
+    } as unknown as Product;
+    const row = (part_id: number, identity: string, name: string, qty: number, more = {}) => ({
+      part_id, identity, name, kind: 'printed', qty, in_catalog: true, manual: false, ...more,
+    });
+    const savedLine = (option: number, saved_parts: object[], changed_parts: object[], count_identities = {}) => ({
+      ...line,
+      configuration: {
+        choices: [choice(option, option === 11 ? '600' : '1200'), solid], revision: 1, saved_parts, changed_parts, count_identities,
+      },
+    }) as unknown as ProjectLine;
+    const kitRow = (id: number) => within(screen.getByTestId(`config-part-${id}`));
+    const resetButton = () => screen.queryByRole('button', { name: 'Reset to standard' });
+    const lastPreview = () => vi.mocked(api.previewLineConfiguration).mock.lastCall?.[2];
+
+    beforeEach(() => {
+      vi.mocked(api.getProduct).mockResolvedValue(catalog);
+    });
+
+    it('a saved count says it is changed, and «Reset to standard» puts the standard one back', async () => {
+      const save = vi.spyOn(api, 'setLineConfiguration').mockResolvedValue({ id: 9, lines: [] } as unknown as Order);
+      render(<EditLine onClose={() => {}} line={savedLine(
+        11,
+        [row(5, 'bushing', 'Bushing', 5), row(7, 'screw', 'Screw', 2)],
+        [{ part_id: 5, name: 'Bushing', qty: 5, standard_qty: 4 }],
+        { 5: 'bushing' },
+      )} />);
+      expect(await field()).toHaveValue(5);
+      expect(kitRow(5).getByText('changed')).toBeInTheDocument();
+      expect(kitRow(7).queryByText('changed')).not.toBeInTheDocument();
+      expect(screen.getByText('Counts changed against the chosen variants: 1.')).toBeInTheDocument();
+      fireEvent.click(resetButton()!);
+      expect(await field()).toHaveValue(4);
+      expect(kitRow(5).queryByText('changed')).not.toBeInTheDocument();
+      expect(resetButton()).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(save).toHaveBeenCalledWith(9, 21, {
+        choices: {}, part_counts: {}, expected_revision: 1, saved_part_edits: { bushing: 4 },
+      }));
+    });
+
+    it('what a reset put back follows the next choice', async () => {
+      render(<EditLine onClose={() => {}} line={savedLine(
+        11, [row(5, 'bushing', 'Bushing', 5)], [{ part_id: 5, name: 'Bushing', qty: 5, standard_qty: 4 }], { 5: 'bushing' },
+      )} />);
+      expect(await field()).toHaveValue(5);
+      fireEvent.click(resetButton()!);
+      await pick('Weight', '1200');
+      expect(await field()).toHaveValue(8);
+      expect(kitRow(5).queryByText('changed')).not.toBeInTheDocument();
+      await pick('Weight', '600');
+      expect(await field()).toHaveValue(4);
+    });
+
+    it('a part taken out of the kit is shown as such, and comes back with the reset', async () => {
+      render(<EditLine onClose={() => {}} line={savedLine(
+        11, [row(5, 'bushing', 'Bushing', 4)], [{ part_id: 7, name: 'Screw', qty: 0, standard_qty: 2 }], { 7: 'screw' },
+      )} />);
+      expect(await field()).toHaveValue(4);
+      const screw = screen.getByRole('spinbutton', { name: 'Screw – per unit' });
+      expect(screw).toHaveValue(0);
+      expect(kitRow(7).getByText('standard 2')).toBeInTheDocument();
+      expect(kitRow(7).getByText('changed')).toBeInTheDocument();
+      // «Net» is no part of this kit and was not taken out of it.
+      expect(screen.queryByTestId('config-part-6')).not.toBeInTheDocument();
+      fireEvent.click(resetButton()!);
+      expect(screw).toHaveValue(2);
+      await waitFor(() => expect(lastPreview()).toEqual({
+        choices: {}, part_counts: {}, expected_revision: 1, catalog_part_edits: { screw: 2 },
+      }));
+    });
+
+    it.each([
+      ['the standard options', 11],
+      ['another option', 12],
+    ])('a part added by hand goes with the reset, from %s', async (_, option) => {
+      render(<EditLine onClose={() => {}} line={savedLine(
+        option,
+        [row(5, 'bushing', 'Bushing', option === 11 ? 4 : 8), row(6, 'net', 'Net', 3, { manual: true })],
+        [{ part_id: 6, name: 'Net', qty: 3, standard_qty: 0 }],
+        { 6: 'net' },
+      )} />);
+      expect(await field()).toHaveValue(option === 11 ? 4 : 8);
+      expect(kitRow(6).getByText('changed')).toBeInTheDocument();
+      fireEvent.click(resetButton()!);
+      expect(await field()).toHaveValue(4);
+      expect(screen.getByRole('spinbutton', { name: 'Net – per unit' })).toHaveValue(0);
+      await waitFor(() => expect(lastPreview()).toEqual({
+        choices: option === 11 ? {} : { 3: 11, 4: 21 }, part_counts: {}, expected_revision: 1, saved_part_edits: { net: 0 },
+      }));
+    });
+
+    it('typing the standard of another option is no change', async () => {
+      render(<EditLine onClose={() => {}} line={savedLine(
+        11, [row(5, 'bushing', 'Bushing', 5)], [{ part_id: 5, name: 'Bushing', qty: 5, standard_qty: 4 }], { 5: 'bushing' },
+      )} />);
+      expect(await field()).toHaveValue(5);
+      await pick('Weight', '1200');
+      expect(await field()).toHaveValue(5);
+      expect(kitRow(5).getByText('changed')).toBeInTheDocument();
+      fireEvent.change(await field(), { target: { value: '8' } });
+      expect(await field()).toHaveValue(8);
+      expect(kitRow(5).queryByText('changed')).not.toBeInTheDocument();
+      expect(screen.getByText('The kit follows the chosen variants.')).toBeInTheDocument();
+    });
+  });
+
   it('a part the choices leave out comes in with the count its option has', async () => {
     render(<EditLine line={on600} onClose={() => {}} />);
     await openKit();

@@ -43,9 +43,8 @@ export function LineKitSection({
 }) {
   const { t } = useTranslation();
   const {
-    line, product, productQuery, isParts, groups, choices, initialChoices, choose, parts, editingSaved,
-    savedStandards, chosenSet, untouched, editedCounts, body, savedEdits, catalogEdits, setCount, reset,
-    overrides, nonStandardOptions, sourcesOf, sources, combination, combinationClosed, markId, preview, settled,
+    line, product, productQuery, isParts, groups, choices, initialChoices, choose, parts,
+    chosenSet, untouched, shownOf, isChanged, setCount, reset, overrides, nonStandardOptions, sourcesOf, sources, combination, combinationClosed, markId, preview, settled,
     refresh, refreshing, refreshDraft, reviewRequired, reviewVersion, reviewConfirmed, revision, bodyKey,
     setConfirmed, choicesChanged, dirty, pending,
   } = kit;
@@ -190,9 +189,8 @@ export function LineKitSection({
                 </thead>
                 <tbody>
                   {parts.map((part) => {
-                    const { base, qty: unedited } = untouched(part);
-                    const standard = editingSaved ? savedStandards.get(part.id) ?? base : base;
-                    const shown = editedCounts[part.key] ?? unedited;
+                    const { base, standard } = untouched(part);
+                    const shown = shownOf(part);
                     const off = !isParts && shown === 0;
                     const variant = bindingLabel(groups, part.variant_option_ids);
                     return (
@@ -230,7 +228,7 @@ export function LineKitSection({
                                   {t('orders.lineConfig.chip.variant', { option: variant })}
                                 </span>
                               )}
-                              {!isParts && (part.id in body.part_counts || part.key in savedEdits || part.key in catalogEdits) && (
+                              {isChanged(part) && (
                                 <span className="ml-1.5 inline-block rounded bg-bambu-green/20 px-1.5 py-px align-[1px] text-[11px] font-medium leading-4 text-bambu-green">
                                   {t('orders.lineConfig.chip.changed')}
                                 </span>

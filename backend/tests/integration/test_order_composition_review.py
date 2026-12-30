@@ -669,13 +669,21 @@ async def test_archived_count_can_change_and_removal_requires_review(committing_
     line = await _saved_line(http, order, line_id)
     [archived] = [row for row in line["configuration"]["saved_parts"] if not row["in_catalog"]]
     identity = archived["identity"]
-    adjusted = await http.put(url + "/configuration", json={"saved_part_edits": {identity: 1}, "expected_revision": 2})
+    adjusted = await http.put(url + "/configuration", json={"saved_part_edits": {identity: 3}, "expected_revision": 2})
     assert adjusted.status_code == 200, adjusted.text
     line = await _saved_line(http, order, line_id)
-    assert [(row["name"], row["per"]) for row in line["purchased"]] == [("Ring", 1)]
-    assert line["configuration"]["changed_parts"][0]["qty"] == 1
+    assert [(row["name"], row["per"]) for row in line["purchased"]] == [("Ring", 3)]
+    [described] = line["configuration"]["changed_parts"]
+    assert (described["qty"], described["standard_qty"]) == (3, 1)
 
-    body = {"part_edits": {str(archived["part_id"]): 0}, "expected_revision": 3}
+    # «Reset to standard» sends the standard count: a count like that is no change of the kit.
+    standard = await http.put(url + "/configuration", json={"saved_part_edits": {identity: 1}, "expected_revision": 3})
+    assert standard.status_code == 200, standard.text
+    line = await _saved_line(http, order, line_id)
+    assert [(row["name"], row["per"]) for row in line["purchased"]] == [("Ring", 1)]
+    assert line["configuration"]["changed_parts"] == []
+
+    body = {"part_edits": {str(archived["part_id"]): 0}, "expected_revision": 4}
     preview = await http.put(url + "/configuration", json={**body, "dry_run": True})
     assert preview.status_code == 200, preview.text
     [change] = preview.json()["changes"]
