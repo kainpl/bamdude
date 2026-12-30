@@ -158,8 +158,10 @@ async def test_nobody_to_ask_drukarmy_for(ships):
     await ships.db.commit()
     await ships.runs()
     await ships.passes(70)
-    assert (await ships.states(), await headlines(ships)) == (["waiting"], [NOT_SENT])
-    assert "підключити" in (await words(ships))[0]
+    # The hurried pass may have read the connection before it was gone: then its end has a notice of its own.
+    assert await ships.states() == ["waiting"]
+    assert [said for said in await headlines(ships) if said != "підключення скінчилося"] == [NOT_SENT]
+    assert "підключити" in (await words(ships))[-1]
 
 
 async def test_told_of_a_deleted_order_too(ships):

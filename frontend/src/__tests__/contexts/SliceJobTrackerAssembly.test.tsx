@@ -85,6 +85,18 @@ describe('SliceJobTracker – an assembly finished after its dialog was closed',
     expect(screen.queryByText('Project assembled: jars')).not.toBeInTheDocument();
   });
 
+  it('says a reason with its numbers', async () => {
+    const failed = row({
+      status: 'failed',
+      reason: 'too_many_plates',
+      reason_args: { plates: 40, limit: 36 },
+      files: [],
+    });
+    await finish({ status: 'completed', result: result({ printers: [row(), failed] }) });
+    const dialog = await screen.findByRole('dialog', { name: /Assembled only in part/ });
+    expect(dialog).toHaveTextContent('This needs 40 plates, and one project for Bambu Studio or OrcaSlicer holds at most 36.');
+  });
+
   it('asks to be acknowledged when the previous files were kept', async () => {
     await finish({ status: 'completed', result: result({ kept: [4, 5] }) });
     const dialog = await screen.findByRole('dialog', { name: /Assembled only in part/ });

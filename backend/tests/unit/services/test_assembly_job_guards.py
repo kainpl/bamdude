@@ -2,10 +2,12 @@
 untrusted meshes, so its result file and its outputs are treated as hostile)."""
 
 import hashlib
+import json
 import re
 from pathlib import Path
 
 import pytest
+from platenest import Zone
 
 from backend.app.schemas.assembly import AssemblyLayout, AssemblyPrinter
 from backend.app.services.assembly import job
@@ -119,6 +121,32 @@ def test_a_failed_row_keeps_only_closed_words_and_our_own_part_names(root):
         {"index": 1, "name": "a.stl", "reason": "too_large"},
         {"index": 0, "name": "a.stl", "reason": ""},
     ]
+
+
+@pytest.mark.parametrize("reason", ["too_many_plates", "too_many_files"])
+def test_too_many_plates_come_with_their_number_and_the_limit(root, reason):
+    row = _row()
+    limit = {"too_many_plates": 36, "too_many_files": job.MAX_ROW_FILES}[reason]
+    assert _take_packed(_plan(), row, {"status": "failed", "reason": reason, "plate_count": 700}, root, [0]) == []
+    assert (row.status, row.reason) == ("failed", reason)
+    assert row.reason_args == {"plates": 700, "limit": limit}
+
+
+@pytest.mark.parametrize("plates", [None, "700", True, -1, 36, 2.5])
+def test_a_number_of_plates_that_is_none_is_a_bad_result(root, plates):
+    row = _row()
+    packed = {"status": "failed", "reason": "too_many_plates", "plate_count": plates}
+    assert _take_packed(_plan(), row, packed, root, [0]) == []
+    assert (row.reason, row.reason_args) == ("bad_result", {})
+
+
+def test_the_child_is_told_the_blocked_corners_besides_the_area(tmp_path):
+    corner = ((0.0, 0.0), (18.0, 0.0), (18.0, 28.0), (0.0, 28.0))
+    row = _row()
+    row.zone, row.corners, row.bed_size = Zone(256, 256), (corner,), (256, 256)
+    _stage(tmp_path, _plan(), [row])
+    zone = json.loads((tmp_path / "job.json").read_text(encoding="utf-8"))["printers"][0]["zone"]
+    assert zone["corners"] == [[list(point) for point in corner]] and zone["excluded"] == []
 
 
 def test_counts_survive_keys_that_only_look_like_numbers():

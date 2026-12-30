@@ -23,6 +23,7 @@ from backend.app.services.assembly.runtime import AssemblyRuntime
 from backend.app.services.local_worker_broker import LocalWorkerBroker
 from backend.app.services.slice_dispatch import slice_dispatch
 from backend.tests.unit.test_assembly_child import SHAPES, _stl
+from backend.tests.unit.test_assembly_corners import NOTCHED
 
 API = "/api/v1"
 
@@ -48,6 +49,21 @@ async def local_presets(db_session) -> dict[str, LocalPreset]:
             "small",
             "printer",
             {"printable_area": _square(180), "printable_height": "180", "printer_model": "Bambu Lab A1 mini"},
+        ),
+        (
+            "cutter",
+            "printer",
+            {
+                "printable_area": _square(256),
+                "printable_height": "250",
+                "printer_model": "Bambu Lab P1S",
+                "bed_exclude_area": ["0x0", "18x0", "18x28", "0x28"],
+            },
+        ),
+        (
+            "tiny",
+            "printer",
+            {"printable_area": _square(30), "printable_height": "50", "printer_model": "Bambu Lab A1 mini"},
         ),
         (
             "dual",
@@ -124,6 +140,7 @@ async def farm(db_session, tmp_path, monkeypatch):
         ("frame", "frame", "stl"),
         ("lid", "lid", "stl"),
         ("big", "big200", "stl"),
+        ("notched", "notched", "stl"),
         ("drawing", "lid", "step"),
         ("project", "lid", "3mf"),
     ]:
@@ -267,6 +284,31 @@ async def test_two_printer_rows_give_two_files_and_one_may_fail(async_client, db
     assert bad["status"] == "failed" and bad["reason"] == "part_rejected" and not bad["files"]
     assert [(part["name"], part["reason"]) for part in bad["parts"]] == [("big.stl", "too_large")]
     assert len(await _assembled_files(db_session)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_a_part_that_stands_around_the_blocked_corner_is_not_laid(async_client, db_session, farm):
+    """The preset's own corner reaches the packing: the same bed without one takes the part."""
+    assert SHAPES["notched"] is NOTCHED
+    body = _body(farm, [("notched", {})], printers=("x1", "cutter"))
+    job = await _finish(async_client, await async_client.post(f"{API}/library/assemble", json=body))
+    good, bad = job["result"]["printers"]
+    assert good["status"] == "ok" and bad["status"] == "failed" and bad["reason"] == "part_rejected"
+    assert bad["parts"] == [{"index": 0, "name": "notched.stl", "reason": "blocked_corner"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+async def test_more_plates_than_a_project_holds_need_a_file_each(async_client, db_session, farm):
+    parts = [("lid", {"quantity": 37})]
+    job = await _finish(
+        async_client, await async_client.post(f"{API}/library/assemble", json=_body(farm, parts, printers=("tiny",)))
+    )
+    (row,) = job["result"]["printers"]
+    assert row["status"] == "failed" and row["reason"] == "too_many_plates" and not row["files"]
+    assert row["reason_args"] == {"plates": 37, "limit": 36}
+    assert not await _assembled_files(db_session)
 
 
 @pytest.mark.asyncio

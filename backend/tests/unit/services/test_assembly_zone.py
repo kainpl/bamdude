@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.app.services.assembly.zone import GeometryUnknown, printer_geometry, work_zone
+from backend.app.services.assembly.zone import GeometryUnknown, blocked_corners, printer_geometry, work_zone
 
 H2C = {
     "printable_area": ["0x0", "330x0", "330x320", "0x320"],
@@ -50,6 +50,31 @@ def test_the_common_profiles_double_rectangle_is_two_polygons():
         ((0.0, 0.0), (28.0, 0.0), (28.0, 28.0), (0.0, 28.0)),
         ((0.0, 28.0), (8.0, 28.0), (8.0, 256.0), (0.0, 256.0)),
     )
+
+
+CLUMPING = ((145.0, 310.0), (251.0, 310.0), (251.0, 326.0), (145.0, 326.0))
+CUTTER = ((0.0, 0.0), (18.0, 0.0), (18.0, 28.0), (0.0, 28.0))
+
+
+@pytest.mark.parametrize("detection", [None, "0", False, ["0"], 0])
+def test_a_part_may_stand_around_the_clumping_area_while_nothing_uses_it(detection):
+    geometry = printer_geometry(dict(H2C, bed_exclude_area=P1S["bed_exclude_area"]))
+    settings = {} if detection is None else {"enable_wrapping_detection": detection}
+    assert geometry.excluded == (CUTTER, CLUMPING)
+    assert blocked_corners(geometry, settings) == (CUTTER,)
+
+
+@pytest.mark.parametrize("detection", ["1", True, ["1"], 1, "true"])
+def test_with_clumping_detection_on_no_part_stands_around_its_area(detection):
+    geometry = printer_geometry(dict(H2C, bed_exclude_area=P1S["bed_exclude_area"]))
+    assert blocked_corners(geometry, {"enable_wrapping_detection": detection}) == (CUTTER, CLUMPING)
+
+
+@pytest.mark.parametrize("area", [["0x0,9x0,9x13,0x13"], "0x0,9x0,9x13,0x13", ["0x0", "9x0", "9x13", "0x13"]])
+def test_a_blocked_corner_is_read_however_the_profile_writes_it(area):
+    """Newer Qidi profiles write the whole list as one text inside a list."""
+    g = printer_geometry(dict(P1S, bed_exclude_area=area))
+    assert g.excluded == (((0.0, 0.0), (9.0, 0.0), (9.0, 13.0), (0.0, 13.0)),)
 
 
 def test_trailing_space_in_a_point_is_tolerated():
