@@ -15738,6 +15738,8 @@ export const api = {
   drukarmyRequestFilters: (section: string) =>
     request<DrukArmyRequestFilters>(`/drukarmy/requests/filters?${new URLSearchParams({ section })}`),
   drukarmyRequest: (id: number) => request<DrukArmyRequestDetail>(`/drukarmy/requests/${id}`),
+  /** The request an order was made of, as DrukArmy shows it now to who asks; also when it recruits no more. */
+  drukarmyOrderRequest: (orderId: number) => request<DrukArmyRequestDetail>(`/drukarmy/orders/${orderId}/request`),
   /** Null – a take of this code makes a new product. */
   drukarmyProduct: (code: string) =>
     request<DrukArmyKnownProduct | null>(`/drukarmy/product?${new URLSearchParams({ code })}`),

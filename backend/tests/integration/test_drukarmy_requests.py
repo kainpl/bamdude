@@ -11,8 +11,13 @@ import logging
 import httpx
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
-from backend.app.core.auth import create_media_token
+from backend.app.core.auth import create_media_token, generate_api_key
+from backend.app.models.api_key import APIKey
+from backend.app.models.drukarmy import DrukArmyTake
+from backend.app.models.project import Project
+from backend.app.models.user import User
 from backend.app.services import drukarmy, drukarmy_connection, drukarmy_requests as service
 from backend.tests.auth_helpers import mint_test_authority
 from backend.tests.integration.test_drukarmy_connection import (  # noqa: F401
@@ -22,6 +27,7 @@ from backend.tests.integration.test_drukarmy_connection import (  # noqa: F401
     _refused,
     clock,
 )
+from backend.tests.integration.test_library_folder_ownership import _make_user
 from backend.tests.integration.test_media_token import _raw_get
 
 pytestmark = pytest.mark.asyncio
@@ -444,6 +450,107 @@ class TestOneRequest:
     @pytest.mark.parametrize("number", ["0", "abc", "-1", "61719/print_specs"])
     async def test_a_request_is_asked_for_by_its_number_only(self, async_client, connected, number):
         assert (await async_client.get(f"{API}/requests/{number}")).status_code in (404, 422)
+        assert not connected.asked
+
+
+# --- the request an order was made of ------------------------------------------------
+
+BY_KEY = "/api/requests/abc"
+
+
+@pytest_asyncio.fixture
+async def order(async_client, db_session, connected):
+    """An order of a request that recruits no more: DrukArmy shows it by its key alone. A colleague took it."""
+    _, colleague = await _make_user(async_client, username="colleague", permissions=["orders:read"])
+    made = Project(name="Корпус")
+    db_session.add(made)
+    await db_session.flush()
+    db_session.add(
+        DrukArmyTake(da_id=900, request_id=61719, request_key="abc", user_id=colleague, project_id=made.id, asked=20)
+    )
+    await db_session.commit()
+    connected.answers[ONE] = None
+    connected.answers[BY_KEY] = httpx.Response(200, json=DETAIL)
+    connected.asked.clear()
+    return made.id
+
+
+class TestTheRequestOfAnOrder:
+    async def test_it_is_shown_when_it_no_longer_recruits(self, async_client, connected, order):
+        _refused(await async_client.get(f"{API}/requests/61719"), 404, "drukarmy_request_gone")
+        resp = await async_client.get(f"{API}/orders/{order}/request")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert (body["id"], body["code"], body["infill"]) == (61719, "W02453", "20")
+        assert body["description_html"]["uk"] == "<h1>УФ 1800</h1><p>390 шт</p>"
+
+    async def test_a_take_without_a_key_is_read_by_the_number(self, async_client, connected, order, db_session):
+        (await db_session.scalar(select(DrukArmyTake))).request_key = None
+        await db_session.commit()
+        connected.answers[ONE] = httpx.Response(200, json=DETAIL)
+        assert (await async_client.get(f"{API}/orders/{order}/request")).json()["id"] == 61719
+        assert [path for path, _ in connected.asked if "requests" in path] == [ONE]
+
+    async def test_it_is_read_with_the_readers_connection(self, async_client, connected, order, db_session):
+        """Who took it has no connection at all here; who has none reads nothing."""
+        assert (await async_client.get(f"{API}/orders/{order}/request")).status_code == 200
+        headers, _ = await _make_user(async_client, username="reader", permissions=["orders:read", "drukarmy:auth"])
+        connected.asked.clear()
+        _refused(
+            await async_client.get(f"{API}/orders/{order}/request", headers=headers), 409, "drukarmy_not_connected"
+        )
+        assert not connected.asked
+
+    async def test_what_drukarmy_does_not_show_is_said(self, async_client, connected, order):
+        connected.answers[BY_KEY] = None
+        _refused(await async_client.get(f"{API}/orders/{order}/request"), 404, "drukarmy_request_gone")
+        connected.answers[BY_KEY] = httpx.ConnectError("x")
+        _refused(await async_client.get(f"{API}/orders/{order}/request"), 502, "drukarmy_unreachable")
+
+    async def test_the_address_is_left_behind(self, async_client, connected, order, caplog):
+        caplog.set_level(logging.DEBUG)
+        connected.answers[BY_KEY] = httpx.Response(200, json={**DETAIL, "customer_address": {"phone": "SECRET-PHONE"}})
+        resp = await async_client.get(f"{API}/orders/{order}/request")
+        assert resp.status_code == 200
+        assert "address" not in resp.text
+        assert "SECRET" not in resp.text + caplog.text
+
+    async def test_an_ordinary_order_has_none(self, async_client, connected, order, db_session):
+        db_session.add(plain := Project(name="Звичайне"))
+        await db_session.commit()
+        connected.asked.clear()
+        assert (await async_client.get(f"{API}/orders/{plain.id}/request")).status_code == 404
+        assert (await async_client.get(f"{API}/orders/{order + 100}/request")).status_code == 404
+        assert not connected.asked
+
+    @pytest.mark.parametrize("rights", [["orders:read"], ["drukarmy:auth"]])
+    async def test_both_rights_are_needed(self, async_client, connected, order, db_session, rights):
+        headers, _ = await _make_user(async_client, username="reader", permissions=rights)
+        assert (await async_client.get(f"{API}/orders/{order}/request", headers=headers)).status_code == 403
+        assert not connected.asked
+
+    async def test_a_key_is_refused(self, async_client, connected, order, db_session):
+        owner = await db_session.scalar(select(User).where(User.username == "test_admin"))
+        raw, hashed, prefix = generate_api_key()
+        db_session.add(
+            APIKey(
+                name="k",
+                key_hash=hashed,
+                key_prefix=prefix,
+                enabled=True,
+                user_id=owner.id,
+                owner_identity=owner.account_identity,
+                contract_version=1,
+                can_access_cloud=True,
+                can_read_status=True,
+                can_control_printer=True,
+            )
+        )
+        await db_session.commit()
+        request = async_client.build_request("GET", f"{API}/orders/{order}/request")
+        request.headers.pop("Authorization", None)
+        request.headers["X-API-Key"] = raw
+        assert (await async_client.send(request)).status_code == 403
         assert not connected.asked
 
 

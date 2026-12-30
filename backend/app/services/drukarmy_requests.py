@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from hashlib import sha256
 from typing import Any
 
@@ -147,8 +147,23 @@ async def filters(db: AsyncSession, user: User, section: DrukArmySection) -> Dru
 
 
 async def one(db: AsyncSession, user: User, request_id: int) -> DrukArmyRequestDetail:
+    """A request DrukArmy offers this person."""
+    return await _card(db, user, lambda token: drukarmy.print_request(token, request_id))
+
+
+async def of_order(db: AsyncSession, user: User, *, key: str | None, request_id: int) -> DrukArmyRequestDetail:
+    """The request an order was made of, with the connection of who looks. By its ``key``: by the number DrukArmy
+    shows it only while it recruits. A take without a key is left with the number."""
+    if key is None:
+        return await one(db, user, request_id)
+    return await _card(db, user, lambda token: drukarmy.request_by_key(token, key))
+
+
+async def _card(
+    db: AsyncSession, user: User, read: Callable[[str], Awaitable[dict[str, Any]]]
+) -> DrukArmyRequestDetail:
     async def call(token: str) -> DrukArmyRequestDetail:
-        detail = _detail(await drukarmy.print_request(token, request_id))
+        detail = _detail(await read(token))
         if detail is None:
             raise drukarmy.DrukArmyError("request: answered without a request")
         return detail

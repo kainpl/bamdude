@@ -17,6 +17,7 @@
     GET  /drukarmy/takes              what this person took and has no order for
     POST /drukarmy/takes/{id}/order   make the order of one
     GET  /drukarmy/orders/{id}        what an order knows of its request; null for an ordinary one
+    GET  /drukarmy/orders/{id}/request  that request as DrukArmy shows it now, asked with the reader's connection
     POST /drukarmy/orders/{id}/quantity  make both sides the order's quantity, or DrukArmy's
     POST /drukarmy/orders/{id}/prolong   tell DrukArmy the take is in work
     POST /drukarmy/orders/{id}/close     close the take of a completed order with less shipped than taken
@@ -346,6 +347,19 @@ async def get_order(
 ):
     """What an order knows of the request it was made of, for whoever reads the order. DrukArmy is not asked."""
     return await _block(request, db, project_id, _a_person(current_user))
+
+
+@router.get("/orders/{project_id}/request", response_model=DrukArmyRequestDetail)
+async def get_order_request(
+    project_id: Number,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.DRUKARMY_AUTH),
+):
+    """The card of the request an order was made of, also when it recruits no more. Asked with the connection of
+    who looks, whoever took it."""
+    user = _a_person(current_user)
+    take = await drukarmy_takes.made_of(db, project_id)
+    return await drukarmy_requests.of_order(db, user, key=take.request_key, request_id=take.request_id)
 
 
 @router.post("/orders/{project_id}/read", response_model=DrukArmyOrder | None)

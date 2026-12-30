@@ -158,11 +158,15 @@ function Details({ request, readAt, dateFormat }: { request: DrukArmyRequestDeta
   );
 }
 
-/** One request with everything DrukArmy shows of it, and the way to take it: here, for who may, or on its own site. */
+/**
+ * One request with everything DrukArmy shows of it, and the way to take it: here, for who may, or on its own site.
+ * Opened from an order it is the request the order was made of: that is taken already.
+ */
 export function RequestModal({
   id,
   connection,
-  forAbroad,
+  forAbroad = false,
+  order,
   dateFormat,
   onClose,
 }: {
@@ -170,7 +174,8 @@ export function RequestModal({
   /** Whose eyes the request is seen with: another connection is another answer. */
   connection: string;
   /** Opened in the international section: its requests are taken on DrukArmy's own site only. */
-  forAbroad: boolean;
+  forAbroad?: boolean;
+  order?: { projectId: number };
   dateFormat: DateFormat;
   onClose: () => void;
 }) {
@@ -179,8 +184,8 @@ export function RequestModal({
   const pick = usePick();
   const [taking, setTaking] = useState(false);
   const { data, dataUpdatedAt, error, isFetching, refetch } = useQuery({
-    queryKey: ['drukarmyRequest', connection, id],
-    queryFn: () => api.drukarmyRequest(id),
+    queryKey: ['drukarmyRequest', connection, id, order?.projectId ?? null],
+    queryFn: () => (order ? api.drukarmyOrderRequest(order.projectId) : api.drukarmyRequest(id)),
     retry: false,
   });
   // Closed meanwhile: what was read before is no longer a request.
@@ -204,7 +209,7 @@ export function RequestModal({
             <ExternalLink className="w-4 h-4" />
             {t('drukarmyRequests.openOnSite')}
           </a>
-          {data && !gone && !forAbroad && canTakeFromDrukarmy(hasPermission) && (
+          {data && !gone && !forAbroad && !order && canTakeFromDrukarmy(hasPermission) && (
             <Button onClick={() => setTaking(true)}>
               <Printer className="w-4 h-4" />
               {t('drukarmyTake.title')}
