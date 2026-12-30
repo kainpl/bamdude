@@ -309,6 +309,60 @@ class DrukArmyPhotoOut(BaseModel):
     created_at: datetime
 
 
+class DrukArmyNoteRef(BaseModel):
+    issue_id: int
+    issue_code: str
+
+
+class DrukArmyShipment(BaseModel):
+    """One parcel of a take: a dispatch note with the report it has, if any, or a report made on DrukArmy's site
+    (``issue_id`` is None). What may be done about it is said here, for this reader."""
+
+    report_id: int | None = None
+    issue_id: int | None = None
+    issue_code: str | None = None
+    quantity: int
+    #: Its maker changed it on the site; None – the same.
+    quantity_there: int | None = None
+    #: DrukArmy's own number of the report.
+    code: str | None = None
+    method: str | None = None  # np / datn, or another of theirs
+    comment: str | None = None
+    #: The dispatch note's.
+    waybill: str | None = None
+    #: The report's, where it is another one.
+    waybill_there: str | None = None
+    #: Where the parcel is and what the recipient made of it, in DrukArmy's words.
+    parcel: str | None = None
+    quality: str | None = None
+    rejected: int = 0
+    #: ``none`` – nobody reported it; ``waiting`` – it goes by itself; ``asking`` – is it ``asks``?; ``refused``.
+    state: Literal["none", "waiting", "asking", "refused", "there"]
+    #: Why it does not go; of one that is there – why its waybill was not accepted.
+    reason: str | None = None
+    #: The number of the report on the site that may be this one.
+    asks: int | None = None
+    photos: list[DrukArmyPhotoOut] = []
+    #: Of a report made on the site: the notes without a report that may be it.
+    may_be: list[DrukArmyNoteRef] = []
+    actions: list[Literal["report", "waybill", "change", "retry", "without_waybill", "drop", "answer", "issue", "note"]]
+
+
+class DrukArmyShipping(BaseModel):
+    """What the window that issues the goods starts from."""
+
+    #: Why no report can be written now; None – one can.
+    why_not: Literal["not_accepted", "not_connected"] | None
+    #: The take was cancelled: a report is accepted all the same.
+    cancelled: bool
+    #: This person's last way of sending.
+    method: Literal["np", "datn"]
+    #: The product whose units are reported; None – it cannot be told.
+    product_id: int | None
+    #: DrukArmy's own code of it, for the words on the parcel.
+    product_code: str | None
+
+
 class DrukArmyRecipient(BaseModel):
     """Who a parcel goes to, as DrukArmy says it: read for the window that asks, and stored nowhere."""
 
@@ -446,10 +500,17 @@ class DrukArmyOrder(BaseModel):
     #: DrukArmy has another version of something, and this person may ask for it.
     can_update: bool
     sync_held: bool
+    #: The take on DrukArmy's site, which shows it to its maker only.
+    take_url: str | None = None
+    shipments: list[DrukArmyShipment] = []
+    #: The photos that belong to no parcel yet.
+    photos: list[DrukArmyPhotoOut] = []
+    #: None – the reader may not issue the order's goods.
+    shipping: DrukArmyShipping | None = None
 
 
 class DrukArmyUnorderedTake(BaseModel):
-    """A take with something left to ship and no order here."""
+    """A take with no order here, and something left to ship or a report that did not go yet."""
 
     take_id: int
     request_id: int
@@ -461,3 +522,7 @@ class DrukArmyUnorderedTake(BaseModel):
     minimum: int | None
     deadline: date | None
     materials: list[str]
+    #: Something is left of it, and no report on its way stands in the way of a new order.
+    can_order: bool
+    #: The reports that did not go yet.
+    shipments: list[DrukArmyShipment] = []

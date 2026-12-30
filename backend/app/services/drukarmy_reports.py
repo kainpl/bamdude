@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, func, insert, or_, select, update
+from sqlalchemy import and_, delete, false, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
@@ -162,6 +162,11 @@ async def tells_a_waybill(db: AsyncSession, take_id: int) -> bool:
     )
 
 
+async def of_take(db: AsyncSession, take_id: int) -> list[DrukArmyReport]:
+    """Every report of a take (its number there), the oldest first."""
+    return list(await db.scalars(_of(take_id).execution_options(populate_existing=True)))
+
+
 def _of(take_id: int):
     take = select(DrukArmyTake.id).where(DrukArmyTake.da_id == take_id).scalar_subquery()
     return select(DrukArmyReport).where(DrukArmyReport.take_id == take).order_by(DrukArmyReport.id)
@@ -271,7 +276,7 @@ async def _keep_made_there(db: AsyncSession, user: User, take_id: int, parcels: 
     be of a note here is asked about first; what is older is counted in the order's quantity."""
     order = select(Project.created_at).join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
     since = await db.scalar(order.where(DrukArmyTake.da_id == take_id))
-    rows = list(await db.scalars(_of(take_id).execution_options(populate_existing=True)))
+    rows = await of_take(db, take_id)
     going = [row for row in rows if row.state not in FINISHED_REPORTS]
     notes = await _waybills(db, going)
     await db.commit()
@@ -322,14 +327,20 @@ async def _is_there(token: str, number: int) -> bool:
     return True
 
 
-async def _units(db: AsyncSession, issue_id: int, product_id: int) -> int:
-    """The finished units of a product in a note; its loose parts are none."""
-    lines = select(func.coalesce(func.sum(StockIssueLine.quantity), 0)).where(
-        StockIssueLine.issue_id == issue_id,
-        StockIssueLine.product_id == product_id,
-        StockIssueLine.part_name.is_(None),
+def units_in_note(product_id: int | None):
+    """How many finished units of a product a note (``StockIssue``) has, as a part of a query; its loose parts
+    are none, and neither is what is left of a product that is gone."""
+    of_product = StockIssueLine.product_id == product_id if product_id is not None else false()
+    return (
+        select(func.coalesce(func.sum(StockIssueLine.quantity), 0))
+        .where(StockIssueLine.issue_id == StockIssue.id, of_product, StockIssueLine.part_name.is_(None))
+        .correlate(StockIssue)
+        .scalar_subquery()
     )
-    return await db.scalar(lines)
+
+
+async def _units(db: AsyncSession, issue_id: int, product_id: int) -> int:
+    return await db.scalar(select(units_in_note(product_id)).where(StockIssue.id == issue_id))
 
 
 def _clean(comment: str | None) -> str | None:
@@ -347,11 +358,11 @@ async def advance(
     lock; raises when DrukArmy does not answer, as a reading does."""
     if facts.parcels is None:
         return False
-    rows = list(await db.scalars(_of(facts.take_id).execution_options(populate_existing=True)))
+    rows = await of_take(db, facts.take_id)
     parcels = {parcel.number: parcel for parcel in facts.parcels}
     await db.commit()
     if await _gone(db, user, rows, parcels):
-        rows = list(await db.scalars(_of(facts.take_id).execution_options(populate_existing=True)))
+        rows = await of_take(db, facts.take_id)
     await _refresh(db, rows, parcels)
     going = [row for row in rows if row.state not in FINISHED_REPORTS]
     notes = await _waybills(db, going)

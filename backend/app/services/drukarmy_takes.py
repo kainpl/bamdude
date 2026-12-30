@@ -55,6 +55,7 @@ from backend.app.models.drukarmy import (
     DrukArmyVariant,
 )
 from backend.app.models.library import LibraryFile, LibraryFolder
+from backend.app.models.product import Product
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
@@ -67,6 +68,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyOrderTake,
     DrukArmyOwnTake,
     DrukArmyTakeOut,
+    DrukArmyText,
     DrukArmyUnorderedTake,
 )
 from backend.app.schemas.product import PartPrintParams
@@ -340,11 +342,16 @@ async def _forget(db: AsyncSession, intent_id: int) -> None:
 # --- What is taken and has no order -----------------------------------------------------------
 
 
-async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]:
+async def unordered(
+    db: AsyncSession, user: User, *, also: Mapping[int, DrukArmyTake] | None = None
+) -> list[DrukArmyUnorderedTake]:
     """The person's takes with something left to ship and no live order here, wherever they were taken.
-    It only reads: an open intent is the next press's to close."""
-    left = [t for t in await _shown(db, user, archived=False) if _is_open(t)]
+    It only reads: an open intent is the next press's to close. ``also`` – these too, by their numbers, whatever
+    became of them; one DrukArmy does not list any more is told of by what is kept."""
+    also = also or {}
+    left = [t for t in await _shown(db, user, archived=False) if _is_open(t) or t.take_id in also]
     ordered = await _orders_of(db, left)
+    listed = {t.take_id for t in left}
     return [
         DrukArmyUnorderedTake(
             take_id=t.take_id,
@@ -357,10 +364,50 @@ async def unordered(db: AsyncSession, user: User) -> list[DrukArmyUnorderedTake]
             minimum=t.minimum,
             deadline=t.deadline,
             materials=list(t.materials.values()),
+            can_order=_is_open(t),
         )
         for t in left
         if t.take_id not in ordered
-    ]
+    ] + [await _as_kept(db, row) for number, row in also.items() if number not in listed]
+
+
+async def _as_kept(db: AsyncSession, row: DrukArmyTake) -> DrukArmyUnorderedTake:
+    made = await db.execute(
+        select(DrukArmyProduct.code, Product.name)
+        .outerjoin(Product, Product.id == DrukArmyProduct.product_id)
+        .where(DrukArmyProduct.id == product_there(row))
+    )
+    code, name = made.tuples().first() or ("", None)
+    variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
+    return DrukArmyUnorderedTake(
+        take_id=row.da_id,
+        request_id=row.request_id,
+        code=code,
+        name=DrukArmyText(uk=name),
+        options=_options_of(variant),
+        reserved=row.reserved or 0,
+        shipped=row.shipped or 0,
+        minimum=None,
+        deadline=None,
+        materials=[],
+        can_order=False,
+    )
+
+
+def _options_of(variant: DrukArmyVariant | None) -> list[DrukArmyOption]:
+    return [DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()]
+
+
+def product_there(row: DrukArmyTake):
+    """Which of DrukArmy's products (its row here) a take is of, by its files or its variant, as a part of a query;
+    None – neither was shown."""
+    if row.files:
+        made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
+    elif row.da_variant_id is not None:
+        made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
+    else:
+        return None
+    return made.scalar_subquery()
 
 
 def _is_left(facts: TakeFacts) -> bool:
@@ -891,7 +938,7 @@ async def block(
     return DrukArmyOrder(
         request_id=row.request_id,
         url=_REQUEST_PAGE.format(row.request_id),
-        options=[DrukArmyOption.model_validate(option) for option in (variant.options if variant else None) or ()],
+        options=_options_of(variant),
         taken_by=await db.scalar(select(User.username).where(User.id == row.user_id)),
         mine=mine,
         take=take,

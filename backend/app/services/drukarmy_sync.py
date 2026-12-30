@@ -46,10 +46,8 @@ from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.archive import PrintArchive
 from backend.app.models.drukarmy import (
     DrukArmyProduct,
-    DrukArmyProductFile,
     DrukArmyReport,
     DrukArmyTake,
-    DrukArmyVariant,
 )
 from backend.app.models.library import LibraryFile
 from backend.app.models.project import Project
@@ -65,6 +63,7 @@ from backend.app.services import (
     drukarmy,
     drukarmy_connection,
     drukarmy_news,
+    drukarmy_parcels,
     drukarmy_reports,
     drukarmy_shipping,
     drukarmy_takes,
@@ -232,16 +231,12 @@ async def _products_of(db: AsyncSession, row: DrukArmyTake, as_one: Collection[i
         )
         if (product_id := await db.scalar(line)) is not None:
             return one([product_id])
-    if row.files:
-        made = select(DrukArmyProductFile.da_product_id).where(DrukArmyProductFile.id == row.files[0][0])
-    elif row.da_variant_id is not None:
-        made = select(DrukArmyVariant.da_product_id).where(DrukArmyVariant.id == row.da_variant_id)
-    else:  # its files were not shown: any of the order's that came from there
+    made = drukarmy_takes.product_there(row)
+    if made is None:  # its files were not shown: any of the order's that came from there
         ordered = set(await db.scalars(select(ProjectLine.product_id).where(ProjectLine.project_id == row.project_id)))
         theirs = select(DrukArmyProduct.product_id).where(DrukArmyProduct.product_id.in_({*ordered, *as_one}))
         return one(ordered) & one(await db.scalars(theirs))
-    product = select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made.scalar_subquery())
-    return one(await db.scalars(product))
+    return one(await db.scalars(select(DrukArmyProduct.product_id).where(DrukArmyProduct.id == made)))
 
 
 @dataclass(frozen=True)
@@ -340,7 +335,10 @@ async def block(
         return None
     paused = await held(db)
     take = await _shown(db, row, reader, paused=paused)
-    return await drukarmy_takes.block(db, row, reader, sees, take=take, sync_held=paused)
+    order = await drukarmy_takes.block(db, row, reader, sees, take=take, sync_held=paused)
+    product_id = await product_of(db, row)
+    parcels = await drukarmy_parcels.of_order(db, row, reader, product_id=product_id, connected=take.connected)
+    return order.model_copy(update=parcels)
 
 
 async def _shown(db: AsyncSession, row: DrukArmyTake, reader: User, *, paused: bool) -> DrukArmyOrderTake:
@@ -396,10 +394,10 @@ async def _asked(db: AsyncSession, row: DrukArmyTake, stand: Standing) -> DrukAr
         # It made what it made: more than that is news, and otherwise less went there than was taken.
         raised = sides.agreed is None or sides.reserved > sides.agreed
         why = "reopen" if sides.lines and theirs > sides.ours and raised else "left"
-        close = None  # DrukArmy closes only what has something shipped and is not to be made better
+        closes = None  # DrukArmy closes only what has something shipped and is not to be made better
         if sides.shipped and sides.state != "rejected":
-            close = "waits" if waits else "now"
-        return DrukArmyAsk(why=why, theirs=theirs, keep=False, adopt=None, close=close)
+            closes = "waits" if waits else "now"
+        return DrukArmyAsk(why=why, theirs=theirs, keep=False, adopt=None, close=closes)
     decision = decide(sides)
     if decision.move is not Move.ASK and not (decision.move is Move.APPLY and row.trouble):
         return None

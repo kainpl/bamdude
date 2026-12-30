@@ -98,6 +98,7 @@ from backend.app.services import (
     drukarmy_catalog,
     drukarmy_connection,
     drukarmy_folders,
+    drukarmy_parcels,
     drukarmy_photos,
     drukarmy_recipient,
     drukarmy_reports,
@@ -303,8 +304,9 @@ async def take_request(
 
 @router.get("/takes", response_model=list[DrukArmyUnorderedTake])
 async def list_unordered(db: AsyncSession = Depends(get_db), user: User = Depends(_person)):
-    """What this person took – here or on DrukArmy's site – and has no order for."""
-    return await drukarmy_takes.unordered(db, user)
+    """What this person took – here or on DrukArmy's site – and has no order for, with the parcels of such takes
+    that are not reported yet."""
+    return await drukarmy_parcels.strip(db, user)
 
 
 @router.post("/takes/{take_id}/order", response_model=DrukArmyTakeOut)
