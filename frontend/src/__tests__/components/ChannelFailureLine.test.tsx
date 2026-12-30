@@ -89,6 +89,17 @@ describe('a failing channel', () => {
     expect(screen.queryByText('Error')).toBeNull();
   });
 
+  it('says that the integration is off, for no message was lost', async () => {
+    const off = { ...FAILING, provider_type: 'homeassistant' as const, failure_kind: 'integration_off' as const };
+    const { rerender } = show({ ...off, failure_last_at: null, failure_reason: null });
+    expect(await screen.findByRole('status')).toHaveTextContent(/Home Assistant integration is turned off under Settings/);
+    expect(screen.queryByText('Error')).toBeNull();
+
+    const own = provider({ ...off, failure_last_at: null, enabled: false });
+    rerender(<NotificationProviderCard provider={own} onEdit={() => {}} />);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('says both when messages are lost too', async () => {
     show({ ...FAILING, provider_type: 'telegram', failure_kind: 'bot_refused', bot_state: 'refused' });
     await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(2));

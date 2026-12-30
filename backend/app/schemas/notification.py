@@ -354,9 +354,9 @@ class ChannelFailureFields(BaseModel):
     """A failure that is going on, of a channel or of a Telegram chat; every field is null when nothing is failing."""
 
     failing_since: datetime | None = None
-    # The last message that did not get through; null while only the bot itself fails.
+    # The last message that did not get through; null while only the bot itself fails, or its integration is off.
     failure_last_at: datetime | None = None
-    failure_kind: Literal["delivery", "bot_refused", "bot_silent"] | None = None
+    failure_kind: Literal["delivery", "bot_refused", "bot_silent", "integration_off"] | None = None
     failure_reason: str | None = None
 
 

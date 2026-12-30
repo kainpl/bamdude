@@ -6207,7 +6207,7 @@ export default {
     // Queue
     enableRetry: 'Увімкнути повторну спробу',
     // Home Assistant
-    homeAssistantDescription: 'Підключення розеток і датчиків через Home Assistant',
+    homeAssistantDescription: 'Розетки, датчики та сповіщення через Home Assistant. Вимкнено – усе це зупиняється.',
     environmentManagedLabel: '(Керується середовищем)',
     autoEnabledViaEnv: 'Автоматично увімкнено через змінні середовища',
     urlFromEnvReadOnly: 'Значення встановлено змінною середовища HA_URL (лише для читання)',
@@ -7063,7 +7063,7 @@ export default {
     increaseForWeakWifi: 'Збільште для принтерів зі слабким WiFi',
     // Home Assistant
     homeAssistant: 'Home Assistant',
-    homeAssistantFullDescription: 'Підключіть Home Assistant для розеток і датчиків лише для читання. Розетки підтримують switch, light, input_boolean і script; sensor та binary_sensor можна показувати на принтерах і біля місць зберігання котушок.',
+    homeAssistantFullDescription: 'Підключіть Home Assistant для розеток, датчиків лише для читання та сповіщень. Розетки підтримують switch, light, input_boolean і script; sensor та binary_sensor можна показувати на принтерах і біля місць зберігання котушок.',
     homeAssistantUrl: 'URL Home Assistant',
     longLivedAccessToken: 'Довгостроковий токен доступу',
     haTokenHint: 'Створіть токен в HA: Профіль \u2192 Довгострокові токени доступу \u2192 Створити токен',
@@ -16343,6 +16343,7 @@ export default {
     // NotificationProviderCard
     lastSuccess: 'Останнє: {{date}}',
     lastNotDelivered: 'Останнє повідомлення не доставлено: {{date}}',
+    homeAssistantOff: 'Нічого не надсилається: інтеграцію з Home Assistant вимкнено в «Налаштування → Мережа».',
     error: 'Помилка',
     printer: 'Принтер:',
     allPrinters: 'Усі принтери',

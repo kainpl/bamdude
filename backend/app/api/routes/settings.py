@@ -910,9 +910,12 @@ async def _update_settings(settings_update: AppSettingsUpdate, db: AsyncSession,
         # After every validation, before the first write (C047 §C1, S44).
         await change.decide(db, enabled=update_data.get("spoolman_enabled"), url=update_data.get("spoolman_url"))
 
-    for key in {"ha_url", "ha_token"} & update_data.keys():
-        if (await get_setting(db, key) or "") != (update_data[key] or ""):
-            # Every Home Assistant channel sends there: what failed was the old address or token.
+    for key in {"ha_url", "ha_token", "ha_enabled"} & update_data.keys():
+        stored, given = await get_setting(db, key) or "", update_data[key] or ""
+        if key == "ha_enabled":
+            stored, given = stored.lower() == "true", bool(given)
+        if stored != given:
+            # Every Home Assistant channel sends there: what failed was the old address, token or switch.
             from backend.app.services import channel_failures
 
             await channel_failures.reset_channels_of_type(db, "homeassistant")

@@ -78,12 +78,20 @@ def shown(row: Any) -> dict[str, Any]:
 
 
 def step(
-    failure: Failure, *, now: datetime, enabled: bool = True, bot: BotFact | None = None
+    failure: Failure,
+    *,
+    now: datetime,
+    enabled: bool = True,
+    bot: BotFact | None = None,
+    integration_on: bool | None = None,
 ) -> tuple[Failure, Tell | None]:
-    """The state after one look at it, and what to tell administrators."""
+    """The state after one look at it, and what to tell administrators.
+
+    ``integration_on`` is the switch in Settings of the service the channel goes through; ``None`` without one.
+    """
     if not enabled:
         return Failure(notified_at=failure.notified_at), None
-    failure = _with_bot(failure, bot, now)
+    failure = _as_seen(failure, bot, integration_on, now)
     if failure.since is None:
         return failure, None
 
@@ -100,6 +108,17 @@ def step(
     if cooling:
         return Failure(notified_at=failure.notified_at), None
     return Failure(notified_at=telling), "failed_and_over"
+
+
+def _as_seen(failure: Failure, bot: BotFact | None, integration_on: bool | None, now: datetime) -> Failure:
+    """The failure as what stands behind the channel leaves it now."""
+    if integration_on is None:
+        return _with_bot(failure, bot, now)
+    off = failure.open and failure.kind == "integration_off"
+    if not integration_on and not off:
+        # A message lost before is no longer why nothing comes.
+        return Failure(since=now, kind="integration_off", notified_at=failure.notified_at)
+    return replace(failure, ended_at=now) if integration_on and off else failure
 
 
 def _with_bot(failure: Failure, bot: BotFact | None, now: datetime) -> Failure:
@@ -373,7 +392,8 @@ async def review(*, now: datetime | None = None, session_factory=None) -> None:
                     select(*_channel_columns()).where(
                         or_(
                             NotificationProvider.failure_since.is_not(None),
-                            NotificationProvider.enabled.is_(True) & (NotificationProvider.provider_type == "telegram"),
+                            NotificationProvider.enabled.is_(True)
+                            & NotificationProvider.provider_type.in_(("telegram", "homeassistant")),
                         )
                     )
                 )
@@ -386,12 +406,14 @@ async def review(*, now: datetime | None = None, session_factory=None) -> None:
             .mappings()
             .all()
         )
+        switches = {row["id"]: await _integration_on(db, row) for row in channels}
     bots = _look_at_bots(row["id"] for row in channels if row["enabled"] and row["provider_type"] == "telegram")
 
     due: dict[int, str] = {}  # channel id -> the settings it was seen with
     for row in channels:
         was = Failure.of(row)
-        if step(was, now=now, enabled=bool(row["enabled"]), bot=bots.get(row["id"])) != (was, None):
+        seen = {"bot": bots.get(row["id"]), "integration_on": switches[row["id"]]}
+        if step(was, now=now, enabled=bool(row["enabled"]), **seen) != (was, None):
             due[row["id"]] = row["config"]
     for row in chats:
         was = Failure.of(row)
@@ -408,6 +430,13 @@ async def review(*, now: datetime | None = None, session_factory=None) -> None:
                 logger.warning(
                     "Failure notice of notification channel %s postponed (%s)", provider_id, type(exc).__name__
                 )
+
+
+async def _integration_on(db: AsyncSession, channel: Any) -> bool | None:
+    """Whether the integration a channel goes through is on in Settings; ``None`` for a channel of its own."""
+    from backend.app.services.homeassistant import integration_is_on
+
+    return await integration_is_on(db) if channel["provider_type"] == "homeassistant" else None
 
 
 def _channel_columns() -> list[Any]:
@@ -448,9 +477,11 @@ async def _settle(session_factory, provider_id: int, config: str, bot: BotFact |
             .one()
         )
         was, enabled = Failure.of(row), bool(row["enabled"])
-        state, tell = step(was, now=now, enabled=enabled, bot=bot)
+        # Asked again: a person may have switched it since the look.
+        switch = await _integration_on(db, row)
+        state, tell = step(was, now=now, enabled=enabled, bot=bot, integration_on=switch)
         # The failure the notice is about: ``state`` is already cleared when it is over.
-        told = _with_bot(was, bot, now) if enabled else was
+        told = _as_seen(was, bot, switch, now) if enabled else was
 
         rows = await db.execute(
             _chats_query()
@@ -503,13 +534,16 @@ def _say(key: str, **values: Any) -> str:
     return t(current_language(), "notify_ui", f"channel_failure.{key}", **values)
 
 
+_WHAT_FAILS = {"bot_refused": "refused", "integration_off": "integration_off"}
+
+
 def _channel_text(failure: Failure, tell: Tell) -> str:
     if tell == "recovered":
         return _say("works")
     text = (
         _say("lost", reason=_clause(failure.reason))
         if failure.kind == "delivery"
-        else _say("refused" if failure.kind == "bot_refused" else "silent")
+        else _say(_WHAT_FAILS.get(failure.kind, "silent"))
     )
     return f"{text} {_say('works_since')}" if tell == "failed_and_over" else text
 

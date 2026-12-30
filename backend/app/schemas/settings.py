@@ -695,7 +695,10 @@ class AppSettings(BaseModel):
     )
 
     # Home Assistant integration for smart plug control
-    ha_enabled: bool = Field(default=False, description="Enable Home Assistant integration for smart plug control")
+    ha_enabled: bool = Field(
+        default=False,
+        description="Enable the Home Assistant integration: smart plugs, sensors and notifications sent through it",
+    )
     ha_url: str = Field(default="", description="Home Assistant URL (e.g., http://192.168.1.100:8123)")
     ha_token: str = Field(default="", description="Home Assistant Long-Lived Access Token")
     ha_url_from_env: bool = Field(default=False, description="Whether HA URL is set via HA_URL environment variable")

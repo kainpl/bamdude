@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.models.notification import NotificationDigestQueue, NotificationProvider
+from backend.app.models.settings import Settings
 from backend.app.services.notification_service import notification_service
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -27,7 +28,7 @@ async def _provider_with_queue(db_session, config: dict) -> int:
         daily_digest_enabled=True,
         daily_digest_time="07:00",
     )
-    db_session.add(provider)
+    db_session.add_all([provider, Settings(key="ha_enabled", value="true")])
     await db_session.flush()
     db_session.add(
         NotificationDigestQueue(provider_id=provider.id, event_type="print_complete", title="Done", message="Done")

@@ -6098,7 +6098,7 @@ export default {
     // Queue
     enableRetry: 'Enable retry',
     // Home Assistant
-    homeAssistantDescription: 'Connect smart plugs and sensors through Home Assistant',
+    homeAssistantDescription: 'Smart plugs, sensors and notifications through Home Assistant. Turned off, all of them stop.',
     environmentManagedLabel: '(Environment Managed)',
     autoEnabledViaEnv: 'Automatically enabled via environment variables',
     urlFromEnvReadOnly: 'Value set by HA_URL environment variable (read-only)',
@@ -6948,7 +6948,7 @@ export default {
     increaseForWeakWifi: 'Increase for printers with weak WiFi',
     // Home Assistant
     homeAssistant: 'Home Assistant',
-    homeAssistantFullDescription: 'Connect to Home Assistant for smart plugs and read-only sensors. Plugs support switch, light, input_boolean and script; sensor and binary_sensor entities can be shown on printers or spool storage.',
+    homeAssistantFullDescription: 'Connect to Home Assistant for smart plugs, read-only sensors and notifications. Plugs support switch, light, input_boolean and script; sensor and binary_sensor entities can be shown on printers or spool storage.',
     homeAssistantUrl: 'Home Assistant URL',
     longLivedAccessToken: 'Long-Lived Access Token',
     haTokenHint: 'Create a token in HA: Profile → Long-Lived Access Tokens → Create Token',
@@ -15991,6 +15991,7 @@ export default {
     // NotificationProviderCard
     lastSuccess: 'Last: {{date}}',
     lastNotDelivered: 'The last message was not delivered: {{date}}',
+    homeAssistantOff: 'Nothing is sent: the Home Assistant integration is turned off under Settings → Network.',
     error: 'Error',
     printer: 'Printer:',
     allPrinters: 'All printers',

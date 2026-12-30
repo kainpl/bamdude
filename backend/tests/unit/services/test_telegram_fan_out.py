@@ -23,7 +23,7 @@ REVOKED = Delivery(False, "HTTP 401: Unauthorized", about="token")
 
 def chats(count):
     labels = ["Ivan", "Store", None, "Night"]
-    return [(SimpleNamespace(id=n + 1, chat_id=100 + n, label=labels[n]), "text") for n in range(count)]
+    return [(SimpleNamespace(id=n + 1, chat_id=100 + n, label=labels[n]), ["text"]) for n in range(count)]
 
 
 async def fan_out(monkeypatch, *answers):
@@ -114,6 +114,44 @@ async def test_no_connection_to_telegram_is_no_connection(monkeypatch):
     monkeypatch.setattr(service, "_get_client", AsyncMock(return_value=client))
     answer = await service._send_telegram(CONFIG, "text", chat_id="42")
     assert (answer.cause, answer.about) == ("unreachable", "service")
+
+
+class TestSeveralMessagesToAChat:
+    """A daily digest too long for one message (``notification_digest``)."""
+
+    @pytest.fixture
+    def pauses(self, monkeypatch):
+        slept = AsyncMock()
+        monkeypatch.setattr("backend.app.services.notification_service.asyncio.sleep", slept)
+        return lambda: [call.args[0] for call in slept.await_args_list]
+
+    async def _send(self, monkeypatch, texts, *answers, count=2):
+        service = NotificationService()
+        send = AsyncMock(side_effect=list(answers))
+        monkeypatch.setattr(service, "_send_telegram", send)
+        targets = [(chat, texts) for chat, _ in chats(count)]
+        answer = await service._fan_out_to_chats(CONFIG, targets, noun="digest", provider_id=1)
+        return answer, [(call.kwargs["chat_id"], call.args[1]) for call in send.await_args_list]
+
+    async def test_each_chat_gets_them_in_order_a_second_apart(self, monkeypatch, pauses):
+        answer, sent = await self._send(monkeypatch, ["1/2", "2/2"], OK, OK, OK, OK)
+        assert sent == [("100", "1/2"), ("100", "2/2"), ("101", "1/2"), ("101", "2/2")]
+        assert answer.success and [c.ok for c in answer.chats] == [True, True]
+        assert pauses() == [1.0, 1.0], "between the messages of one chat, not between chats"
+
+    async def test_one_message_waits_for_nothing(self, monkeypatch, pauses):
+        await self._send(monkeypatch, ["whole"], OK, OK)
+        assert pauses() == []
+
+    async def test_more_than_a_group_takes_in_a_minute_go_slower(self, monkeypatch, pauses):
+        # Telegram: no more than 20 messages a minute to one group.
+        await self._send(monkeypatch, ["x"] * 21, *[OK] * 21, count=1)
+        assert pauses() == [3.0] * 20
+
+    async def test_a_chat_that_missed_one_missed_the_digest_and_gets_no_more_of_it(self, monkeypatch, pauses):
+        answer, sent = await self._send(monkeypatch, ["1/3", "2/3", "3/3"], OK, SLOWED, OK, OK, OK)
+        assert sent[:3] == [("100", "1/3"), ("100", "2/3"), ("101", "1/3")]
+        assert [(c.ok, c.reason) for c in answer.chats] == [(False, SLOWED.detail), (True, "")]
 
 
 class TestNobodyToSendTo:

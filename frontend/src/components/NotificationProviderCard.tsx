@@ -113,6 +113,8 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
 
     const isTelegram = provider.provider_type === 'telegram';
     const botTrouble = isTelegram && provider.enabled && provider.bot_state && provider.bot_state !== 'running' ? provider.bot_state : null;
+    // The Home Assistant switch in Settings stops the channel: said here, for its own switch above is on.
+    const integrationOff = provider.enabled && !!provider.failing_since && provider.failure_kind === 'integration_off';
 
     // Flag -> subscribed, read off the provider row, and the subset to show as
     // chips. Both walk the API's list rather than a list written here.
@@ -209,7 +211,7 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                                     className="text-xs text-status-ok hidden sm:inline">{t('notifications.lastSuccess', {date: formatDateOnly(provider.last_success, undefined, dateFormat)})}</span>
                             )}
                             {/* Only show error if it's more recent than last success, and the card does not spell it out below */}
-                            {!hasLostMessage(provider) && !botTrouble && provider.last_error && provider.last_error_at && (
+                            {!hasLostMessage(provider) && !botTrouble && !integrationOff && provider.last_error && provider.last_error_at && (
                                 !provider.last_success || (parseUTCDate(provider.last_error_at)?.getTime() || 0) > (parseUTCDate(provider.last_success)?.getTime() || 0)
                             ) && (
                                 <span className="text-xs text-status-error"
@@ -237,6 +239,12 @@ export function NotificationProviderCard({provider, onEdit}: NotificationProvide
                     </div>
 
                     <ChannelFailureLine row={provider} className="mb-3"/>
+                    {integrationOff && (
+                        <div role="status" className="mb-3 px-2 py-1.5 bg-bambu-dark rounded-lg flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-status-warning"/>
+                            <p className="min-w-0 text-sm text-white">{t('notifications.homeAssistantOff')}</p>
+                        </div>
+                    )}
                     {botTrouble && (
                         <div role="status" className="mb-3 px-2 py-1.5 bg-bambu-dark rounded-lg flex items-start gap-2">
                             <AlertTriangle

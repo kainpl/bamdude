@@ -10,6 +10,8 @@ from urllib.parse import urlparse
 import httpx
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from backend.app.models.smart_plug import SmartPlug
 
 logger = logging.getLogger(__name__)
@@ -62,6 +64,13 @@ def _log_destination(url: str) -> str:
         return f"{parsed.scheme}://{host}" + (f":{parsed.port}" if parsed.port else "")
     except ValueError:
         return "?"
+
+
+async def integration_is_on(db: "AsyncSession") -> bool:
+    """Whether BamDude talks to Home Assistant at all: the switch in Settings, or an environment that sets both."""
+    from backend.app.api.routes.settings import get_homeassistant_settings
+
+    return bool((await get_homeassistant_settings(db))["ha_enabled"])
 
 
 class HomeAssistantService:

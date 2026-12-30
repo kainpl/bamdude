@@ -17,6 +17,7 @@
     "lost": "A message was not delivered: {reason}. BamDude does not send it again.",
     "refused": "Telegram refused the bot's token. Check the token.",
     "silent": "Telegram has not answered the bot for more than 5 minutes. BamDude keeps trying by itself.",
+    "integration_off": "The Home Assistant integration is turned off under Settings → Network, so nothing is sent through this channel.",
     "works": "Messages get through again.",
     "works_since": "The channel has worked again since.",
     "one_chat": "{channel}, chat \"{chat}\"",

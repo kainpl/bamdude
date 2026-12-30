@@ -63,6 +63,35 @@ class TestWhenItIsTold:
         assert step(Failure(), now=at(1), enabled=False, bot="refused") == (Failure(), None)
 
 
+class TestTheIntegration:
+    """A channel that sends through an integration with a switch of its own in Settings (Home Assistant)."""
+
+    def test_off_is_told_once_without_a_lost_message(self):
+        state, tell = step(Failure(), now=at(), integration_on=False)
+        assert (tell, state.kind, state.since, state.last_at) == ("failed", "integration_off", at(), None)
+        assert step(state, now=at(900), integration_on=False) == (state, None)
+
+    def test_off_takes_the_place_of_what_failed_before(self):
+        state, tell = step(lost(told=0), now=at(400), integration_on=False)
+        assert (tell, state.kind, state.since, state.last_at, state.reason) == (
+            "failed",
+            "integration_off",
+            at(400),
+            None,
+            None,
+        )
+
+    def test_on_ends_only_that(self):
+        off = Failure(since=at(), kind="integration_off", notified_at=at())
+        assert step(off, now=at(9), integration_on=True) == (Failure(notified_at=at()), "recovered")
+        delivery = lost(told=1)
+        assert step(delivery, now=at(9), integration_on=True) == (delivery, None)
+        assert step(Failure(), now=at(9), integration_on=True) == (Failure(), None)
+
+    def test_a_channel_switched_off_itself_says_nothing(self):
+        assert step(Failure(), now=at(), enabled=False, integration_on=False) == (Failure(), None)
+
+
 class TestTheBot:
     def test_unknown_changes_nothing(self):
         told = lost(told=1)

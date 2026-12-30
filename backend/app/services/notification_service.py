@@ -24,6 +24,7 @@ from backend.app.core.config import APP_VERSION
 from backend.app.models.notification import NotificationDigestQueue, NotificationLog, NotificationProvider
 from backend.app.models.notification_template import NotificationTemplate
 from backend.app.services import notification_inbox
+from backend.app.services.homeassistant import integration_is_on
 from backend.app.services.notification_credentials import (
     config_dict,
     credential_safe_sender,
@@ -33,6 +34,7 @@ from backend.app.services.notification_credentials import (
     safe_provider_message,
 )
 from backend.app.services.notification_delivery import ChatDelivery, Delivery
+from backend.app.services.notification_digest import MESSAGE_LIMIT, digest_messages
 from backend.app.services.notification_events import SENSOR_ALERT_FIELDS
 from backend.app.services.notify_client import NotifyClient, NotifyError, notify_credentials, notify_supports_photos
 from backend.app.utils import tray_ids
@@ -147,6 +149,9 @@ _USER_AGENT = f"BamDude/{APP_VERSION} (+https://github.com/kainpl/bamdude)"
 # next attempt. Two daily attempts; after that the events are dropped unsent
 # rather than arriving as news from another week.
 DIGEST_RETRY_HOURS = 48
+# How many minutes a look at the digests that took long, a service that would not answer, may be caught up with.
+# More of them passed: the computer slept, or its clock was set.
+_DIGEST_CATCH_UP = 30
 
 _BARK_INTERRUPTION_LEVELS = frozenset({"active", "timeSensitive", "critical", "passive"})
 
@@ -211,6 +216,11 @@ def _looks_like_cloudflare_challenge(response: httpx.Response) -> bool:
 _HA_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
 
 
+def _pause_between(messages: int) -> float:
+    """Seconds between the messages of one digest: Telegram asks for one a second to a chat, 20 a minute to a group."""
+    return 1.0 if messages <= 20 else 3.0
+
+
 def _is_ha_action(provider: Any) -> bool:
     """True for a Home Assistant provider set to run an action (upstream #2778).
 
@@ -258,7 +268,7 @@ class NotificationService:
         self._http_client: httpx.AsyncClient | None = None
         self._template_cache: dict[str, NotificationTemplate] = {}
         self._digest_scheduler_task: asyncio.Task | None = None
-        self._last_digest_check: str = ""  # "HH:MM" to avoid duplicate checks
+        self._last_digest_check: datetime | None = None  # the minute digests were last looked for
         # sha256 of a frame -> the name of its short-lived copy (see photo_link).
         self._photo_copies: dict[str, str] = {}
 
@@ -494,7 +504,9 @@ class NotificationService:
             elif provider_type == "webhook":
                 return await self._send_webhook(config, title, message, event_type="test")
             elif provider_type == "homeassistant":
-                return await self._send_homeassistant(config, title, message, db=db)
+                answer = Delivery.of(await self._send_homeassistant(config, title, message, db=db))
+                # A person asked whether it arrives: not sent is no success.
+                return Delivery.own(answer.detail) if answer.outcome == "skipped" else answer
             elif provider_type == "signal":
                 return await self._send_signal(config, title, message)
             elif provider_type == "gotify":
@@ -922,7 +934,7 @@ class NotificationService:
 
         return await self._fan_out_to_chats(
             config,
-            [(chat, message) for chat in target_chats],
+            [(chat, [message]) for chat in target_chats],
             noun="message",
             provider_id=provider_id,
             image_data=image_data,
@@ -932,13 +944,16 @@ class NotificationService:
         )
 
     async def _fan_out_to_chats(
-        self, config: dict, targets: list[tuple[Any, str]], *, noun: str, provider_id: int, **send
+        self, config: dict, targets: list[tuple[Any, list[str]]], *, noun: str, provider_id: int, **send
     ) -> Delivery:
-        """Send each chat its text and say what became of it, chat by chat.
+        """Send each chat its texts and say what became of them, chat by chat.
 
         Every chat is tried on its own: a group Telegram slows down, or one answer that came too late,
         must not cost the others their message. Only two answers make the rest pointless - no connection
         at all and a refused token - and the chats not tried then did not get the message either.
+
+        Several texts are one long digest: a chat that did not get one of them did not get the digest, and is
+        sent no more of it.
 
         What it comes to is the channel's trouble or the chats', never both: once a chat got the message,
         or Telegram answered about one of them, the bot itself works.
@@ -946,11 +961,14 @@ class NotificationService:
         answers: list[ChatDelivery] = []
         abouts: set[str] = set()
         stopped: Delivery | None = None
-        for chat, text in targets:
+        for chat, texts in targets:
             answer = stopped
             if answer is None:
-                answer = Delivery.of(
-                    await self._send_telegram(config, text, chat_id=str(chat.chat_id), provider_id=provider_id, **send)
+                answer = await self._send_in_turn(
+                    texts,
+                    lambda text, chat_id=str(chat.chat_id): self._send_telegram(
+                        config, text, chat_id=chat_id, provider_id=provider_id, **send
+                    ),
                 )
                 if not answer.success:
                     abouts.add(answer.about)
@@ -986,24 +1004,15 @@ class NotificationService:
         )
 
     @staticmethod
-    def _digest_message(entries: list, now: datetime) -> tuple[str, str]:
-        """``(title, body)`` of a digest of these queued events, grouped by event type."""
-        title = f"Daily Digest - {len(entries)} Events"
-        events_by_type: dict[str, list] = {}
-        for entry in entries:
-            events_by_type.setdefault(entry.event_type, []).append(entry)
-        body_parts = []
-        for event_type, rows in events_by_type.items():
-            event_label = event_type.replace("_", " ").title()
-            body_parts.append(f"== {event_label} ({len(rows)}) ==")
-            for entry in rows:
-                # An event a failed digest carried over says which day it is from.
-                carried = entry.created_at.date() != now.date()
-                time_str = entry.created_at.strftime("%d.%m %H:%M" if carried else "%H:%M")
-                printer_info = f"[{entry.printer_name}] " if entry.printer_name else ""
-                body_parts.append(f"  {time_str} {printer_info}{entry.title}")
-            body_parts.append("")
-        return title, "\n".join(body_parts)
+    async def _send_in_turn(messages: list, send: Callable[[Any], Any]) -> Delivery:
+        """Send the messages of one digest one after another; the first that does not go is the answer."""
+        for number, message in enumerate(messages):
+            if number:
+                await asyncio.sleep(_pause_between(len(messages)))
+            answer = Delivery.of(await send(message))
+            if not answer.success:
+                break
+        return answer
 
     @credential_safe_sender("telegram")
     async def _send_telegram_digest_to_chats(
@@ -1032,7 +1041,7 @@ class NotificationService:
         ``entries`` (N62 acceptance A04): the queued events themselves — then each chat gets the
         digest of the events of the printers it reaches (its list ∩ its group's reach) and the
         events of no printer; a chat left with nothing is not written to. Without ``entries`` every
-        chat gets ``title`` / ``body`` as given.
+        chat gets ``title`` / ``body`` as given. A digest too long for one message goes out in several.
         """
         bot_token = config.get("bot_token", "").strip()
         if not bot_token:
@@ -1064,17 +1073,17 @@ class NotificationService:
         if not chats:
             return Delivery.skipped("No chats opted into daily digest")
 
-        messages: dict[int, str] = {}
+        messages: dict[int, list[str]] = {}
         for chat in chats:
             if entries is None:
-                messages[chat.id] = f"*{title}*\n{body}"
+                messages[chat.id] = [f"*{title}*\n{body}"]
                 continue
             own = [entry for entry in entries if chat.allows_printer(entry.printer_id)]
             if own:
-                chat_title, chat_body = self._digest_message(
-                    own, now or datetime.now(timezone.utc).replace(tzinfo=None)
+                parts = digest_messages(
+                    own, now or datetime.now(timezone.utc).replace(tzinfo=None), limit=MESSAGE_LIMIT["telegram"]
                 )
-                messages[chat.id] = f"*{chat_title}*\n{chat_body}"
+                messages[chat.id] = [f"*{chat_title}*\n{chat_body}" for chat_title, chat_body in parts]
         chats = [chat for chat in chats if chat.id in messages]
         if not chats:
             return Delivery.skipped("No digest events for the chats' printers")
@@ -1616,14 +1625,13 @@ class NotificationService:
         Defaults to persistent_notification/create, but supports
         custom services via config["service"] (e.g. notify.mobile_app_myphone).
 
+        The integration's switch stops it: BamDude then sends nothing there, as it reads no sensor and switches
+        no plug.
+
         With config["mode"] == "action" (upstream #2778) the Data object is the whole request body, so
         non-notify services (light.turn_off, script.turn_on, ...) pass HA's schema check. *variables*
         fill {placeholders} in the Data field's string values in both modes.
         """
-        action_mode = str(config.get("mode") or "").strip() == "action"
-        if action_mode and not (config.get("service") or "").strip():
-            return False, "Action mode needs a Home Assistant service, e.g. light.turn_off or script.turn_on."
-
         # Get HA connection settings from global config
         ha_url = ""
         ha_token = ""
@@ -1633,6 +1641,11 @@ class NotificationService:
 
             try:
                 ha_settings = await get_homeassistant_settings(db)
+                if not ha_settings.get("ha_enabled"):
+                    return Delivery.skipped(
+                        "The Home Assistant integration is turned off. "
+                        "Turn it on in Settings → Network → Home Assistant."
+                    )
                 ha_url = ha_settings.get("ha_url", "")
                 ha_token = ha_settings.get("ha_token", "")
             except Exception as e:
@@ -1644,6 +1657,10 @@ class NotificationService:
 
             ha_url = os.environ.get("HA_URL", "")
             ha_token = os.environ.get("HA_TOKEN", "")
+
+        action_mode = str(config.get("mode") or "").strip() == "action"
+        if action_mode and not (config.get("service") or "").strip():
+            return False, "Action mode needs a Home Assistant service, e.g. light.turn_off or script.turn_on."
 
         if not ha_url or not ha_token:
             return False, (
@@ -2166,6 +2183,10 @@ class NotificationService:
         / webhook / homeassistant / callmebot) keep the legacy
         provider-level event gate.
 
+        A Home Assistant provider is not asked while the integration is switched
+        off in Settings: like one switched off itself, it is sent nothing, logs
+        nothing and collects no digest.
+
         ``unscoped_only`` is for farm-wide news that belongs to no printer —
         a sensor stands in a place, not on a machine. Without it, calling with
         ``printer_id=None`` applies no filter at all, so a provider somebody
@@ -2200,6 +2221,8 @@ class NotificationService:
         with db.no_autoflush:
             rows = list((await db.execute(telegram_q)).scalars().all())
             rows.extend(p for p in (await db.execute(other_q)).scalars().all() if p.wants_event(event_field))
+            if any(p.provider_type == "homeassistant" for p in rows) and not await integration_is_on(db):
+                rows = [p for p in rows if p.provider_type != "homeassistant"]
         # Printer scope (m157 3b — JSON list, decided in Python like the event
         # gate): a scoped provider receives only its printers' events, and
         # ``unscoped_only`` farm-wide news reaches unscoped providers only —
@@ -4536,6 +4559,8 @@ class NotificationService:
 
             if not provider or not provider.enabled:
                 return
+            if provider.provider_type == "homeassistant" and not await integration_is_on(db):
+                return
 
             if _is_ha_action(provider):
                 # An action has no digest (upstream #2778): sending one would run the service again,
@@ -4574,8 +4599,9 @@ class NotificationService:
                 logger.debug("No queued notifications for provider %s", provider.name)
                 return
 
-            title, body = self._digest_message(queue_entries, now)
+            [(title, body)] = digest_messages(queue_entries, now)
             provider_name, sent_config = provider.name, provider.config
+            await db.commit()  # several messages take a while: no transaction stays open meanwhile
 
             # Send the digest. Telegram has its own dedicated path that fans
             # out only to chats with daily_digest=True (see method docstring
@@ -4590,7 +4616,10 @@ class NotificationService:
                     )
                 )
             else:
-                delivery = Delivery.of(await self._send_to_provider(provider, title, body, db, bypass_quiet_hours=True))
+                delivery = await self._send_in_turn(
+                    digest_messages(queue_entries, now, limit=MESSAGE_LIMIT.get(provider.provider_type)),
+                    lambda part: self._send_to_provider(provider, *part, db, bypass_quiet_hours=True),
+                )
             if delivery.success:
                 logger.info("Sent daily digest with %s events to %s", len(queue_entries), provider_name)
             else:
@@ -4621,16 +4650,22 @@ class NotificationService:
                 error_message=_journal_error(delivery),
             )
 
+    def _minutes_to_look_at(self) -> list[str]:
+        """This minute, once, and those the last look ran past: a long digest must not cost the next channel its own."""
+        minute = datetime.now().replace(second=0, microsecond=0)
+        last, self._last_digest_check = self._last_digest_check, minute
+        passed = 1 if last is None else round((minute - last).total_seconds() / 60)
+        if not 0 <= passed <= _DIGEST_CATCH_UP:
+            passed = 1
+        return [(minute - timedelta(minutes=ago)).strftime("%H:%M") for ago in reversed(range(passed))]
+
     async def check_and_send_digests(self):
         """Check all providers and send digests if it's their scheduled time."""
         from backend.app.core.database import async_session
 
-        current_time = datetime.now().strftime("%H:%M")
-
-        # Avoid duplicate checks within the same minute
-        if current_time == self._last_digest_check:
+        minutes = self._minutes_to_look_at()
+        if not minutes:
             return
-        self._last_digest_check = current_time
 
         async with async_session() as db:
             # Find all providers with digest enabled at this time
@@ -4638,7 +4673,7 @@ class NotificationService:
                 select(NotificationProvider).where(
                     NotificationProvider.enabled.is_(True),
                     NotificationProvider.daily_digest_enabled.is_(True),
-                    NotificationProvider.daily_digest_time == current_time,
+                    NotificationProvider.daily_digest_time.in_(minutes),
                 )
             )
             providers = result.scalars().all()
