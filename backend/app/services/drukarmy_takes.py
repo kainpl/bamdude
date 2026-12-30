@@ -365,6 +365,7 @@ async def unordered(
             deadline=t.deadline,
             materials=list(t.materials.values()),
             can_order=_is_open(t),
+            can_refuse=_is_left(t),
         )
         for t in left
         if t.take_id not in ordered
@@ -391,6 +392,7 @@ async def _as_kept(db: AsyncSession, row: DrukArmyTake) -> DrukArmyUnorderedTake
         deadline=None,
         materials=[],
         can_order=False,
+        can_refuse=False,
     )
 
 

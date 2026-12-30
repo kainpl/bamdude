@@ -503,6 +503,13 @@ async def change_report(
     await drukarmy_sync.hurry(db, report_id)
 
 
+@router.post("/reports/{report_id}/without-waybill", status_code=204)
+async def send_without_waybill(report_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+    """Send it with the waybill in the comment only: PrintArmy has the number in another report."""
+    await drukarmy_reports.without_waybill(db, report_id)
+    await drukarmy_sync.hurry(db, report_id)
+
+
 @router.post("/reports/{report_id}/drop", status_code=204)
 async def drop_report(report_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
     """Leave its dispatch note without a report; the ones after it go on."""

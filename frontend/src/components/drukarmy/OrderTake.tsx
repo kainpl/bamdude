@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Loader2 } from 'lucide-react';
+import { ExternalLink, Loader2 } from 'lucide-react';
 
 import { api, type DrukArmyOrder } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
@@ -9,8 +9,11 @@ import { useUiPreferences } from '../../hooks/useUiPreferences';
 import { formatCalendarDate, formatRelativeTime } from '../../utils/date';
 import { invalidateOrderViews } from '../../utils/queryInvalidation';
 import { Button } from '../Button';
+import { CloseTake } from './CloseTake';
 import { keepOrderBlock } from './orderBlock';
+import { unitsOnTheWay } from './parcels';
 import { RefuseTake } from './RefuseTake';
+import { RestoreTake } from './RestoreTake';
 
 type Press = 'here' | 'there' | 'prolong';
 
@@ -79,7 +82,10 @@ export function OrderTake({ orderId, active, block, canEdit, onOrderAction }: {
   const presses = (label: string, what: Press) => button(label, () => press.mutate(what), what);
   const keepLabel = ask?.why === 'closes' ? t('drukarmyOrder.close') : t(ask?.why === 'finished' ? 'drukarmyOrder.raise' : 'drukarmyOrder.keep', { quantity: take.ours });
   const adoptLabel = t(ask?.why === 'cancelled' ? 'drukarmyOrder.change' : 'drukarmyOrder.adopt', { quantity: ask?.adopt });
-  const several = ask?.adopt === null && !['zero', 'nothing_left', 'reopen'].includes(ask.why);
+  const several = ask?.adopt === null && !['zero', 'nothing_left', 'reopen', 'left'].includes(ask.why);
+  // A number does not close it: nothing was shipped of it, or PrintArmy wants it made better.
+  const onlyRefuse = (ask?.why === 'closes' && !ask.keep) || (ask?.why === 'left' && ask.close === null);
+  const onTheWay = unitsOnTheWay(block.shipments);
   const warning = 'text-amber-700 dark:text-amber-400';
   return (
     <div className="space-y-2 text-sm">
@@ -93,8 +99,22 @@ export function OrderTake({ orderId, active, block, canEdit, onOrderAction }: {
             take.correction !== 0 && t(take.correction > 0 ? 'drukarmyOrder.defective' : 'drukarmyOrder.shippedBefore', { quantity: Math.abs(take.correction) }),
           ].filter(Boolean).join(' · ')}
           {old && <span className="text-bambu-gray"> · {t('drukarmyOrder.asOf', { when: formatRelativeTime(take.read_at, 'system', t) })}</span>}
+          {block.take_url && (
+            <a
+              href={block.take_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t('drukarmyOrder.openTake')}
+              data-hint={t('drukarmyOrder.openTake')}
+              className="ml-1.5 inline-block align-[-2px] text-bambu-gray hover:text-white"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
         </p>
-        {theirs && take.can_refuse && <RefuseTake takeId={take.take_id} left={Math.max(0, take.reserved - take.shipped)} ordered />}
+        {theirs && take.can_refuse && (
+          <RefuseTake takeId={take.take_id} left={Math.max(0, take.reserved - take.shipped - onTheWay)} onTheWay={onTheWay} ordered />
+        )}
       </div>
       {live.error && <p className="text-xs text-bambu-gray">{live.error.message}</p>}
       {block.sync_held && <p className={warning}>{t('drukarmyOrder.held')}</p>}
@@ -115,10 +135,15 @@ export function OrderTake({ orderId, active, block, canEdit, onOrderAction }: {
       {ask && !live.isLoading && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className={`min-w-0 flex-1 basis-60 space-y-1 ${warning}`}>
-            <p>{ask.why === 'nothing_left' ? t('drukarmyOrder.nothingLeft') : t('drukarmyOrder.differs', { theirs: ask.theirs, ours: take.ours })}</p>
-            {ask.why === 'closes' && !ask.keep && (
+            <p>
+              {ask.why === 'nothing_left' ? t('drukarmyOrder.nothingLeft')
+                : ask.why === 'left' ? t('drukarmyOrder.left', { reserved: take.reserved, shipped: take.shipped })
+                  : t('drukarmyOrder.differs', { theirs: ask.theirs, ours: take.ours })}
+            </p>
+            {onlyRefuse && (
               <p>{block.mine ? t('drukarmyOrder.onlyRefuse.mine') : t('drukarmyOrder.onlyRefuse.other', { name: block.taken_by })}</p>
             )}
+            {canEdit && ask.close === 'waits' && <p>{t('drukarmyOrder.closeWaits')}</p>}
             {canEdit && ask.stays_closed && <p>{t('drukarmyOrder.staysClosed')}</p>}
             {canEdit && several && <p>{t('drukarmyOrder.severalLines')}</p>}
           </div>
@@ -128,10 +153,12 @@ export function OrderTake({ orderId, active, block, canEdit, onOrderAction }: {
               {take.connected && ask.adopt !== null && presses(adoptLabel, 'there')}
               {(ask.why === 'zero' || ask.why === 'nothing_left') && button(t('orders.confirm.cancelYes'), () => onOrderAction('cancel'))}
               {ask.why === 'reopen' && button(t('drukarmyOrder.reopen'), () => onOrderAction('reopen'))}
+              {take.connected && ask.close !== null && <CloseTake orderId={orderId} take={take} disabled={busy || ask.close === 'waits'} />}
             </div>
           )}
         </div>
       )}
+      <RestoreTake orderId={orderId} take={take} disabled={busy} />
       {take.cancels_on && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className={`min-w-0 flex-1 basis-60 ${warning}`}>

@@ -627,11 +627,15 @@ async def test_given_up(ships):
 
 async def test_without_the_waybill(ships):
     await not_accepted(ships)
+    ships.there.report_answers.append((httpx.Response(400, json={"message": "no"}), False))
+    await ships.done("without-waybill")
+    assert await ships.states() == ["refused", "there"]
     (photo,) = await ships.farm.all(DrukArmyPhoto)
     await ships.db.commit()
-    await ships.done("change", method="np", comment="Одна коробка", photos=[photo.id], without_waybill=True)
-    fields, _ = ships.there.report_posts[-1]
-    assert "ttn" not in fields
+    # Said once: a report refused for something else and changed goes without it as well.
+    await ships.done("change", method="np", comment="Одна коробка", photos=[photo.id])
+    fields, files = ships.there.report_posts[-1]
+    assert "ttn" not in fields and len(files) == 1
     assert fields["fulfillment_request_comment"] == f"ТТН {WAYBILL}\nОдна коробка"
     row = await ships.report_row()
     assert (row.state, row.unshared, row.agreed_waybill) == ("there", WAYBILL, "")
@@ -657,6 +661,7 @@ async def test_what_is_there_cannot_be_changed(ships):
     changed = {"method": "np", "photos": [photo.id]}
     answers = [
         await ships.does("retry"),
+        await ships.does("without-waybill"),
         await ships.does("drop"),
         await ships.does("change", **changed),
         await ships.does("answer", site_report=1, same=True),
@@ -745,7 +750,7 @@ async def test_who_may(ships):
     with ships.offline():
         await ships.goes(8)
     for headers in (reader, key):
-        for what in ("retry", "drop", "change", "answer"):
+        for what in ("retry", "drop", "without-waybill", "change", "answer"):
             assert (await ships.does(what, headers=headers)).status_code == 403, what
         path = f"{API}/orders/{ships.project}/reports"
         assert (await ships.pressed("POST", path, {"issue_id": ships.issue}, headers)).status_code == 403

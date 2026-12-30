@@ -6,6 +6,7 @@ import { DuplicateOrderModal } from '../DuplicateOrderModal';
 import { OrderModal } from '../OrderModal';
 import { OrderCoverDialog } from '../OrderCover';
 import { FulfilmentDialog } from '../fulfilment/FulfilmentDialog';
+import type { SiteParcel } from '../../drukarmy/useShipReport';
 import type { FulfilmentMode } from '../fulfilment/fulfilmentState';
 import type { OrderAction } from './orderMenu';
 import { isOrderDetail as isDetail, type OrderRef } from './orderRef';
@@ -21,6 +22,8 @@ import { CancelOrderDialog } from './CancelOrderDialog';
 export interface RunExtra {
   mode?: FulfilmentMode;
   complete?: boolean;
+  /** The goods are a parcel reported on the PrintArmy site already. */
+  there?: SiteParcel;
   /** The full detail or the list row the door has — the dialogs that need more than the ref read it. */
   order?: Order | OrderListItem;
   /** Set by a view that observes the order's own query: it forgets the entry when it unmounts. */
@@ -43,7 +46,7 @@ type Active =
   | { kind: 'create'; defaultCustomerId: number | null }
   | { kind: 'edit'; ref: OrderRef; order: Order | OrderListItem | undefined }
   | { kind: 'duplicate'; ref: OrderRef }
-  | { kind: 'fulfil'; ref: OrderRef; mode: FulfilmentMode; complete: boolean }
+  | { kind: 'fulfil'; ref: OrderRef; mode: FulfilmentMode; complete: boolean; there?: SiteParcel }
   | { kind: 'cancel'; ref: OrderRef }
   | { kind: 'confirm'; which: OrderConfirmKind; ref: OrderRef; onDeleted?: () => void }
   | { kind: 'bank'; ref: OrderRef; order: Order | undefined }
@@ -130,7 +133,7 @@ export function useOrderActions({
         open({ kind: 'duplicate', ref });
         return;
       case 'fulfil':
-        open({ kind: 'fulfil', ref, mode: extra.mode ?? 'all', complete: extra.complete ?? false });
+        open({ kind: 'fulfil', ref, mode: extra.mode ?? 'all', complete: extra.complete ?? false, there: extra.there });
         return;
       case 'complete':
         open({ kind: 'fulfil', ref, mode: 'all', complete: true });
@@ -189,7 +192,9 @@ export function useOrderActions({
   } else if (active?.kind === 'duplicate') {
     dialogs = <DuplicateOrderModal order={active.ref} onClose={close} />;
   } else if (active?.kind === 'fulfil') {
-    dialogs = <FulfilmentDialog order={active.ref} mode={active.mode} complete={active.complete} onClose={close} />;
+    dialogs = (
+      <FulfilmentDialog order={active.ref} mode={active.mode} complete={active.complete} there={active.there} onClose={close} />
+    );
   } else if (active?.kind === 'cancel') {
     dialogs = <CancelOrderDialog order={active.ref} onClose={close} />;
   } else if (active?.kind === 'confirm') {

@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 
 import { UntakenOrders } from '../../components/drukarmy/UntakenOrders';
-import { TAKE } from '../fixtures/drukarmy';
+import { SHIPMENT, TAKE } from '../fixtures/drukarmy';
 import { server } from '../mocks/server';
 import { render } from '../utils';
 
@@ -94,6 +94,71 @@ describe('UntakenOrders', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Give the request back' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Nothing is left to print');
+  });
+
+  describe('with a parcel on its way', () => {
+    const REFUSED = { ...SHIPMENT, quantity: 4, state: 'refused', code: null, reason: 'PrintArmy already has this waybill.', actions: ['retry', 'without_waybill', 'drop'] };
+    const waits = { ...TAKE, can_order: false, shipments: [REFUSED] };
+
+    it('gives no new order meanwhile, says why and what to do about the parcel', async () => {
+      serve([waits]);
+      render(<UntakenOrders connection="a" />);
+      const strip = await screen.findByRole('region');
+      expect(strip).toHaveTextContent('No new order can be made of it until its parcel is reported to PrintArmy.');
+      const parcel = within(strip).getByTestId('parcel');
+      expect(parcel).toHaveTextContent('DN-0041');
+      expect(parcel).toHaveTextContent('The report was not accepted. PrintArmy already has this waybill.');
+      expect(within(strip).getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
+        'Give the request back',
+        'Retry',
+        'Send without the waybill',
+        'Do not report',
+      ]);
+      fireEvent.click(within(strip).getByRole('button', { name: 'Give the request back' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Give the request back?' });
+      expect(dialog).toHaveTextContent('11 not shipped yet go back');
+      expect(dialog).toHaveTextContent('A report of 4 pcs is still on its way');
+    });
+
+    it('sends it again, and the strip is read again', async () => {
+      serve([waits]);
+      server.use(
+        http.post('/api/v1/drukarmy/reports/6/retry', () => {
+          serve([TAKE]);
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      render(<UntakenOrders connection="a" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+      expect(await screen.findByRole('button', { name: 'Create an order' })).toBeInTheDocument();
+      expect(screen.queryByTestId('parcel')).toBeNull();
+    });
+
+    it('leaves it unreported only after a confirmation: there is no order to report it from again', async () => {
+      serve([waits]);
+      let dropped = 0;
+      server.use(
+        http.post('/api/v1/drukarmy/reports/6/drop', () => {
+          dropped += 1;
+          serve([TAKE]);
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      render(<UntakenOrders connection="a" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Do not report' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Leave the parcel unreported?' });
+      expect(dropped).toBe(0);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Do not report' }));
+      expect(await screen.findByRole('button', { name: 'Create an order' })).toBeInTheDocument();
+      expect([dropped, screen.queryByRole('dialog')]).toEqual([1, null]);
+    });
+
+    it('has nothing to give back of a take that is over', async () => {
+      serve([{ ...waits, can_refuse: false }]);
+      render(<UntakenOrders connection="a" />);
+      await screen.findByTestId('parcel');
+      expect(screen.queryByRole('button', { name: 'Give the request back' })).toBeNull();
+    });
   });
 
   it('says that it could not be read, and asks again', async () => {

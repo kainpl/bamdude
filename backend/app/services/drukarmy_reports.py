@@ -743,10 +743,17 @@ async def change(db: AsyncSession, report_id: int, data: DrukArmyReportChange) -
         if issue is not None and "waybill" in data.model_fields_set:
             await stock_issues.update(db, issue, waybill=data.waybill)
         row.method, row.comment = data.method, _clean(data.comment)
-        row.unshared = issue.waybill if issue is not None and data.without_waybill else None
         _anew(row)
         await db.flush()
         await drukarmy_photos.bind(db, row.id, data.photos, project_id)
+
+
+async def without_waybill(db: AsyncSession, report_id: int) -> None:
+    """DrukArmy has the note's waybill in another report: send it in the comment. The note keeps it, and it is not
+    said again until it is another one there."""
+    async with pressed(db, report_id, "waiting", "asking", "refused") as row:
+        row.unshared = await db.scalar(select(StockIssue.waybill).where(StockIssue.id == row.issue_id))
+        _anew(row)
 
 
 async def drop(db: AsyncSession, report_id: int) -> None:

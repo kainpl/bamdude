@@ -524,5 +524,7 @@ class DrukArmyUnorderedTake(BaseModel):
     materials: list[str]
     #: Something is left of it, and no report on its way stands in the way of a new order.
     can_order: bool
+    #: Something is left of it to give back.
+    can_refuse: bool
     #: The reports that did not go yet.
     shipments: list[DrukArmyShipment] = []

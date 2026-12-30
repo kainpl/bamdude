@@ -30,8 +30,6 @@ class DrukArmyReportChange(DrukArmyReportIn):
 
     #: The note's; left out – it stays as it is.
     waybill: str | None = Field(default=None, max_length=WAYBILL_MAX)
-    #: DrukArmy has the number in another report: it goes in the comment, and the note keeps it.
-    without_waybill: bool = False
 
 
 class DrukArmyReportAnswer(BaseModel):

@@ -64,6 +64,7 @@ export const TAKE: DrukArmyUnorderedTake = {
   deadline: null,
   materials: ['PLA', 'PETG'],
   can_order: true,
+  can_refuse: true,
   shipments: [],
 };
 

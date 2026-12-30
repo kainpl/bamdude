@@ -4,6 +4,7 @@ import { ExternalLink } from 'lucide-react';
 
 import { CopyButton } from '../CopyButton';
 import { BatchPhotos } from './BatchPhotos';
+import { useParcelWords } from './requestText';
 import { COMMENT_MAX, type ReportDraft } from './useReportDraft';
 
 const HOW_TO_PACK = 'https://app.drukarmy.org.ua/school/pakuvannia-nadrukovanykh-vyrobiv';
@@ -21,7 +22,7 @@ export function ReportFields({ orderId, draft, quantity, waybill, requestId, cod
 }) {
   const { t } = useTranslation();
   const name = useId();
-  const words = t('drukarmyShip.parcelWords', { request: requestId, code: code ?? '', count: quantity }).replace(/ {2,}/g, ' ');
+  const words = useParcelWords()(requestId, code, quantity);
   return (
     <div className="space-y-3 text-sm">
       <div role="radiogroup" aria-label={t('drukarmyShip.method')} className="flex flex-wrap items-center gap-x-4 gap-y-1">

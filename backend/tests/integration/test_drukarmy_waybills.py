@@ -150,7 +150,7 @@ async def test_a_number_that_stays_here(ships):
     """It went only as a comment; what somebody writes there leaves it alone, and the next one is sent."""
     ships.there.ship(ships.number, 1, ttn=A)
     await ships.goes(8, waybill=A)
-    await ships.done("change", method="np", photos=await ships.photos(), without_waybill=True)
+    await ships.done("without-waybill")
     await ships.passes(ROUND)
     assert (await noted(ships), there(ships)[1][0], ships.there.report_puts) == ([A], None, [])
     await writes(ships, B)

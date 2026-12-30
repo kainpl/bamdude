@@ -6837,6 +6837,8 @@ export interface DrukArmyUnorderedTake {
   materials: string[];
   /** Something is left of it, and no report on its way stands in the way of a new order. */
   can_order: boolean;
+  /** Something is left of it to give back. */
+  can_refuse: boolean;
   /** The reports that did not go yet. */
   shipments: DrukArmyShipment[];
 }
@@ -15750,9 +15752,12 @@ export const api = {
   drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
     request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
   drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
-  /** A `waybill` left out stays as it is; `without_waybill` – it goes in words, and the note keeps it. */
-  drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null; without_waybill?: boolean }) =>
+  /** A `waybill` left out stays as it is. */
+  drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null }) =>
     request<void>(`/drukarmy/reports/${reportId}/change`, { method: 'POST', body: JSON.stringify(body) }),
+  /** The waybill goes in the comment, and the dispatch note keeps it. */
+  drukarmyReportWithoutWaybill: (reportId: number) =>
+    request<void>(`/drukarmy/reports/${reportId}/without-waybill`, { method: 'POST' }),
   /** The dispatch note stays without a report. */
   drukarmyReportDrop: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/drop`, { method: 'POST' }),
   /** Is the report `site_report` made on the site this one? If not, this one is sent. */

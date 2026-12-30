@@ -337,12 +337,24 @@ async def test_the_strip_has_the_report_that_waits(ships):
     assert await strip(ships) == []
     await deleted(ships)
     (take,) = await strip(ships)
-    assert (take["take_id"], take["can_order"]) == (ships.number, False)
+    assert (take["take_id"], take["can_order"], take["can_refuse"]) == (ships.number, False, True)
     (shown,) = take["shipments"]
     assert (shown["report_id"], shown["quantity"], shown["state"]) == (ships.report, 4, "refused")
     assert shown["actions"] == ["retry", "without_waybill", "drop"]
     await ships.done("drop")
     (take,) = await strip(ships)
+    assert (take["shipments"], take["can_order"]) == ([], True)
+
+
+async def test_the_strip_sends_it_without_its_waybill(ships):
+    """The order's page is gone, and its photos with it: the report still has its own."""
+    ships.there.ship(ships.number, 1, ttn=A)
+    await ships.goes(4, waybill=A)
+    await deleted(ships)
+    await ships.done("without-waybill")
+    fields, files = ships.there.report_posts[-1]
+    assert ("ttn" in fields, A in fields["fulfillment_request_comment"], len(files)) == (False, True, 1)
+    ((take),) = await strip(ships)
     assert (take["shipments"], take["can_order"]) == ([], True)
 
 
@@ -365,7 +377,8 @@ async def test_the_strip_shows_a_take_that_is_over(ships, listed):
     await deleted(ships)
     ships.farm.there(ships.number, state="cancelled", archived=not listed)
     (take,) = await strip(ships)
-    assert (take["take_id"], take["can_order"], len(take["shipments"])) == (ships.number, False, 1)
+    assert (take["take_id"], take["can_order"], take["can_refuse"]) == (ships.number, False, False)
+    assert len(take["shipments"]) == 1
     assert (take["request_id"], take["code"]) == (
         ships.farm.fake.one(ships.number)["request"]["id"],
         product_code(ships),

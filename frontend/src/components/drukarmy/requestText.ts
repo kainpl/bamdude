@@ -68,6 +68,13 @@ export function takenWords({ reserved, shipped }: DrukArmyUnorderedTake, t: TFun
   return shipped > 0 ? `${taken} · ${t('drukarmyTake.shipped', { count: shipped })}` : taken;
 }
 
+/** What to write on a parcel, as PrintArmy's site words it; `code` – its own code of the product, when it is known. */
+export function useParcelWords() {
+  const { t } = useTranslation();
+  return (request: number, code: string | null, count: number) =>
+    t('drukarmyShip.parcelWords', { request, code: code ?? '', count }).replace(/ {2,}/g, ' ');
+}
+
 /** A value DrukArmy names by a key; one this build does not know is shown as it came. */
 export function useLabels() {
   const { t } = useTranslation();
