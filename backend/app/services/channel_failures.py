@@ -286,8 +286,8 @@ async def chat_tested(db: AsyncSession, provider_id: int, row_id: int, chat_id: 
             select(*_state_columns(NotificationProvider)).where(NotificationProvider.id == provider_id)
         )
         was = Failure.of(row.mappings().one())
-        if was.open and was.kind == "delivery":
-            # The card has no newer success to hide the old error behind.
+        if was.open:
+            # The card has no newer success to hide the old error behind, whatever kind the failure became.
             await _forget_old_error(db, provider_id, was)
         await _messages_get_through(db, provider_id)
         await _chat_is_reached(db, row_id, chat_id)

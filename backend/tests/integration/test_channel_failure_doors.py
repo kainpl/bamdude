@@ -161,6 +161,17 @@ class TestTheTestButton:
         assert (await async_client.get(f"/api/v1/notifications/{bot}")).json()["last_error"] is None
         assert await state(second, TelegramChat) == {**CLEAN, **FAILURE}
 
+    async def test_a_chats_own_test_under_a_silent_bot(self, async_client, db_session, monkeypatch, bot, chat_ids):
+        first, _second = await chat_ids(bot)
+        silent = {"failure_kind": "bot_silent", "last_error": "HTTP 500", "last_error_at": T0}
+        await db_session.execute(update(NotificationProvider).values(**silent))
+        await db_session.commit()
+        monkeypatch.setattr(telegram_bot, "send_message", AsyncMock(return_value=True))
+        assert (await async_client.post(f"/api/v1/telegram/chats/{first}/test")).status_code == 200
+        shown = (await async_client.get(f"/api/v1/notifications/{bot}")).json()
+        assert (shown["failure_kind"], shown["failure_last_at"]) == ("bot_silent", None)
+        assert shown["last_error"] is None, "the bot's return would find no lost message to take it off by"
+
 
 class TestWhatTheApiShows:
     SHOWN = {
