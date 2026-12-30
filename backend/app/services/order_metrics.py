@@ -402,13 +402,30 @@ class OrderContext:
         return replace(self, archives=[_FiledUnder(row, line_id) if row.id in moving else row for row in self.archives])
 
     def without_line(self, line_id: int) -> OrderContext:
-        """The order as it would be with the line gone, its books with it and its prints under none."""
+        """The order as it would be with the line gone, its books with it and its prints under none. Of a product
+        no other line has the order knows nothing then: neither its parts nor its plates."""
         left = self.refiled([row.id for row in self.archives if row.project_line_id == line_id], None)
+        lines = [line for line in self.lines if line.id != line_id]
+        products = {line.product_id for line in lines}
         books = ("banked_by_line_part", "received_by_line_part", "made_by_line_part")
         others = {
             name: {key: pieces for key, pieces in getattr(self, name).items() if key[0] != line_id} for name in books
         }
-        return replace(left, lines=[line for line in self.lines if line.id != line_id], **others)
+        return replace(
+            left,
+            lines=lines,
+            products_by_id={key: product for key, product in self.products_by_id.items() if key in products},
+            parts_by_product={key: parts for key, parts in self.parts_by_product.items() if key in products},
+            plate_product=_claims_of(products, self.plate_product),
+            whole_file_product=_claims_of(products, self.whole_file_product),
+            **others,
+        )
+
+
+def _claims_of[Plate](products: Collection[int], claims: Mapping[Plate, list[int]]) -> dict[Plate, list[int]]:
+    """Which plates these products have."""
+    left = {plate: [key for key in theirs if key in products] for plate, theirs in claims.items()}
+    return {plate: theirs for plate, theirs in left.items() if theirs}
 
 
 class _FiledUnder:
@@ -1162,13 +1179,20 @@ def shortage(ctx: OrderContext) -> dict[int, tuple[int, int]]:
     return {key: (max(0, n), max(0, n - hidden[key])) for key, n in short.items()}
 
 
-def shortest_line(ctx: OrderContext) -> ProjectLine:
+def shortest_line(ctx: OrderContext, before: OrderContext) -> ProjectLine:
     """Of an order that is short (:func:`shortage`): the line that received and gave away the most beyond what
-    it has of the order's prints."""
+    it has of the order's prints. Of the objects that were not so short ``before`` first, then of any that is:
+    a line whose print stands under another of its product has little of its own too, and lacks nothing."""
+    was, now = shortage(before), shortage(ctx)
     kept, received = _balance_by_line_part(ctx, attribute(ctx)[0])
-    short: dict[int, int] = defaultdict(int)
+    short: dict[int, list[int]] = defaultdict(lambda: [0, 0])
     for key in kept.keys() | received.keys():
-        short[key[0]] += max(0, received.get(key, 0) - kept.get(key, 0))
+        line_id, part_id = key
+        beyond = now.get(ctx.object_of(part_id), (0, 0))
+        then = was.get(before.object_of(part_id), (0, 0))
+        lacks = max(0, received.get(key, 0) - kept.get(key, 0))
+        short[line_id][0] += lacks if beyond[0] > then[0] or beyond[1] > then[1] else 0
+        short[line_id][1] += lacks if beyond[0] else 0
     return max(ctx.lines, key=lambda line: short[line.id])
 
 
@@ -1228,9 +1252,10 @@ def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, t
 
     What the prints say was taken of them comes first. The rest was used before that was written down (m338),
     and is a reading of the books: a line used the good parts of its own prints, the oldest first, and what
-    they do not cover came from the order's other prints. What no good part answers for was called defective
-    after it was used: it is written all the same, or the parts would be there once more when that turns out
-    a mistake.
+    they do not cover came from the order's other prints. A print no product counts any more, its file having
+    been unlinked since, says it as well: of what the prints of the parts do not. What no good part answers for
+    was called defective after it was used: it is written all the same, or the parts would be there once more
+    when that turns out a mistake.
 
     A line that goes takes nothing the lines that stay need for theirs: a print filed under it may be the
     only one of another line's product."""
@@ -1272,7 +1297,19 @@ def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, t
                         used[some.row_id][1] += taken if pieces is known else 0
                 gone[(line, part_id)] = wanted
 
-    for pieces in (known, good, hidden):
+    def take_uncounted() -> None:
+        for some in known:
+            for key, wanted in gone.items() if not some.part_ids else ():
+                if line_id in (None, key[0]):
+                    taken = max(0, min(some.left, wanted))
+                    some.left -= taken
+                    gone[key] = wanted - taken
+                    used[some.row_id][0] += taken
+                    used[some.row_id][1] += taken
+
+    take(known)
+    take_uncounted()
+    for pieces in (good, hidden):
         if any(wanted > 0 for wanted in gone.values()):
             take(pieces)
     return {row_id: (pieces, taken) for row_id, (pieces, taken) in used.items() if pieces}

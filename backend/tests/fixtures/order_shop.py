@@ -229,6 +229,23 @@ class Shop:
         await self.db.commit()
         self.file_id = file.id
 
+    async def unclaimed_file(self) -> None:
+        """A file no product has: its prints from now on."""
+        file = LibraryFile(filename="loose.gcode.3mf", file_path="loose.gcode.3mf", file_size=1, file_type="gcode")
+        self.db.add(file)
+        await self.db.commit()
+        self.file_id = file.id
+
+    async def unlink(self) -> None:
+        """The product's file is taken out of it."""
+        await self.db.execute(delete(ProductPlate).where(ProductPlate.product_id == self.product_id))
+        await self.db.commit()
+
+    async def link(self) -> None:
+        """And put back."""
+        self.db.add(ProductPlate(product_id=self.product_id, library_file_id=self.file_id, plate_index=1))
+        await self.db.commit()
+
     async def remove(self, line_id: int) -> None:
         """The line goes, its prints stay with the order."""
         await self._ok(await self.client.delete(f"{self.url}/lines/{line_id}"))

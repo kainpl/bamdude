@@ -90,7 +90,9 @@ async def pass_on(
 def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) -> dict[int, int] | None:
     """``print_archive_parts.id → taken`` of the rows that say something else once the order is ``then``; None –
     it would be left with goods no print answers for. A print that stays where it is may answer for another
-    object then: two products' parts are one by a print of both."""
+    object then: two products' parts are one by a print of both. One no product counts – its file was unlinked
+    after its goods were received – says what it said while it stays; when it goes, any goods the other prints
+    do not say may be its."""
     stands, stood = then.objects_of_rows(), ctx.objects_of_rows()
     gone = gone_by_line_part(then)
     owed: dict[int | None, int] = defaultdict(int)
@@ -101,16 +103,20 @@ def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) 
     # By the object as it was: the print that goes may be all that made one of two parts.
     freed: dict[int | None, int] = defaultdict(int)
     for row in sorted(rows.values(), key=lambda row: row.archive_id in moving):
-        here = stands.get(row.id)
-        taken[row.id] = keeps = 0 if here is None else max(0, min(row.taken, owed[here]))
-        owed[here] -= keeps
-        freed[stood.get(row.id)] += row.taken - keeps
+        here, was = stands.get(row.id), stood.get(row.id)
+        if here is None:
+            keeps = row.taken if was is None and row.id in stands else 0
+        else:
+            keeps = max(0, min(row.taken, owed[here]))
+            owed[here] -= keeps
+        taken[row.id] = keeps
+        freed[was] += row.taken - keeps
     wanted, lost = {}, defaultdict(int)
     for (line_id, part_id), pieces in gone.items():
         here, was = then.object_of(part_id), ctx.object_of(part_id)
-        wanted[(line_id, part_id)] = now = max(0, min(pieces, owed[here], freed[was]))
+        wanted[(line_id, part_id)] = now = max(0, min(pieces, owed[here], freed[was] + freed[None]))
         owed[here] -= now
-        freed[was] -= now
+        freed[was] = max(0, freed[was] - now)
         lost[here] += now
     for row_id, pieces in prints_giving(then, wanted, taken).items():
         taken[row_id] += pieces

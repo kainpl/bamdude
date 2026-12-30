@@ -851,6 +851,27 @@ describe('a part’s own count beside a variant (spec drukarmy-orders, §3)', ()
       }));
     });
 
+    it.each([
+      ['a count changed when the product had another one', [{ part_id: 5, name: 'Bushing', qty: 3, standard_qty: 1 }], { 5: 'bushing' }],
+      ['a count the product gave then', [], {}],
+    ])('the standard is the product’s own today: %s', async (_, changed, identities) => {
+      const write = vi.spyOn(api, 'setLineConfiguration').mockResolvedValue({ id: 9, lines: [] } as unknown as Order);
+      render(<EditLine onClose={() => {}} line={savedLine(11, [row(5, 'bushing', 'Bushing', 3)], changed, identities)} />);
+      if (!changed.length) await openKit();
+      expect(await field()).toHaveValue(3);
+      expect(kitRow(5).getByText('standard 4')).toBeInTheDocument();
+      expect(kitRow(5).getByText('changed')).toBeInTheDocument();
+      expect(lastPreview()).toBeUndefined();
+      fireEvent.click(resetButton()!);
+      expect(await field()).toHaveValue(4);
+      expect(resetButton()).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(write).toHaveBeenCalledWith(9, 21, {
+        choices: {}, part_counts: {}, expected_revision: 1, saved_part_edits: { bushing: 4 },
+      }));
+    });
+
     it('what a reset put back follows the next choice', async () => {
       render(<EditLine onClose={() => {}} line={savedLine(
         11, [row(5, 'bushing', 'Bushing', 5)], [{ part_id: 5, name: 'Bushing', qty: 5, standard_qty: 4 }], { 5: 'bushing' },

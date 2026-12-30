@@ -563,6 +563,111 @@ async def test_the_goods_that_would_lose_their_prints_are_named(shop: Shop):
     await shop.remove(first)
 
 
+@pytest.mark.parametrize("filed", [True, False])
+async def test_the_last_line_of_a_product_whose_print_another_received(shop: Shop, filed: bool):
+    """The order knows the print by that line alone: its product claims the plate, and no other does."""
+    other = await shop.second_product(on_the_plate=False)
+    home, foreign = await shop.line(4), await other.line(4)
+    theirs = await shop.printed(4, foreign)
+    await other.fulfil(foreign, receive=4)
+    await shop.printed(1, foreign)
+    await shop.refile(theirs, home if filed else None)
+    refused = await shop.client.delete(f"{shop.url}/lines/{home}")
+    assert (refused.status_code, refused.json()["detail"]) == (409, LINE_STAYS.format("Other pipe"))
+    await shop.refile(theirs, foreign)
+    await shop.remove(home)
+    assert (await shop.leave("editor", theirs)).status_code == 409
+    await shop.delete()
+    assert await shop.shelf() + await other.shelf() + await other.finished() == 5
+
+
+async def test_only_goods_the_removal_leaves_are_named(shop: Shop):
+    """A line whose print stands under its neighbour has nothing of its own – and lacks nothing: the two are of
+    one product."""
+    first, neighbour = await shop.line(4), await shop.line(4)
+    moved = await shop.printed(4, first)
+    await shop.fulfil(first, receive=4)
+    await shop.refile(moved, neighbour)
+    other = await shop.second_product(on_the_plate=False)
+    await other.unclaimed_file()
+    theirs, goes = await other.line(2), await other.line(2)
+    print_id = await other.printed(2, theirs)
+    await other.fulfil(theirs, receive=2)
+    await shop.refile(print_id, goes)
+    refused = await shop.client.delete(f"{shop.url}/lines/{goes}")
+    assert (refused.status_code, refused.json()["detail"]) == (409, LINE_STAYS.format("Other pipe"))
+    await shop.refile(print_id, theirs)
+    await shop.remove(goes)
+
+
+@pytest.mark.parametrize("door", ["editor", "trash", "remove", "another order"])
+async def test_a_print_whose_file_was_unlinked_does_not_take_its_goods_along(shop: Shop, door: str):
+    """No product counts it now, and it is still the one the goods came from."""
+    line = await shop.line(4)
+    received = await shop.printed(4)
+    await shop.fulfil(line, receive=4)
+    await shop.printed(1, line)
+    await shop.unlink()
+    assert (await shop.leave(door, received)).status_code == 409
+    await shop.link()
+    assert (await shop.leave(door, received)).status_code == 409
+    await shop.delete()
+    assert (await shop.shelf(), await shop.finished()) == (1, 4)
+
+
+async def test_the_others_answer_for_a_print_whose_file_was_unlinked(shop: Shop):
+    line = await shop.line(4)
+    received = await shop.printed(4)
+    await shop.fulfil(line, receive=4)
+    await shop.printed(5, line)
+    await shop.unlink()
+    assert (await shop.leave("editor", received)).status_code == 200
+    await shop.link()
+    assert await shop.can_receive(line) == 0
+    await shop.delete()
+    assert (await shop.shelf(), await shop.finished()) == (1, 4)
+    assert (await shop.count_into_stock(received)).status_code == 200
+    assert await shop.shelf() == 5
+
+
+async def test_a_print_whose_file_was_unlinked_stays_used(shop: Shop):
+    """Another print goes, and it says all the same what was received of it."""
+    line = await shop.line(4)
+    received = await shop.printed(4)
+    await shop.fulfil(line, receive=4)
+    stays, goes = await shop.printed(4, line), await shop.printed(4, line)
+    await shop.unlink()
+    assert (await shop.leave("editor", goes)).status_code == 200
+    taken = select(PrintArchivePart.archive_id, PrintArchivePart.taken).where(PrintArchivePart.taken > 0)
+    assert (await shop.db.execute(taken)).all() == [(received, 4)]
+    await shop.link()
+    assert (await shop.leave("editor", stays)).status_code == 200
+    assert (await shop.leave("editor", received)).status_code == 409
+
+
+@pytest.mark.parametrize("goes", ["the line", "the order"])
+async def test_what_an_order_used_of_a_print_whose_file_was_unlinked(shop: Shop, goes: str):
+    """It is written on that print, not on the one that is there to be counted."""
+    line = await shop.line(4)
+    received = await shop.printed(4)
+    await shop.fulfil(line, receive=4)
+    whole = await shop.printed(4, line)
+    await shop.unlink()
+    if goes == "the line":
+        await shop.remove(line)
+        await shop.link()
+        await shop.line(4)
+    await shop.delete()
+    if goes == "the order":
+        # The order had as much as it received: what stood on the shelf nobody could tell.
+        assert await shop.shelf() == 0
+        await shop.link()
+        assert (await shop.count_into_stock(whole)).status_code == 200
+    assert (await shop.shelf(), await shop.finished()) == (4, 4)
+    await _is_used_up(shop, received)
+    await _gives_the_next_order(shop, whole, 4)
+
+
 async def test_what_was_not_received_goes_home(shop: Shop):
     """A print filed under the wrong product is put right while nothing of it is used."""
     other = await shop.second_product(on_the_plate=False)

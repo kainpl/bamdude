@@ -242,12 +242,14 @@ export function useLineKitDraft({ orderId, line }: { orderId: number; line: Proj
     ? { choices: {}, part_counts: {} }
     : bodyOf(product, isParts, choices, inheritedCounts);
 
-  /** The row before a person touches it: `base` – what the kit gives, `standard` – what the options
-   *  give without the line's own counts, `qty` – with the count the line keeps. */
+  /** The row before a person touches it: `base` – what the kit gives, `standard` – what the product
+   *  gives today for the options without the line's own counts, `qty` – with the count the line keeps.
+   *  Of an archived part only the document says what the standard was. */
   const untouched = (part: EditablePart) => {
     if (editingSaved) {
       const base = part.document?.qty ?? saved.get(part.id) ?? 0;
-      const standard = savedStandards.get(part.id) ?? base;
+      if (isParts) return { base, standard: base, qty: base };
+      const standard = part.archived ? savedStandards.get(part.id) ?? base : basePer(part, chosenSet, groups);
       return { base, standard, qty: resetCounts ? standard : base };
     }
     const base = isParts || part.archived ? 0 : basePer(part, chosenSet, groups);
