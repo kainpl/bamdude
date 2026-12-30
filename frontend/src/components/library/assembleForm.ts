@@ -19,6 +19,8 @@ import { bedPlateForSlicer, isBedType, rememberedBedPlate } from '../slicing-set
 export const MAX_COPIES = 2000;
 export const MAX_TARGETS = 8;
 export const MAX_SPACING = 50;
+export const MAX_PARTS = 100;
+export const MAX_SOURCE_BYTES = 200 * 1024 * 1024;
 
 // The choices the batch fields may take, in the portable names the server takes
 // (AssemblyProcessOverrides' Literals; test_batch_choices_mirror_the_server.py
@@ -79,6 +81,14 @@ export interface PartRow {
   quantity: number;
   fill: boolean;
   orientation: AssemblyOrientation;
+  // --- a row of an order's group only (`orderAssembly.ts`) ---
+  /** The product's part this file is. */
+  partId?: number;
+  /** Copies per kit; absent on a line of parts, which has no kits. */
+  perKit?: number;
+  /** This file's share of the copies the order still lacks. */
+  left?: number;
+  size?: number;
 }
 
 export interface TargetRow {
@@ -104,9 +114,46 @@ export interface AssembleForm {
   trashPrevious: boolean;
   longSearch?: boolean;
   straighten: boolean;
+  // --- the form of an order's group only ---
+  kits?: number;
+  /** The product of the order's line: the project joins it. */
+  productId?: number;
+  /** A person wrote the name: it follows the kits no more. */
+  named?: boolean;
 }
 
-export type FormIssue = 'name' | 'targets' | 'quantity' | 'copies' | 'spacing' | 'process';
+/** The layers a nozzle takes, by its printer preset; null – the preset does not say. */
+export interface LayerReach {
+  /** What the printer is called in a message. */
+  label: string;
+  nozzle: string;
+  min: number | null;
+  max: number | null;
+}
+
+export interface LayerIssue {
+  /** The printers that do not take the layer. */
+  refusing: LayerReach[];
+  /** The nearest layer all of them take; null – there is none. */
+  offer: number | null;
+}
+
+// Two figures that both came out of a preset's text: 0.28 is not over 0.28.
+const LAYER_SLACK = 1e-6;
+
+/** What the printers make of a layer; null – they take it, or nobody knows. One that does not say is not judged. */
+export function layerIssue(height: number | undefined, nozzles: LayerReach[]): LayerIssue | null {
+  if (height === undefined) return null;
+  const under = ({ min }: LayerReach) => min !== null && height < min - LAYER_SLACK;
+  const over = ({ max }: LayerReach) => max !== null && height > max + LAYER_SLACK;
+  const refusing = nozzles.filter((reach) => under(reach) || over(reach));
+  if (refusing.length === 0) return null;
+  const lowest = Math.max(0, ...nozzles.map(({ min }) => min ?? 0));
+  const highest = Math.min(...nozzles.map(({ max }) => max ?? Infinity));
+  return { refusing, offer: lowest > highest + LAYER_SLACK ? null : Math.min(highest, Math.max(lowest, height)) };
+}
+
+export type FormIssue = 'name' | 'targets' | 'quantity' | 'copies' | 'files' | 'size' | 'spacing' | 'process' | 'layer';
 
 let nextKey = 0;
 
@@ -190,7 +237,13 @@ export function totalCopies(form: AssembleForm): number {
   return form.parts.reduce((sum, part) => sum + (part.fill ? 0 : part.quantity), 0);
 }
 
-export function validate(form: AssembleForm): FormIssue[] {
+/** Bytes the server will read; a file that is two parts is read once. */
+function sourceBytes(parts: PartRow[]): number {
+  return [...new Map(parts.map((part) => [part.fileId, part.size ?? 0])).values()].reduce((sum, size) => sum + size, 0);
+}
+
+/** `nozzles` – the ones the form's printers print with, for a form whose layer came from an order. */
+export function validate(form: AssembleForm, nozzles: LayerReach[] = []): FormIssue[] {
   const issues: FormIssue[] = [];
   if (form.name.trim() === '') issues.push('name');
   if (
@@ -209,6 +262,11 @@ export function validate(form: AssembleForm): FormIssue[] {
   } else if (totalCopies(form) > MAX_COPIES) {
     issues.push('copies');
   }
+  // The Library asks both before it opens the window.
+  if (form.productId !== undefined) {
+    if (form.parts.length > MAX_PARTS) issues.push('files');
+    else if (sourceBytes(form.parts) > MAX_SOURCE_BYTES) issues.push('size');
+  }
   const invalidProcess = Object.entries(form.processOverrides ?? {}).some(([key, value]) => {
     const bounds = BATCH_NUMERIC_BOUNDS[key as keyof AssemblyProcessOverrides];
     if (!bounds) return false;
@@ -217,6 +275,7 @@ export function validate(form: AssembleForm): FormIssue[] {
       || (integer && !Number.isInteger(value));
   });
   if (invalidProcess) issues.push('process');
+  else if (layerIssue(form.processOverrides?.layer_height, nozzles)) issues.push('layer');
   if (parseSpacing(form.spacing) === null) issues.push('spacing');
   return issues;
 }
@@ -245,6 +304,7 @@ export function toRequest(form: AssembleForm, slicer: SlicerKind | null = null):
       quantity: part.fill ? 1 : part.quantity,
       fill: part.fill,
       orientation: part.orientation,
+      ...(part.partId !== undefined ? { part_id: part.partId } : {}),
     })),
     targets: form.targets.map((target) => ({
       printer_preset: target.printer as PresetRef,
@@ -257,6 +317,7 @@ export function toRequest(form: AssembleForm, slicer: SlicerKind | null = null):
     layout: layoutOf(form),
     name: form.name.trim(),
     ...(slicer ? { slicer } : {}),
+    ...(form.productId !== undefined ? { product_id: form.productId } : {}),
   };
 }
 

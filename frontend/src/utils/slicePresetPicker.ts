@@ -140,18 +140,25 @@ function narrowed(by: UnifiedPresetsResponse, slot: Slot, keep: (p: UnifiedPrese
  * WHOLE catalogue — the source and farm filters never steer a printer pick —
  * a machine preset with a 0.4 mm nozzle, in source order; then any machine
  * preset; never a model card ("Bambu Lab A1"), so a catalogue of cards only
- * picks nothing.
+ * picks nothing. `nozzles` – the sizes an order's group may be printed with, in
+ * its order: a 0.4 among them first, then the others; without a preset for any
+ * of them it is the ordinary pick.
  */
 export function pickPrinterFallback(
   by: UnifiedPresetsResponse,
   parentsBySource: Partial<Record<PresetSource, PrinterParents | null>>,
+  nozzles: readonly string[] = [],
 ): PresetRef | null {
   const machines = SLICE_MODAL_TIER_ORDER.flatMap((tier) =>
     by[tier].printer
       .map((p) => ({ p, identity: printerPresetIdentity(p.name, parentsBySource[p.source] ?? null) }))
       .filter((x) => x.identity !== null),
   );
-  const chosen = machines.find((x) => Number(x.identity?.nozzle) === 0.4) ?? machines[0];
+  const sizes = nozzles.map((size) => Number(size.replace(',', '.')));
+  const wanted = [...sizes.filter((size) => size === 0.4), ...sizes, 0.4];
+  const chosen =
+    wanted.map((size) => machines.find((x) => Number(x.identity?.nozzle) === size)).find((found) => found !== undefined) ??
+    machines[0];
   return chosen ? { source: chosen.p.source, id: chosen.p.id } : null;
 }
 
@@ -195,6 +202,32 @@ export function pickProcessForField(
   const fromOffer = pick(offered);
   if (fromOffer && fits(findPreset(offered, fromOffer, 'process'))) return fromOffer;
   return pick(opts?.fittingOnly ? narrowed(by, 'process', (p) => fits(p)) : by);
+}
+
+/**
+ * The filament of an order's group: a preset of the first of `materials` there is one for, which fits the
+ * printer. A preset that states no material is none of them. Nothing – the caller falls back.
+ */
+export function pickFilamentOfMaterials(
+  by: UnifiedPresetsResponse,
+  materials: readonly string[],
+  printerName: string | null,
+  compatIndex: PrinterCompatibilityIndex,
+  printerSource?: PresetSource | null,
+): PresetRef | null {
+  for (const material of materials) {
+    const stated = narrowed(
+      by,
+      'filament',
+      (p) =>
+        Boolean(p.filament_type?.trim()) &&
+        !statesDifferentMaterial(p, material) &&
+        presetCompatibility(p, 'filament', printerName, compatIndex) !== 'mismatch',
+    );
+    const ref = pickFilamentForSlot(stated, { type: material, color: '' }, printerName, compatIndex, printerSource);
+    if (ref) return ref;
+  }
+  return null;
 }
 
 /**

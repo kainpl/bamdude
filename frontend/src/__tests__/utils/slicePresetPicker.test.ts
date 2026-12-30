@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { pickEmbeddedFilament, pickFilamentForSlot, pickDefault, pickPrinterFallback, pickProcessForField } from '../../utils/slicePresetPicker';
+import { pickEmbeddedFilament, pickFilamentForSlot, pickFilamentOfMaterials, pickDefault, pickPrinterFallback, pickProcessForField } from '../../utils/slicePresetPicker';
 import { buildCompatibilityIndex } from '../../utils/slicerPrinterMatch';
 import type { UnifiedPresetsResponse, UnifiedPresetsBySlot } from '../../api/client';
 
@@ -281,6 +281,47 @@ describe('pickPrinterFallback (R5)', () => {
     }));
   it('picks nothing when only model cards exist', () =>
     expect(pickPrinterFallback(printers(['Bambu Lab A1']), {})).toBeNull());
+
+  describe('with the nozzles of an order', () => {
+    const all = printers(['Bambu Lab A1', 'Bambu Lab A1 0.4 nozzle', 'Bambu Lab A1 0.6 nozzle', 'Bambu Lab A1 0.8 nozzle']);
+    it.each([
+      [['0.6'], '0.6'],
+      [['0,8'], '0.8'],
+      [['0.6', '0.4'], '0.4'],
+      [['0.8', '0.6'], '0.8'],
+      [['1.0', '0.6'], '0.6'],
+      [['1.0'], '0.4'], // none such: as without them
+      [[], '0.4'],
+    ])('%j picks %s', (nozzles, picked) =>
+      expect(pickPrinterFallback(all, {}, nozzles)?.id).toBe(`Bambu Lab A1 ${picked} nozzle`));
+  });
+});
+
+describe('pickFilamentOfMaterials', () => {
+  const index = buildCompatibilityIndex({ 'Bambu Lab A1': 'A1', 'Bambu Lab H2C': 'H2C' });
+  const A1 = 'Bambu Lab A1 0.4 nozzle';
+  const filaments = (...rows: [string, string | null][]) =>
+    makeUnified({
+      standard: {
+        printer: [],
+        process: [],
+        filament: rows.map(([name, type]) => ({ id: name, name, source: 'standard' as const, filament_type: type })),
+      },
+    });
+
+  it('the filament is the first material there is a preset for', () => {
+    const by = filaments(['Generic PLA @BBL A1', 'PLA'], ['Generic PETG @BBL A1', 'PETG'], ['Mine', null]);
+    expect(pickFilamentOfMaterials(by, ['PETG', 'PLA'], A1, index)?.id).toBe('Generic PETG @BBL A1');
+    expect(pickFilamentOfMaterials(by, ['TPU', 'PLA'], A1, index)?.id).toBe('Generic PLA @BBL A1');
+    expect(pickFilamentOfMaterials(by, ['petg'], A1, index)?.id).toBe('Generic PETG @BBL A1');
+  });
+
+  it('a preset of another printer or of no material is not one', () => {
+    const by = filaments(['Generic PETG @BBL H2C', 'PETG'], ['Mine', null], ['Generic PLA @BBL A1', 'PLA']);
+    expect(pickFilamentOfMaterials(by, ['PETG'], A1, index)).toBeNull();
+    expect(pickFilamentOfMaterials(by, ['PETG', 'PLA'], A1, index)?.id).toBe('Generic PLA @BBL A1');
+    expect(pickFilamentOfMaterials(by, [], A1, index)).toBeNull();
+  });
 });
 
 describe('pickProcessForField (R5)', () => {

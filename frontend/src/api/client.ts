@@ -4042,6 +4042,86 @@ export interface PartPrintParams {
   source: { from: string; updated_at: string | null } | null;
 }
 
+/** Why a model of a part cannot be assembled now. */
+export type PrintFileProblem = 'loading' | 'not_loaded' | 'hidden' | 'too_large' | 'no_step';
+/** The worst of the parts: no plate makes one of them, a project does and is not sliced, a sliced file does. */
+export type PrintGroupState = 'no_plate' | 'assembled' | 'sliced';
+
+/** A model a part is assembled of; `null` for its number and name – this person may not see it, or it is not here. */
+export interface PrintGroupFile {
+  library_file_id: number | null;
+  name: string | null;
+  /** `DrukArmyOrderFile.id`, of a file DrukArmy gave. */
+  drukarmy_file: number | null;
+  /** Copies of it per kit; on a parts line, copies to print. */
+  count: number;
+  size: number | null;
+  problem: PrintFileProblem | null;
+  /** DrukArmy has another version than the library. */
+  newer: boolean;
+  /** What DrukArmy asks for it, when the product says otherwise. */
+  asked: PartPrintParams | null;
+}
+
+export interface PrintGroupPart {
+  part_id: number;
+  name: string;
+  image?: PartImageRef | null;
+  per: number;
+  /** Copies nobody has printed, is printing or has queued: the plan's own figure. */
+  left: number;
+  state: PrintGroupState;
+  /** Beside `no_plate`: it is made in these only, and the line takes none of them. */
+  wrong_material: string[];
+  files: PrintGroupFile[];
+  /** Files of it that get no copies: DrukArmy counts them otherwise than the order does. */
+  others: string[];
+}
+
+/** A file that makes the group's parts already, and how it differs from what was asked. */
+export interface PrintGroupPlate {
+  library_file_id: number | null;
+  name: string | null;
+  hidden: boolean;
+  state: 'assembled' | 'sliced';
+  counts: Record<string, number>;
+  layer: number | null;
+  materials: string[];
+  outdated: boolean;
+}
+
+/** Parts of one line that one project can hold: the same is asked for them all. */
+export interface PrintGroup {
+  key: string;
+  number: number;
+  params: PartPrintParams | null;
+  /** DrukArmy gave the infill's type as a number only. */
+  infill_unread: boolean;
+  state: PrintGroupState;
+  parts: PrintGroupPart[];
+  plates: PrintGroupPlate[];
+}
+
+export interface LinePrintGroups {
+  line_id: number;
+  product_id: number;
+  product_name: string;
+  variant: string | null;
+  mode: 'product' | 'parts';
+  material: string | null;
+  /** Whose the hidden files are, when somebody took them from DrukArmy. */
+  files_with: string | null;
+  groups: PrintGroup[];
+  /** Parts of the kit without a model to assemble. */
+  no_model: number[];
+}
+
+export interface OrderPrintGroups {
+  order_code: string;
+  active: boolean;
+  lines: LinePrintGroups[];
+}
+
 export interface ProductPart {
   /** Additional printed parts, rounded up once over an order line. */
   extra_percent?: number;
@@ -8121,6 +8201,8 @@ export interface AssemblyPart {
   /** As many copies as one plate takes, on a plate of its own. */
   fill: boolean;
   orientation: AssemblyOrientation;
+  /** The part of the request's product this file is: its object is called as the product knows it. */
+  part_id?: number;
 }
 
 /** One printer model the project is assembled for: its three presets and the nozzle. */
@@ -8170,6 +8252,8 @@ export interface AssemblyRequest {
   layout: AssemblyLayout;
   name: string;
   slicer?: 'orcaslicer' | 'bambu_studio';
+  /** Assembled for an order: the product of its line, which the project joins. */
+  product_id?: number;
 }
 
 export interface RelayoutRequest extends AssemblyRequest {
