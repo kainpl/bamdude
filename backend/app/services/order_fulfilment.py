@@ -46,6 +46,7 @@ from backend.app.services.order_metrics import (
     load_order_context,
     order_parts,
     shortage,
+    shortage_of_parts,
     shortest_line,
 )
 from backend.app.services.product_gate import ProductBusy, product_gate
@@ -559,14 +560,15 @@ async def let_line_go(db: AsyncSession, project_id: int, line_id: int) -> None:
     ctx = await load_order_context(db, project_id)
     if ctx is None:
         return
-    beyond = _short(ctx)[1]
+    # Before its goods are written on the prints: while they are there and in its books too, it is short by them.
+    beyond, before = _short(ctx)[1], shortage_of_parts(ctx)
     await print_pieces.keep_used(db, project_id, line_id)
     ctx = await load_order_context(db, project_id)
     then = ctx.without_line(line_id)
     unfiled = [archive.id for archive in ctx.archives if archive.project_line_id == line_id]
     if _short(then)[1] <= beyond and await _passed_on(db, ctx, unfiled, lambda order: order.without_line(line_id)):
         return
-    name = ctx.products_by_id[shortest_line(then, ctx).product_id].name
+    name = ctx.products_by_id[shortest_line(then, before).product_id].name
     raise FulfilmentError(
         f"The goods received for «{name}» would be left without their prints – "
         f"file those prints under a line of «{name}» first"

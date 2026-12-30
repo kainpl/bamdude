@@ -1540,6 +1540,13 @@ async def _owners(
     return owners, list(parts)
 
 
+async def unfiled_pieces(db: AsyncSession, archive: PrintArchive) -> dict[int, int]:
+    """What the shelf should hold of a print that belongs to no order, part → pieces; empty when it is not one."""
+    if archive.project_id is not None or archive.status != _COMPLETED or archive.library_file_id is None:
+        return {}
+    return (await _wanted_by_part(db, archive))[0]
+
+
 async def gives_when_unfiled(db: AsyncSession, archive: PrintArchive, name_keys: Collection[str]) -> bool:
     """Would one of these objects of the print go onto the shelf if the print belonged to no order?"""
     if archive.status != _COMPLETED or archive.library_file_id is None:
@@ -1751,7 +1758,12 @@ class AdjustResult:
 
 
 async def adjust_unfiled_print(
-    db: AsyncSession, archive: PrintArchive, *, note: str, created_by: int | None = None
+    db: AsyncSession,
+    archive: PrintArchive,
+    *,
+    note: str,
+    created_by: int | None = None,
+    before: Mapping[int, int] | None = None,
 ) -> AdjustResult:
     """Bring what an archive holds on the shelf back to ``printed − defective`` (spec 2026-09-11 §3.1).
 
@@ -1767,7 +1779,11 @@ async def adjust_unfiled_print(
     the same three conditions the credit checks. A part with nothing standing
     is never touched: it was never credited (a pre-pass-8 print, or one whose
     credit was reversed by filing), and inventing a credit here would be a
-    second door onto the shelf.
+    second door onto the shelf. Except where nothing standing was right: of a
+    print that is on the shelf, a part that gave nothing ``before``
+    (:func:`unfiled_pieces` ahead of the write) – every piece of it was called
+    bad, and that was a mistake. No other door would add it, the print being
+    counted already.
 
     **Never raises for a refusal.** A part whose stock was already spent is
     returned in ``refused`` after every other part was corrected — the callers
@@ -1788,15 +1804,15 @@ async def adjust_unfiled_print(
     credited = {part_id: net for part_id, net in (await _net_by_part(db, archive.id)).items() if net > 0}
     if not credited:
         return result
-    parts = {
-        part.id: part for part in (await db.execute(select(ProductPart).where(ProductPart.id.in_(credited)))).scalars()
-    }
+    found = {part_id for part_id, was in (before or {}).items() if was == 0 and wanted.get(part_id, 0) > 0}
+    ids = credited.keys() | found
+    parts = {part.id: part for part in (await db.execute(select(ProductPart).where(ProductPart.id.in_(ids)))).scalars()}
     await lock_parts(db, list(parts.values()))
     # Re-read under the lock: the decision is "standing vs wanted", and a
     # concurrent reversal between the first read and the lock would make it wrong.
-    standing = await _net_by_part(db, archive.id)
+    standing = dict.fromkeys(sorted(found), 0) | await _net_by_part(db, archive.id)
     for part_id, net in standing.items():
-        if net <= 0:
+        if net <= 0 and part_id not in found:
             continue
         part = parts.get(part_id)
         if part is None:

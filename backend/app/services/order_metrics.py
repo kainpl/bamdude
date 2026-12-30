@@ -1179,17 +1179,24 @@ def shortage(ctx: OrderContext) -> dict[int, tuple[int, int]]:
     return {key: (max(0, n), max(0, n - hidden[key])) for key, n in short.items()}
 
 
-def shortest_line(ctx: OrderContext, before: OrderContext) -> ProjectLine:
+def shortage_of_parts(ctx: OrderContext) -> dict[int, tuple[int, int]]:
+    """:func:`shortage` by the part: of two states of an order the objects are not the same."""
+    short = shortage(ctx)
+    parts = (part.id for parts in ctx.parts_by_product.values() for part in parts)
+    return {part_id: short.get(ctx.object_of(part_id), (0, 0)) for part_id in parts}
+
+
+def shortest_line(ctx: OrderContext, before: Mapping[int, tuple[int, int]]) -> ProjectLine:
     """Of an order that is short (:func:`shortage`): the line that received and gave away the most beyond what
-    it has of the order's prints. Of the objects that were not so short ``before`` first, then of any that is:
-    a line whose print stands under another of its product has little of its own too, and lacks nothing."""
-    was, now = shortage(before), shortage(ctx)
+    it has of the order's prints. Of the parts that were not so short ``before`` (:func:`shortage_of_parts`)
+    first, then of any that is: a line whose print stands under another of its product has little of its own
+    too, and lacks nothing."""
+    now = shortage_of_parts(ctx)
     kept, received = _balance_by_line_part(ctx, attribute(ctx)[0])
     short: dict[int, list[int]] = defaultdict(lambda: [0, 0])
     for key in kept.keys() | received.keys():
         line_id, part_id = key
-        beyond = now.get(ctx.object_of(part_id), (0, 0))
-        then = was.get(before.object_of(part_id), (0, 0))
+        beyond, then = now.get(part_id, (0, 0)), before.get(part_id, (0, 0))
         lacks = max(0, received.get(key, 0) - kept.get(key, 0))
         short[line_id][0] += lacks if beyond[0] > then[0] or beyond[1] > then[1] else 0
         short[line_id][1] += lacks if beyond[0] else 0
@@ -1246,16 +1253,52 @@ def prints_giving(
     return {row_id: pieces for row_id, pieces in given.items() if pieces}
 
 
+def taken_as(ctx: OrderContext, gone: Mapping[tuple[int, int], int]) -> dict[int, int]:
+    """``print_archive_parts.id → the part`` it was taken as, of the prints no product of the order counts any more:
+    the file was unlinked from the product since, or deleted. The row names the object all the same. Where several
+    products have a part of that name, it is the one whose goods (``gone``) the other prints say the least of and
+    could not have given. The prints that say something was taken of them choose first; a row is missing when no
+    product has such a part now."""
+    objects = ctx.objects_of_rows()
+    rows = [
+        row
+        for archive in ctx.archives
+        if archive.status == _DONE
+        for row in ctx.archive_parts_by_archive.get(archive.id, [])
+    ]
+    lost = sorted((row for row in rows if objects[row.id] is None), key=lambda row: not row.taken)
+    if not lost:
+        return {}
+    unsaid: dict[int | None, int] = defaultdict(int)
+    free: dict[int | None, int] = defaultdict(int)
+    for (_line_id, part_id), pieces in gone.items():
+        unsaid[ctx.object_of(part_id)] += pieces
+    for row in rows:
+        unsaid[objects[row.id]] -= row.taken or 0
+        free[objects[row.id]] += row.handed_over - (row.taken or 0)
+
+    def fits(part_id: int) -> tuple[int, int]:
+        key = ctx.object_of(part_id)
+        return max(0, unsaid[key] - free[key]), unsaid[key]
+
+    given: dict[int, int] = {}
+    for row in lost:
+        named = (index.get(row.name_key) for index in ctx._part_indexes.values())
+        if parts := [part.id for part in named if part is not None]:
+            given[row.id] = part_id = max(parts, key=fits)
+            unsaid[ctx.object_of(part_id)] -= row.taken or min(row.handed_over, fits(part_id)[0])
+    return given
+
+
 def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, tuple[int, int]]:
     """``print_archive_parts.id → (pieces, of them written down as taken)`` the order received or gave to free
     stock; with ``line_id``, that line alone, before it is deleted.
 
     What the prints say was taken of them comes first. The rest was used before that was written down (m338),
     and is a reading of the books: a line used the good parts of its own prints, the oldest first, and what
-    they do not cover came from the order's other prints. A print no product counts any more, its file having
-    been unlinked since, says it as well: of what the prints of the parts do not. What no good part answers for
-    was called defective after it was used: it is written all the same, or the parts would be there once more
-    when that turns out a mistake.
+    they do not cover came from the order's other prints. What no good part answers for was called defective
+    after it was used, or came of a print no product counts any more (:func:`taken_as`): it is written all the
+    same, or the parts would be there once more when the defect turns out a mistake or the file is linked again.
 
     A line that goes takes nothing the lines that stay need for theirs: a print filed under it may be the
     only one of another line's product."""
@@ -1264,12 +1307,16 @@ def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, t
     gone = gone_by_line_part(ctx, figures)
     age = {archive.id: position for position, archive in enumerate(ctx.archives)}
     awards.sort(key=lambda award: age[award.archive_id])
-    hidden = not_awarded(ctx, awards)
+    given = taken_as(ctx, gone)
+    hidden = [
+        replace(some, part_ids={given[some.row_id]}) if some.row_id in given else some
+        for some in not_awarded(ctx, awards)
+    ]
     known, unknown = _known(ctx, _awarded(awards) + hidden)
     good, hidden = unknown[: len(awards)], unknown[len(awards) :]
     used: dict[int, list[int]] = defaultdict(lambda: [0, 0])
     later = ctx if line_id is None else ctx.without_line(line_id)
-    then = later.objects_of_rows()
+    then = later.objects_of_rows() | {row_id: later.object_of(part_id) for row_id, part_id in given.items()}
     # What a print answers for once the line is gone, beyond what the lines that stay need of it.
     spare: dict[int | None, int] = defaultdict(int)
     for some in known + unknown:
@@ -1297,19 +1344,7 @@ def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, t
                         used[some.row_id][1] += taken if pieces is known else 0
                 gone[(line, part_id)] = wanted
 
-    def take_uncounted() -> None:
-        for some in known:
-            for key, wanted in gone.items() if not some.part_ids else ():
-                if line_id in (None, key[0]):
-                    taken = max(0, min(some.left, wanted))
-                    some.left -= taken
-                    gone[key] = wanted - taken
-                    used[some.row_id][0] += taken
-                    used[some.row_id][1] += taken
-
-    take(known)
-    take_uncounted()
-    for pieces in (good, hidden):
+    for pieces in (known, good, hidden):
         if any(wanted > 0 for wanted in gone.values()):
             take(pieces)
     return {row_id: (pieces, taken) for row_id, (pieces, taken) in used.items() if pieces}

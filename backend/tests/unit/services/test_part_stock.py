@@ -1374,8 +1374,9 @@ async def test_a_part_whose_credit_was_already_reversed_is_left_out_of_the_corre
     }
     assert await balances(db_session, product.id) == {parts["lid"].id: 0, parts["base"].id: 2}
 
+    before = await part_stock_module.unfiled_pieces(db_session, archive)
     await _set_defective(db_session, archive, "base", 1)
-    result = await adjust_unfiled_print(db_session, archive, note=NOTE_DEFECTS_RECORDED)
+    result = await adjust_unfiled_print(db_session, archive, note=NOTE_DEFECTS_RECORDED, before=before)
 
     assert [(m.product_part_id, m.delta) for m in result.written] == [(parts["base"].id, -1)]
     assert result.refused == []

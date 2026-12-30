@@ -35,6 +35,7 @@ from backend.app.services.order_metrics import (
     load_order_context,
     prints_giving,
     shortage,
+    taken_as,
     used_of_prints,
 )
 
@@ -90,11 +91,14 @@ async def pass_on(
 def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) -> dict[int, int] | None:
     """``print_archive_parts.id → taken`` of the rows that say something else once the order is ``then``; None –
     it would be left with goods no print answers for. A print that stays where it is may answer for another
-    object then: two products' parts are one by a print of both. One no product counts – its file was unlinked
-    after its goods were received – says what it said while it stays; when it goes, any goods the other prints
-    do not say may be its."""
+    object then: two products' parts are one by a print of both. One no product counts any more answers for the
+    part it was taken as (``order_metrics.taken_as``)."""
     stands, stood = then.objects_of_rows(), ctx.objects_of_rows()
     gone = gone_by_line_part(then)
+    for row_id, part_id in taken_as(ctx, gone).items():
+        stood[row_id] = ctx.object_of(part_id)
+        if row_id in stands and stands[row_id] is None:
+            stands[row_id] = then.object_of(part_id)
     owed: dict[int | None, int] = defaultdict(int)
     for (_line_id, part_id), pieces in gone.items():
         owed[then.object_of(part_id)] += pieces
@@ -104,19 +108,19 @@ def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) 
     freed: dict[int | None, int] = defaultdict(int)
     for row in sorted(rows.values(), key=lambda row: row.archive_id in moving):
         here, was = stands.get(row.id), stood.get(row.id)
-        if here is None:
-            keeps = row.taken if was is None and row.id in stands else 0
-        else:
-            keeps = max(0, min(row.taken, owed[here]))
-            owed[here] -= keeps
-        taken[row.id] = keeps
+        if was is None:
+            # Its product has no such part any more: there is nothing to answer for, and nobody to ask.
+            taken[row.id] = row.taken if row.id in stands else 0
+            continue
+        taken[row.id] = keeps = 0 if here is None else max(0, min(row.taken, owed[here]))
+        owed[here] -= keeps
         freed[was] += row.taken - keeps
     wanted, lost = {}, defaultdict(int)
     for (line_id, part_id), pieces in gone.items():
         here, was = then.object_of(part_id), ctx.object_of(part_id)
-        wanted[(line_id, part_id)] = now = max(0, min(pieces, owed[here], freed[was] + freed[None]))
+        wanted[(line_id, part_id)] = now = max(0, min(pieces, owed[here], freed[was]))
         owed[here] -= now
-        freed[was] = max(0, freed[was] - now)
+        freed[was] -= now
         lost[here] += now
     for row_id, pieces in prints_giving(then, wanted, taken).items():
         taken[row_id] += pieces

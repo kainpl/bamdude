@@ -69,6 +69,22 @@ async def test_a_refused_correction_keeps_the_defects_and_names_the_part(db_sess
     assert result.ledger_refused == [parts["lid"].id] and result.ledger_adjusted == []
 
 
+async def test_a_part_that_was_all_bad_goes_onto_the_shelf_when_that_was_a_mistake(db_session, shelf):
+    """Nothing of it was credited, and rightly. The other part of the print stands on the shelf, so the print is
+    counted already and no other door would add it."""
+    product, parts, archive = shelf
+    rows = await _rows_of(db_session, archive)
+    all_bad = DefectsWrite(parts=((rows["lid"].id, rows["lid"].quantity),))
+    await record_defects(db_session, archive, all_bad)
+    await credit_unfiled_print(db_session, archive)
+    assert await balances(db_session, product.id) == {parts["lid"].id: 0, parts["base"].id: 4}
+    await record_defects(db_session, archive, DefectsWrite(parts=((rows["lid"].id, 1),)))
+    assert await balances(db_session, product.id) == {parts["lid"].id: 3, parts["base"].id: 4}
+    await record_defects(db_session, archive, all_bad)
+    await record_defects(db_session, archive, DefectsWrite(parts=((rows["lid"].id, 0),)))
+    assert await balances(db_session, product.id) == {parts["lid"].id: 4, parts["base"].id: 4}
+
+
 async def test_a_filed_print_writes_no_ledger_row(db_session, shelf):
     product, parts, archive = shelf
     archive.project_id = 1

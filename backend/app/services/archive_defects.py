@@ -82,6 +82,7 @@ async def record_defects(
         return DefectsResult(defective_count=0, parts=[])
     defective_before = int(archive.defective_count or 0)
     rows = await load_rows(db, archive.id)
+    shelf_before = await part_stock.unfiled_pieces(db, archive)
     already_used = 0
     if rows:
         by_id = {row.id: row for row in rows}
@@ -112,7 +113,7 @@ async def record_defects(
 
     result = DefectsResult(defective_count=int(archive.defective_count or 0), parts=rows, already_used=already_used)
     adjusted = await part_stock.adjust_unfiled_print(
-        db, archive, note=part_stock.NOTE_DEFECTS_RECORDED, created_by=actor_id
+        db, archive, note=part_stock.NOTE_DEFECTS_RECORDED, created_by=actor_id, before=shelf_before
     )
     result.ledger_adjusted = [(m.product_part_id, m.delta) for m in adjusted.written]
     result.ledger_refused = list(adjusted.refused)

@@ -204,6 +204,16 @@ class Shop:
         file, order = await self.db.get(LibraryFile, self.file_id), await self.db.get(Project, self.order_id)
         return Shop(self.client, self.db, product, part, file, order)
 
+    async def lamp(self) -> Shop:
+        """A third product of the same order, with a part and a file of its own: nothing in common with the others."""
+        lamp = await self.second_product(on_the_plate=False)
+        lamp.part.name = lamp.part.name_key = "shade"
+        product = await self.db.get(Product, lamp.product_id)
+        product.name = "Lamp"
+        await self.db.commit()
+        await lamp.own_plate()
+        return lamp
+
     async def relative(self) -> Shop:
         """Another size of the product: a body of its own from a file of its own, under the same name. The two
         share the plate of a clip neither counts."""
@@ -264,6 +274,14 @@ class Shop:
     async def shelf(self) -> int:
         """The free stock of the part."""
         return (await part_stock.balances(self.db, self.product_id))[self.part_id]
+
+    async def free(self) -> dict[str, int]:
+        """The free stock of every part of the product."""
+        parts = await self.db.execute(
+            select(ProductPart.id, ProductPart.name).where(ProductPart.product_id == self.product_id)
+        )
+        balances = await part_stock.balances(self.db, self.product_id)
+        return {name: balances[part_id] for part_id, name in parts}
 
     async def archive(self, print_id: int) -> PrintArchive:
         return await self.db.get(PrintArchive, print_id, populate_existing=True)
