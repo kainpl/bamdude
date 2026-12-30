@@ -76,6 +76,14 @@ async def test_home_assistant_without_an_answer_gives_a_reason(monkeypatch):
     assert (answer.outcome, answer.cause, answer.detail) == ("failed", "timeout", "The service did not answer in time")
 
 
+async def test_settings_bamdude_could_not_read_are_not_home_assistants_trouble(monkeypatch):
+    monkeypatch.setattr(
+        "backend.app.api.routes.settings.get_homeassistant_settings", AsyncMock(side_effect=OSError("disk"))
+    )
+    answer = await NotificationService()._send_homeassistant({}, "t", "m", db=AsyncMock())
+    assert (answer.success, answer.outcome) == (False, "own")
+
+
 async def test_a_webhook_without_an_answer_gives_a_reason(monkeypatch):
     service = NotificationService()
     client = AsyncMock()

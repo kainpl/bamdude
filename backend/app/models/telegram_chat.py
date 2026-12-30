@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
 from backend.app.core.database import Base
-from backend.app.models.channel_failure import ChannelFailureColumns
+from backend.app.models._channel_failure import ChannelFailureColumns
 
 # Default notification events for new chats (when notify_events is NULL)
 DEFAULT_NOTIFY_EVENTS = [

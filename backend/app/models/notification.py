@@ -6,7 +6,7 @@ from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, Str
 from sqlalchemy.orm import relationship
 
 from backend.app.core.database import Base
-from backend.app.models.channel_failure import ChannelFailureColumns
+from backend.app.models._channel_failure import ChannelFailureColumns
 
 
 class NotificationDigestQueue(Base):

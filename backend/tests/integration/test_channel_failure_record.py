@@ -233,7 +233,10 @@ class TestOneBotSeveralChats:
     async def test_a_delivered_message_does_not_end_the_bots_own_failure(self, service, db_session, bot):
         await send(service, db_session, bot.id, REVOKED)
         await send(service, db_session, bot.id, OK, OK)
-        assert (await channel(db_session, bot.id))["failure_ended_at"] is None
+        row = await channel(db_session, bot.id)
+        assert (row["failure_kind"], row["failure_ended_at"]) == ("bot_refused", None)
+        # The card says "the last message was not delivered" from these two: it was.
+        assert (row["failure_last_at"], row["failure_reason"]) == (None, None)
 
     async def test_a_lost_message_under_a_silent_bot_keeps_the_cause(self, service, db_session, bot):
         since = datetime(2026, 12, 29, 2, 10)

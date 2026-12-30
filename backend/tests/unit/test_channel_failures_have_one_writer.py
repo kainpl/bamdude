@@ -8,7 +8,7 @@ string (``setattr``, a dict key, SQL). ``failure_reason`` is not looked for: a p
 import ast
 from pathlib import Path
 
-from backend.app.models.channel_failure import ChannelFailureColumns
+from backend.app.models._channel_failure import ChannelFailureColumns
 from backend.app.models.notification import NotificationProvider
 from backend.app.models.telegram_chat import TelegramChat
 

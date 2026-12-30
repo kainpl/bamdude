@@ -134,7 +134,8 @@ class TestTheTestButton:
         await db_session.execute(update(NotificationProvider).values(failure_kind="bot_silent"))
         await db_session.commit()
         await async_client.post(f"/api/v1/notifications/{bot}/test")
-        assert await state(bot) == {**CLEAN, **FAILURE, "failure_kind": "bot_silent"}
+        still_silent = {**CLEAN, **FAILURE, "failure_kind": "bot_silent"}
+        assert await state(bot) == {**still_silent, "failure_last_at": None, "failure_reason": None}
 
     async def test_an_answer_to_settings_changed_since(self, async_client, db_session, sent, phone, state):
         async def saved_meanwhile(*_args, **_kwargs):

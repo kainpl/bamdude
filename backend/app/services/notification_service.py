@@ -1637,6 +1637,7 @@ class NotificationService:
                 ha_token = ha_settings.get("ha_token", "")
             except Exception as e:
                 logger.warning("Failed to read HA settings from database (%s)", type(e).__name__)
+                return Delivery.own("BamDude could not read the Home Assistant settings")
         else:
             # Fallback: read directly from environment if no DB session
             import os

@@ -196,8 +196,13 @@ def _lost(failure: Failure, reason: str, now: datetime) -> Failure:
 
 
 def _delivered(failure: Failure, now: datetime) -> Failure:
-    """A message that came through ends the messages' failure; the bot's own is ended by the bot alone."""
-    return replace(failure, ended_at=now) if failure.open and failure.kind == "delivery" else failure
+    """A message that came through ends the messages' failure. The bot's own is ended by the bot alone; what it had
+    cost by then is no longer the last message."""
+    if not failure.open:
+        return failure
+    if failure.kind == "delivery":
+        return replace(failure, ended_at=now)
+    return replace(failure, last_at=None, reason=None)
 
 
 async def record(db: AsyncSession, provider_id: int, delivery: Delivery, *, sent_config: str, now: datetime) -> None:
@@ -289,9 +294,15 @@ async def chat_tested(db: AsyncSession, provider_id: int, row_id: int, chat_id: 
 
 
 async def _messages_get_through(db: AsyncSession, provider_id: int) -> None:
-    # The bot's own failure is ended by the bot alone.
     model = NotificationProvider
     await _clear(db, model, model.id == provider_id, model.failure_kind == "delivery", keep_notice=True)
+    # The bot's own failure is ended by the bot alone, and no longer names a lost message.
+    await db.execute(
+        update(model)
+        .where(model.id == provider_id, model.failure_kind != "delivery")
+        .values(failure_last_at=None, failure_reason=None, updated_at=model.updated_at)
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def _chat_is_reached(db: AsyncSession, row_id: int, chat_id: int) -> None:
