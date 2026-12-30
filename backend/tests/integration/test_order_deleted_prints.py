@@ -22,6 +22,10 @@ USED = {
 }
 
 
+LINE_STAYS = "Goods of another line were received from the prints of this one – file those prints under that line first"
+RECEIVED_THERE = "Goods of their line were received from these prints – they cannot move to another line"
+
+
 async def _is_used_up(shop: Shop, archive: int) -> None:
     """No door takes the print: neither of the two that file it, nor the stock's."""
     order, before = await shop.another_order(), await shop.shelf()
@@ -344,6 +348,106 @@ async def test_a_print_moved_to_a_product_without_its_plate(shop: Shop):
     assert await other.can_receive(second) == 0
     await shop.delete()
     assert (await shop.shelf(), await other.shelf()) == (0, 0)
+
+
+@pytest.mark.parametrize("door", ["editor", "trash", "remove", "another order"])
+@pytest.mark.parametrize("shares_the_plate", [False, True])
+async def test_the_print_that_joins_two_products_stays(shop: Shop, door: str, shares_the_plate: bool):
+    """What was received of it is its own: the other product's prints do not answer for it once it is gone."""
+    other = await shop.second_product(on_the_plate=shares_the_plate)
+    first, second = await shop.line(5), await other.line(4)
+    joining = await shop.printed(4, second)
+    if shares_the_plate:
+        await shop.own_plate()
+    own = await shop.printed(5, first)
+    await other.fulfil(second, receive=4)
+    assert (await shop.leave(door, joining)).status_code == 409
+    assert (await shop.leave(door, own)).status_code == 200
+    await shop.delete()
+    held = await shop.shelf() + await other.shelf() + await shop.finished() + await other.finished()
+    assert held == (4 if door == "another order" else 9)
+
+
+@pytest.mark.parametrize("door", ["editor", "the order"])
+@pytest.mark.parametrize("to", ["its own line", "no line"])
+@pytest.mark.parametrize("shares_a_plate", [False, True])
+async def test_a_print_received_under_a_foreign_line_does_not_go_home(
+    shop: Shop, door: str, to: str, shares_a_plate: bool
+):
+    """There it would be received again: what the foreign line has of it is on the books."""
+    other = await shop.second_product(on_the_plate=shares_a_plate)
+    if shares_a_plate:
+        await shop.own_plate()
+    home, foreign = await shop.line(4), await other.line(4)
+    archive = await shop.printed(4, foreign)
+    target = home if to == "its own line" else None
+    before = [await shop.can_receive(home), await other.can_receive(foreign)]
+    assert before == [0, 4]
+    await shop._ok(await shop.moves(door, archive, target))
+    await shop._ok(await shop.moves(door, archive, foreign))
+    await other.fulfil(foreign, receive=4)
+    refused = await shop.moves(door, archive, target)
+    assert (refused.status_code, refused.json()["detail"]) == (409, RECEIVED_THERE)
+    assert await shop.can_receive(home) == 0
+    await shop.delete()
+    assert await shop.shelf() + await other.shelf() + await other.finished() == 4
+
+
+async def test_a_print_of_no_line_in_the_order(shop: Shop):
+    """The order has no line of its product: out of the foreign one nothing would answer for it."""
+    other = await shop.second_product(on_the_plate=False)
+    foreign = await other.line(4)
+    archive = await shop.printed(4, foreign)
+    await other.fulfil(foreign, receive=4)
+    assert (await shop.moves("editor", archive, None)).status_code == 409
+    await shop.delete()
+    assert await shop.shelf() + await other.shelf() + await other.finished() == 4
+
+
+async def test_a_removed_line_leaves_another_its_own_print(shop: Shop):
+    """The large one's line held the only print of the small one: what the small one's line received is that
+    print's, and the removed line's came from the large prints."""
+    large = await shop.relative()
+    small_line, large_line = await shop.line(4), await large.line(6)
+    await shop.printed(2, large_line)
+    first = await large.printed(2, small_line)
+    await large.printed(4)
+    await shop.fulfil(small_line, receive=2)
+    await large.fulfil(large_line, receive=2)
+    await shop.refile(first, None)
+    await shop.remove(large_line)
+    await shop.delete()
+    assert (await shop.finished(), await large.finished()) == (2, 2)
+    assert (await shop.shelf(), await large.shelf()) == (0, 4)
+
+
+async def test_a_line_whose_prints_another_received_stays(shop: Shop):
+    """Two sizes were one object only by the print filed under that line: without it nothing would say
+    where the other line's goods came from."""
+    large = await shop.relative()
+    small_line, large_line = await shop.line(4), await large.line(6)
+    first = await large.printed(2, small_line)
+    await shop.printed(1, large_line)
+    await shop.fulfil(small_line, receive=2)
+    await shop.refile(first, None)
+    refused = await shop.client.delete(f"{shop.url}/lines/{large_line}")
+    assert (refused.status_code, refused.json()["detail"]) == (409, LINE_STAYS)
+    assert await large.can_receive(large_line) == 1
+    await shop.refile(first, small_line)
+    await shop.remove(large_line)
+    await shop.delete()
+    assert await shop.finished() + await shop.shelf() + await large.shelf() == 3
+
+
+async def test_what_was_not_received_goes_home(shop: Shop):
+    """A print filed under the wrong product is put right while nothing of it is used."""
+    other = await shop.second_product(on_the_plate=False)
+    home, foreign = await shop.line(8), await other.line(8)
+    wrong, right = await shop.printed(4, foreign), await shop.printed(4, foreign)
+    await other.fulfil(foreign, receive=4)
+    await shop.refile(wrong, home)
+    assert (await shop.can_receive(home), await other.can_receive(foreign)) == (4, 0)
+    assert (await shop.moves("editor", right, home)).status_code == 409
 
 
 @pytest.mark.parametrize("bad", [2, 5])

@@ -15,8 +15,8 @@ rather than looped, why its ``IN`` lists are chunked, and why its parity with
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING
 
@@ -355,14 +355,20 @@ class OrderContext:
         named = (self._part_indexes.get(product_id, {}).get(name_key) for product_id in {*product_ids, *home})
         return sorted(part.id for part in named if part is not None)
 
+    def objects_of_rows(self) -> dict[int, int | None]:
+        """``print_archive_parts.id → the object`` it answers for; None when no product of the order counts it."""
+        return {
+            row.id: next((self.object_of(part_id) for part_id in self.parts_named(archive, row.name_key)), None)
+            for archive in self.archives
+            for row in self.archive_parts_by_archive.get(archive.id, [])
+        }
+
     @cached_property
     def _part_indexes(self) -> dict[int, dict[str, ProductPart]]:
         return {product_id: part_index(parts) for product_id, parts in self.parts_by_product.items()}
 
     @cached_property
     def _objects(self) -> dict[int, int]:
-        """Read once, from the prints the context was loaded with: ``ensure_prints_can_leave`` compares the
-        order with and without a print, and both must sum by the same objects."""
         named: dict[int, int] = {}
 
         def first(part_id: int) -> int:
@@ -378,6 +384,26 @@ class OrderContext:
                 for other in same[1:]:
                     named[other] = same[0]
         return {part_id: first(part_id) for part_id in named}
+
+    def refiled(self, archive_ids: Collection[int], line_id: int | None) -> OrderContext:
+        """The order as it would be with these prints under that line – None, under none."""
+        moving = set(archive_ids)
+        return replace(self, archives=[_FiledUnder(row, line_id) if row.id in moving else row for row in self.archives])
+
+    def without_line(self, line_id: int) -> OrderContext:
+        """The order as it would be with the line gone and its prints under none."""
+        left = self.refiled([row.id for row in self.archives if row.project_line_id == line_id], None)
+        return replace(left, lines=[line for line in self.lines if line.id != line_id])
+
+
+class _FiledUnder:
+    """A print as it would stand under another line. The row itself is not touched: a flush would write it."""
+
+    def __init__(self, archive: PrintArchive, line_id: int | None):
+        self._archive, self.project_line_id = archive, line_id
+
+    def __getattr__(self, name: str):
+        return getattr(self._archive, name)
 
 
 def composition_of(ctx: OrderContext, line: ProjectLine) -> Composition:
@@ -1116,12 +1142,15 @@ def left_over(ctx: OrderContext, figures: Mapping[int, LineFigures]) -> dict[tup
 
 def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, int]:
     """``print_archive_parts.id → pieces`` the order received or gave to free stock; with ``line_id``,
-    that line alone.
+    that line alone, before it is deleted.
 
     The books name a line and a part, never a print, so this is a reading of them: a line used the
     good parts of its own prints first, the oldest first, and what they do not cover came from the
     order's other prints. What no good part answers for was called defective after it was used: it is
-    written all the same, or the parts would be there once more when that turns out a mistake."""
+    written all the same, or the parts would be there once more when that turns out a mistake.
+
+    A line that goes takes nothing the lines that stay need for theirs: a print filed under it may be the
+    only one of another line's product."""
     awards: list[PartAttribution] = []
     figures, _other = attribute(ctx, part_attributions=awards)
     _kept, gone = _balance_by_line_part(ctx, figures)
@@ -1130,26 +1159,41 @@ def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, i
     age = {archive.id: position for position, archive in enumerate(ctx.archives)}
     awards.sort(key=lambda award: age[award.archive_id])
     good = [Pieces(award.row_id, award.line_id, {award.part_id}, award.quantity) for award in awards]
+    hidden = not_awarded(ctx, awards)
     used: dict[int, int] = defaultdict(int)
+    later = ctx if line_id is None else ctx.without_line(line_id)
+    then = later.objects_of_rows()
+    # What a print answers for once the line is gone, beyond what the lines that stay need of it.
+    spare: dict[int | None, int] = defaultdict(int)
+    for some in good + hidden:
+        spare[then[some.row_id]] += some.left
+    for (line, part_id), wanted in gone.items():
+        if line_id is not None and line != line_id:
+            spare[later.object_of(part_id)] -= wanted
 
     def take(pieces: list[Pieces]) -> None:
         for own in (True, False):
             for (line, part_id), wanted in gone.items():
+                goes = line_id in (None, line)
                 for some in pieces:
                     mine = some.line_id == line and part_id in some.part_ids
                     if not (mine if own else ctx.object_of(part_id) in map(ctx.object_of, some.part_ids)):
                         continue
-                    taken = max(0, min(some.left, wanted))
+                    object_then = then[some.row_id]
+                    if not goes and object_then != later.object_of(part_id):
+                        continue
+                    taken = max(0, min(some.left, wanted, spare[object_then] if goes else wanted))
                     some.left -= taken
                     wanted -= taken
-                    if taken and line_id in (None, line):
+                    if goes:
+                        spare[object_then] -= taken
                         used[some.row_id] += taken
                 gone[(line, part_id)] = wanted
 
     take(good)
     if any(wanted > 0 for wanted in gone.values()):
-        take(not_awarded(ctx, awards))
-    return dict(used)
+        take(hidden)
+    return {row_id: pieces for row_id, pieces in used.items() if pieces}
 
 
 @dataclass

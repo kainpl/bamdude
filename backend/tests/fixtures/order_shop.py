@@ -108,9 +108,17 @@ class Shop:
     async def complete(self) -> None:
         await self._ok(await self.client.post(f"{self.url}/fulfilment", json={"complete": True}))
 
-    async def refile(self, print_id: int, line_id: int) -> None:
-        """The print goes to another line of the same order."""
-        await self._ok(await self.client.patch(f"/api/v1/archives/{print_id}", json={"project_line_id": line_id}))
+    async def refile(self, print_id: int, line_id: int | None) -> None:
+        """The print goes to another line of the same order; None – to no line."""
+        await self._ok(await self.moves("editor", print_id, line_id))
+
+    async def moves(self, door: str, print_id: int, line_id: int | None):
+        """The same by one of the two doors; the answer is the caller's to read."""
+        if door == "editor":
+            return await self.edit(print_id, project_line_id=line_id)
+        return await self.client.post(
+            f"{self.url}/add-archives", json={"archive_ids": [print_id], "project_line_id": line_id}
+        )
 
     async def leave(self, door: str, print_id: int):
         """The print leaves the order by one of the four doors; the answer is the caller's to read."""
@@ -178,6 +186,15 @@ class Shop:
         await self.db.commit()
         other.file_id = large.id
         return other
+
+    async def own_plate(self) -> None:
+        """A second plate with the product's object, of a file no other product has: its prints from now on."""
+        file = LibraryFile(filename="own.gcode.3mf", file_path="own.gcode.3mf", file_size=1, file_type="gcode")
+        self.db.add(file)
+        await self.db.flush()
+        self.db.add(ProductPlate(product_id=self.product_id, library_file_id=file.id, plate_index=1))
+        await self.db.commit()
+        self.file_id = file.id
 
     async def remove(self, line_id: int) -> None:
         """The line goes, its prints stay with the order."""

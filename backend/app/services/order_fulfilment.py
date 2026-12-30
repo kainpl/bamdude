@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -453,27 +453,46 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
     from backend.app.services.order_recount import ensure_history_can_change
 
     await ensure_history_can_change(db, project_id, [a for a in ctx.archives if a.id in set(archive_ids)])
-    short = _shortfalls(ctx)
     leaving = set(archive_ids)
-    ctx.archives = [archive for archive in ctx.archives if archive.id not in leaving]
-    if any(n > short.get(key, 0) for key, n in _shortfalls(ctx).items()):
+    without = replace(ctx, archives=[archive for archive in ctx.archives if archive.id not in leaving])
+    if shorter(shortage(ctx), shortage(without)):
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
 
 
-def _shortfalls(ctx: OrderContext) -> dict[tuple[int, str], int]:
-    """Per object, how many the order received and gave away beyond the good parts its prints made, and
-    beyond all they made."""
+async def ensure_prints_can_move(
+    db: AsyncSession, project_id: int, archive_ids: Sequence[int], line_id: int | None
+) -> None:
+    """Refuse filing prints of an order under another of its lines (None – under none), when the goods
+    received from them would be received there again. Filed by hand under a line of a product that does not
+    have its plate, a print answers for that product's part only while it stands there. The other way about it
+    may go: it answers for its own product's part wherever it is filed."""
+    ctx = await load_order_context(db, project_id)
+    if ctx is not None and shorter(shortage(ctx), shortage(ctx.refiled(archive_ids, line_id))):
+        raise FulfilmentError("Goods of their line were received from these prints – they cannot move to another line")
+
+
+async def shortage_of(db: AsyncSession, project_id: int) -> tuple[int, int]:
+    """:func:`shortage` of the order as it is written now."""
+    ctx = await load_order_context(db, project_id)
+    return shortage(ctx) if ctx is not None else (0, 0)
+
+
+def shorter(before: tuple[int, int], after: tuple[int, int]) -> bool:
+    return any(now > then for then, now in zip(before, after, strict=True))
+
+
+def shortage(ctx: OrderContext) -> tuple[int, int]:
+    """How many parts the order received and gave away beyond the good ones its prints made, and beyond all
+    they made: so many could be counted once more. Summed over its objects, for these are not the same in two
+    states of an order – only the prints of now say which parts of two products are one."""
     awards: list[PartAttribution] = []
     kept, received = order_parts(ctx, attribute(ctx, part_attributions=awards)[0])
     hidden: dict[int, int] = defaultdict(int)
     for pieces in not_awarded(ctx, awards):
         for key in {ctx.object_of(part_id) for part_id in pieces.part_ids}:
             hidden[key] += pieces.left
-    out = {}
-    for key in kept.keys() | received.keys():
-        out[(key, "good")] = received.get(key, 0) - kept.get(key, 0)
-        out[(key, "made")] = out[(key, "good")] - hidden[key]
-    return {key: short for key, short in out.items() if short > 0}
+    short = {key: received.get(key, 0) - kept.get(key, 0) for key in kept.keys() | received.keys()}
+    return sum(max(0, n) for n in short.values()), sum(max(0, n - hidden[key]) for key, n in short.items())
 
 
 def _check(row: LineState, request: LineRequest) -> None:

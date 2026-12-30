@@ -2495,6 +2495,7 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     project = await _get_project(db, project_id)
     # Its prints stay in the order, and what the line received of them or gave to free stock stays
     # used: another line, or the next one of this product, has only the rest.
+    short = await order_fulfilment.shortage_of(db, project_id)
     await order_surplus.keep_used(db, project_id, line_id)
     # Release BEFORE detaching, or the reservation becomes invisible to the
     # query that hands it back and the kits stay off the shelf for good.
@@ -2530,6 +2531,12 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     )
     project.lines.remove(line)  # delete-orphan turns this into the DELETE
     await db.flush()
+    if order_fulfilment.shorter(short, await order_fulfilment.shortage_of(db, project_id)):
+        # Its prints made one object of two products' parts, and another line's goods came from them.
+        raise HTTPException(
+            409,
+            "Goods of another line were received from the prints of this one – file those prints under that line first",
+        )
     try:
         await product_delete.delete_orphaned_adhoc_products(db, [line.product_id])
     except product_gate_module.ProductBusy as e:
@@ -2835,11 +2842,13 @@ async def add_archives_to_project(
     leaving: dict[int, list[int]] = {}
     from backend.app.services.order_recount import ensure_history_can_change
 
-    await ensure_history_can_change(
-        db,
-        project_id,
-        [a for a in archives if a.project_id == project_id and a.project_line_id != data.project_line_id],
-    )
+    moving = [a for a in archives if a.project_id == project_id and a.project_line_id != data.project_line_id]
+    await ensure_history_can_change(db, project_id, moving)
+    if moving:
+        try:
+            await order_fulfilment.ensure_prints_can_move(db, project_id, [a.id for a in moving], data.project_line_id)
+        except order_fulfilment.FulfilmentError as e:
+            raise HTTPException(status_code=e.status, detail=str(e)) from e
     for archive in archives:
         if archive.project_id is not None and archive.project_id != project_id:
             leaving.setdefault(archive.project_id, []).append(archive.id)

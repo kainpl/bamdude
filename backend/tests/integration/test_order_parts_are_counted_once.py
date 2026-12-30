@@ -1,10 +1,9 @@
 """Whatever is done with an order's prints, no part of them is on the books twice, and none is lost.
 
 Two orders of two products, random steps through the doors a person has – a line is removed and another
-added, defects are found and turn out a mistake. The two share a plate and its object, or have each a body of
-its own under one name and only a plate of something else in common. After each step the free stock, the
-finished goods and what was issued hold no more than the prints made; when no defect is left, both orders are
-gone and every print is counted into the stock, they hold exactly that.
+added, defects are found and turn out a mistake. How the two are kin is one of ``KIN``. After each step the
+free stock, the finished goods and what was issued hold no more than the prints made; when no defect is left,
+both orders are gone and every print is counted into the stock, they hold exactly that.
 
 One step is left out, a rule of its own: a print from the free stock whose parts have been spent may still
 be filed under an order, and the shelf is corrected by hand (``part_stock.reverse_unfiled_print``)."""
@@ -24,18 +23,29 @@ from backend.tests.fixtures.order_shop import Shop, shop  # noqa: F401
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 ORDERS = "/api/v1/projects"
+KIN = {
+    "one plate": "they share a plate and its object",
+    "one plate and one more": "the first prints that object from a plate of its own as well",
+    "one name": "the second has no plate: a print is its own only by the line a person files it under",
+    "relatives": "each has a body of its own under one name, and only a plate of something else in common",
+}
 
 
 class Walk:
-    def __init__(self, shop: Shop, seed: int, relatives: bool):
+    def __init__(self, shop: Shop, seed: int, kin: str):
         self.shop, self.client, self.db, self.pick = shop, shop.client, shop.db, random.Random(seed)
         self.made, self.issued, self.log = 0, 0, []
         self.orders: list[int] = []
         self.prints: list[int] = []
-        self.shops, self.relatives = [shop], relatives
+        self.shops, self.kin = [shop], kin
 
     async def begin(self) -> None:
-        self.shops.append(await (self.shop.relative() if self.relatives else self.shop.second_product()))
+        if self.kin == "relatives":
+            self.shops.append(await self.shop.relative())
+        else:
+            self.shops.append(await self.shop.second_product(on_the_plate=self.kin != "one name"))
+        if self.kin == "one plate and one more":
+            await self.shop.own_plate()
         self.orders = [self.shop.order_id]
         customer = (await self.client.get(f"{ORDERS}/{self.shop.order_id}")).json()["customer_id"]
         answer = await self.client.post(f"{ORDERS}/", json={"name": "Second", "customer_id": customer})
@@ -68,7 +78,7 @@ class Walk:
         line = await self.line(order)
         does = self.pick.choice(
             ["print", "print", "receive", "receive", "bank", "reline", "unfile", "file", "quantity", "stock", "status"]
-            + ["add line", "remove line", "defects"]
+            + ["add line", "remove line", "defects", "receive all"]
         )
         url = f"{ORDERS}/{order}"
         if does == "add line" or line is None:
@@ -80,7 +90,7 @@ class Walk:
             maker.order_id = order
             under = self.pick.choice([None, line.id])
             self.prints.append(await maker.printed(count, under))
-            self.log.append((f"print {self.prints[-1]} of {count}", order, under))
+            self.log.append((f"print {self.prints[-1]} of {count}, product {maker.product_id}", order, under))
             self.made += count
         elif does == "receive":
             take, give = self.pick.randint(0, 4), self.pick.randint(0, 3)
@@ -93,6 +103,8 @@ class Walk:
             )
             if await self.do("post", f"{url}/fulfilment", {"lines": [row]}) is not None:
                 self.issued += give
+        elif does == "receive all":
+            await self.receive_all(order)
         elif does == "bank":
             await self.do("post", f"{url}/bank-surplus")
         elif does == "quantity" and line.mode == "product":
@@ -110,6 +122,15 @@ class Walk:
             elif does in ("file", "reline") and not await self.spent(archive):
                 body = {"archive_ids": [archive], "project_line_id": self.pick.choice([None, line.id])}
                 await self.do("post", f"{url}/add-archives", body)
+
+    async def receive_all(self, order: int) -> None:
+        """Whatever the order offers, line by line: what is offered twice is on the books twice now."""
+        url = f"{ORDERS}/{order}/fulfilment"
+        for line in (await self.do("get", url, must=True))["lines"]:
+            [now] = [row for row in (await self.do("get", url))["lines"] if row["line_id"] == line["line_id"]]
+            parts = [{"part_id": part["part_id"], "receive": part["can_receive"]} for part in now["parts"]]
+            row = {"parts": parts} if now["mode"] == "parts" else {"receive": now["can_receive"]}
+            await self.do("post", url, {"lines": [{"line_id": line["line_id"], **row}]})
 
     async def finds(self, archive: int, bad: int) -> None:
         made = await self.db.scalar(select(PrintArchivePart.quantity).where(PrintArchivePart.archive_id == archive))
@@ -168,15 +189,19 @@ class Walk:
         return sum(part_stock.part_held(row) for parts in rows.values() for row in parts.values())
 
 
-@pytest.mark.parametrize("relatives", [False, True])
-@pytest.mark.parametrize("seed", range(16))
-async def test_no_part_is_counted_twice_and_none_is_lost(shop: Shop, seed: int, relatives: bool):
-    walk = Walk(shop, seed, relatives)
+@pytest.mark.parametrize("kin", KIN)
+@pytest.mark.parametrize("seed", range(10))
+async def test_no_part_is_counted_twice_and_none_is_lost(shop: Shop, seed: int, kin: str):
+    walk = Walk(shop, seed, kin)
     await walk.begin()
     for _ in range(30):
         await walk.step()
         walk.db.expire_all()
         assert await walk.on_the_books() <= walk.made, walk.story()
+    for order in walk.orders:
+        await walk.receive_all(order)
+    walk.db.expire_all()
+    assert await walk.on_the_books() <= walk.made, walk.story()
     for archive in walk.prints:
         await walk.finds(archive, 0)
     for order in walk.orders:
