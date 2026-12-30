@@ -179,6 +179,20 @@ async def test_search_finds_the_product_by_a_combination_sku(committing_client, 
 
 
 @pytest.mark.asyncio
+async def test_the_lists_a_product_is_picked_from_carry_its_combination_skus(committing_client, db_session, shop):
+    """A picker searches the list it holds, so the list itself has to bring every SKU."""
+    db_session.add(Product(name="Plain"))
+    await give_sku(db_session, shop["lamp"], "LMP-A", [shop["white"]])
+    await db_session.commit()
+    for url in ("/api/v1/products/", "/api/v1/stock/catalog"):
+        rows = {p["name"]: p for p in (await committing_client.get(url)).json()}
+        assert (rows["Lamp"]["sku"], rows["Lamp"]["combination_skus"]) == ("LMP", ["LMP-A", "LMP-B"]), url
+        assert (rows["Plain"]["sku"], rows["Plain"]["combination_skus"]) == (None, []), url
+    detail = (await committing_client.get(f"/api/v1/products/{shop['lamp'].id}")).json()
+    assert detail["combination_skus"] == ["LMP-A", "LMP-B"]
+
+
+@pytest.mark.asyncio
 async def test_issue_note_records_the_resolved_sku(db_session, shop):
     issue = await stock_issues.create(
         db_session,

@@ -39,6 +39,8 @@ class StockCatalogProduct(BaseModel):
     code: str
     name: str
     sku: str | None = None
+    #: The SKUs of its combinations – the picker searches them beside the product's own.
+    combination_skus: list[str] = []
     origin: str
     #: A retired product is still named by its id, and the pick list hides it (as the catalog's picker).
     is_active: bool = True

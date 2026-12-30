@@ -486,6 +486,7 @@ async def stock_catalog(
         needle = like_contains(q.strip())
         query = query.where(or_(Product.name.ilike(needle, escape="\\"), product_skus.matches(needle)))
     products = (await db.execute(query.order_by(Product.name, Product.id))).scalars().all()
+    combination_skus = await product_skus.of_combinations(db, [p.id for p in products])
     groups: dict[int, list[ProductVariantGroup]] = {}
     if products:
         rows = await db.execute(
@@ -502,6 +503,7 @@ async def stock_catalog(
             code=code_for("product", p.id),
             name=p.name,
             sku=p.sku,
+            combination_skus=combination_skus[p.id],
             origin=p.origin,
             is_active=bool(p.is_active),
             has_cover=effective_cover(p) is not None,

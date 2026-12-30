@@ -212,4 +212,16 @@ describe('LinkToProductsModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(update).toHaveBeenCalledWith(3, { product_ids: [1, 241] }));
   });
+
+  it('finds a product by the SKU of a combination, and shows the SKU it was found by', async () => {
+    vi.spyOn(api, 'getProducts').mockResolvedValue([
+      { id: 1, name: 'Lamp', code: 'PR-1', sku: 'LMP', combination_skus: ['LMP-B', 'LMP-BS'], is_active: true },
+      { id: 2, name: 'Lamp stand', code: 'PR-2', sku: null, combination_skus: [], is_active: true },
+    ] as never);
+    render(<LinkToProductsModal kind="folder" item={{ id: 3, name: 'Samples', product_ids: [] }} onClose={() => {}} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'lamp lmp-bs' } });
+    const found = await screen.findAllByRole('checkbox');
+    expect(found).toHaveLength(1);
+    expect(screen.getByText('PR-1 · LMP-BS')).toBeInTheDocument();
+  });
 });
