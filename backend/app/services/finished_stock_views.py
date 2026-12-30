@@ -26,6 +26,7 @@ from backend.app.schemas.finished_stock import (
     StockProductRef,
     StockReservationOut,
 )
+from backend.app.schemas.project import LineChangedPartOut
 from backend.app.services import part_stock, product_skus
 from backend.app.services.configuration_views import configuration_out, groups_by_product
 from backend.app.services.entity_codes import code_for
@@ -33,7 +34,9 @@ from backend.app.services.line_composition import (
     LineConfig,
     counted,
     default_options,
+    line_composition,
     load_item_configs,
+    part_identity,
     stock_composition,
 )
 from backend.app.services.product_files import effective_cover
@@ -70,6 +73,21 @@ async def _parts_by_product(db: AsyncSession, product_ids: Sequence[int]) -> dic
     return out
 
 
+def _differences(kit, standard, parts: Sequence[ProductPart]) -> list[LineChangedPartOut]:
+    """The parts a kit has another count of than the standard one, the catalog's order first. A
+    part marked «not counted» is in no kit, so it is no difference either."""
+    kept = {part_identity(part): (part, per) for part, per in kit}
+    given = {part_identity(part): per for part, per in standard}
+    live = {part_identity(part): part for part in sorted(parts, key=lambda p: (p.sort_order or 0, p.id))}
+    out = []
+    for identity in dict.fromkeys([*live, *kept]):
+        part = live.get(identity) or kept[identity][0]
+        qty, usual = kept[identity][1] if identity in kept else 0, given.get(identity, 0)
+        if qty != usual and not part.ignored:
+            out.append(LineChangedPartOut(part_id=part.id, name=part.name, qty=qty, standard_qty=usual))
+    return out
+
+
 class _Context:
     """Everything a page of positions reads, loaded once."""
 
@@ -90,6 +108,19 @@ class _Context:
             self.defaults.get(item.product_id, {}),
         )
 
+    def shelf_configuration(self, item: StockItem):
+        """The configuration as the shelf shows it: its changed parts are how the units there
+        differ from the kit its options give TODAY. Units made before a product's count changed
+        stay on a position of their own, and nothing else tells the two apart."""
+        configuration = self.configuration(item)
+        if item.composition_parts is None:
+            return configuration
+        parts = self.parts.get(item.product_id, [])
+        config = self.configs.get(item.id, LineConfig())
+        today = LineConfig(config.choices)
+        standard = line_composition(parts, "product", today, self.defaults.get(item.product_id, {}))
+        return configuration.model_copy(update={"changed_parts": _differences(self.composition(item), standard, parts)})
+
     def composition(self, item: StockItem):
         return stock_composition(
             item,
@@ -103,7 +134,7 @@ class _Context:
 
     def out(self, item: StockItem) -> StockItemOut:
         product = self.products[item.product_id]
-        configuration = self.configuration(item)
+        configuration = self.shelf_configuration(item)
         return StockItemOut(
             id=item.id,
             code=code_for("stock_item", item.id),
@@ -208,7 +239,7 @@ async def item_detail(db: AsyncSession, item: StockItem) -> StockItemDetail:
             StockItemSibling(
                 id=s.id,
                 code=code_for("stock_item", s.id),
-                configuration=ctx.configuration(s),
+                configuration=ctx.shelf_configuration(s),
                 on_hand=s.on_hand,
                 available=s.on_hand - s.reserved,
             )
@@ -218,9 +249,13 @@ async def item_detail(db: AsyncSession, item: StockItem) -> StockItemDetail:
     )
 
 
-async def configuration_refs(db: AsyncSession, items: Sequence[StockItem]) -> dict[int, tuple[str, object]]:
-    """``item_id → (code, configuration)`` for the journal — no shelf read."""
+async def configuration_refs(
+    db: AsyncSession, items: Sequence[StockItem], *, on_the_shelf: bool = False
+) -> dict[int, tuple[str, object]]:
+    """``item_id → (code, configuration)`` – no balances read. ``on_the_shelf`` for whoever picks a
+    position (``shelf_configuration``); the journal and the documents say what was saved with it."""
     if not items:
         return {}
     ctx = await _context(db, items, with_balances=False)
-    return {item.id: (code_for("stock_item", item.id), ctx.configuration(item)) for item in items}
+    configuration = ctx.shelf_configuration if on_the_shelf else ctx.configuration
+    return {item.id: (code_for("stock_item", item.id), configuration(item)) for item in items}

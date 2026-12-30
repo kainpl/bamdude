@@ -268,7 +268,7 @@ async def pickable(
                 .order_by(StockItem.id)
             )
         ).all()
-        refs = await configuration_refs(db, [item for item, _held in found])
+        refs = await configuration_refs(db, [item for item, _held in found], on_the_shelf=True)
         skus = await product_skus.load(db, product_ids)
         for item, by_lines in found:
             code, configuration = refs[item.id]

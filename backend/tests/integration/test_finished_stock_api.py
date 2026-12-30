@@ -11,7 +11,7 @@ from backend.app.models.finished_stock import StockItemMovement
 from backend.app.models.product import Product, ProductOrigin, ProductPart
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption
 from backend.app.models.user import User
-from backend.app.services import part_stock
+from backend.app.services import finished_stock, part_stock
 from backend.tests.auth_helpers import bind_test_key, mint_test_access
 from backend.tests.fixtures.part_bindings import bind
 from backend.tests.fixtures.product_skus import give_sku
@@ -168,6 +168,75 @@ async def test_a_position_page(committing_client, farm):
     assert body["can_assemble"] == 1
     missing = await committing_client.get("/api/v1/stock/items/999999")
     assert missing.status_code == 404 and missing.json()["detail"] == "Stock position not found"
+
+
+@pytest.mark.asyncio
+async def test_a_shelf_says_how_its_kit_differs_from_todays(committing_client, db_session, farm):
+    """Units made before a product's count changed stay on a shelf of their own: two positions of
+    one variant, and only what they say of their kits tells one from the other."""
+    http, pipe, flask = committing_client, farm["pipe"].id, farm["parts"]["flask"].id
+
+    async def part(part_id, **body):
+        r = await http.patch(f"/api/v1/products/{pipe}/parts/{part_id}", json=body)
+        assert r.status_code == 200, r.text
+
+    async def told():
+        rows = (await http.get("/api/v1/stock/items", params={"page": 1})).json()["items"]
+        listed = {row["id"]: _changes(row) for row in rows}
+        for item_id in listed:
+            page = (await http.get(f"/api/v1/stock/items/{item_id}")).json()
+            assert _changes(page) == listed[item_id]
+            assert {s["id"]: _changes(s) for s in page["siblings"]} == {
+                other: changes for other, changes in listed.items() if other != item_id
+            }
+        picker = (await http.get("/api/v1/stock/pickable", params={"purpose": "write_off"})).json()
+        picked = [row for product in picker["items"] for row in product["rows"] if row["kind"] == "item"]
+        assert {row["id"]: _changes(row) for row in picked} == listed
+        return listed
+
+    old = (await _move(http, kind="receipt", product_id=pipe, qty=5))["id"]
+    assert await told() == {old: []}
+    await part(flask, qty_per_unit=2)
+    new = (await _move(http, kind="receipt", product_id=pipe, qty=1))["id"]
+    assert new != old
+    assert await told() == {old: [("flask", 1, 2)], new: []}
+
+    # A part the product took in later is missing there; one that went is there still.
+    r = await http.post(f"/api/v1/products/{pipe}/parts", json={"kind": "purchased", "name": "screw"})
+    assert r.status_code == 200, r.text
+    r = await http.delete(f"/api/v1/products/{pipe}/parts/{farm['parts']['straight'].id}")
+    assert r.status_code == 200, r.text
+    assert await told() == {
+        old: [("flask", 1, 2), ("screw", 0, 1), ("straight", 1, 0)],
+        new: [("screw", 0, 1), ("straight", 1, 0)],
+    }
+    # A part marked «not counted» is no part of any kit's difference.
+    await part_stock.move(db_session, part_id=flask, delta=-4, reason="manual", note="gone")
+    await db_session.commit()
+    await part(flask, ignored=True, qty_per_unit=0)
+    assert await told() == {
+        old: [("screw", 0, 1), ("straight", 1, 0)],
+        new: [("screw", 0, 1), ("straight", 1, 0)],
+    }
+
+
+def _changes(row) -> list[tuple[str, int, int]]:
+    return sorted((p["name"], p["qty"], p["standard_qty"]) for p in row["configuration"]["changed_parts"])
+
+
+@pytest.mark.asyncio
+async def test_a_shelf_of_changed_counts_says_them(committing_client, db_session, farm):
+    """The counts an order changed, and a count the product has since taken over."""
+    http, pipe, flask = committing_client, farm["pipe"].id, farm["parts"]["flask"].id
+    position = await finished_stock.item_for(db_session, pipe, {}, {flask: 3}, create=True)
+    await db_session.commit()
+    await _move(http, kind="receipt", item_id=position.id, qty=1)
+    [item] = (await http.get("/api/v1/stock/items", params={"page": 1})).json()["items"]
+    assert _changes(item) == [("flask", 3, 1)]
+    r = await http.patch(f"/api/v1/products/{pipe}/parts/{flask}", json={"qty_per_unit": 3})
+    assert r.status_code == 200, r.text
+    [item] = (await http.get("/api/v1/stock/items", params={"page": 1})).json()["items"]
+    assert _changes(item) == []
 
 
 @pytest.mark.asyncio
