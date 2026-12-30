@@ -45,7 +45,9 @@ RENDER_INPUTS = (
 # reads the filament lists nor the mixes. No pixel moves.
 # Re-pinned under 3 with upstream v1.4.1 (2026-12-24): ``parse_plates_from_3mf`` can name the plates of a project only
 # its settings know, for the Slice dialog. The renderer reads only ``discover_plate_objects``. No pixel moves.
-PINNED = {3: "3b1307392b0ca2b7764230c013b66b3e9230a1f3a4c29a41396580b5d211b35b"}
+# Re-pinned under 3 (2026-12-30): raster refuses a render target above ``MAX_TARGET_SIDE`` as memory_limit before it
+# allocates. A production render is a quarter of that side, so no pixel moves.
+PINNED = {3: "5413c221edf922b1a1222e04139cf29ff572dfe98260e9a7c4eac182e7cc72e7"}
 
 
 def digest() -> str:

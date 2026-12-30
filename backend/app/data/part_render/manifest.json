@@ -1,7 +1,7 @@
 {
   "file": "part-render.mjs",
-  "bytes": 47377,
-  "sha256": "16823c857e3bda5dc4d3151b4155532dd06a173686c162890814240f7ada2edd",
+  "bytes": 47853,
+  "sha256": "fd7eedad4e333f6bb0709918a57f2f7d30f60900a40fc85d06c64e503276af28",
   "imports": [
     "node:crypto",
     "node:zlib"
