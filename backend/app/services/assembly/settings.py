@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
+from typing import NamedTuple
 
 from backend.app.services.assembly.presets import META_KEYS, FlatPreset
 from backend.app.services.process_overrides import normalise_process_overrides
@@ -33,6 +35,11 @@ class LayerHeightOutOfRange(Exception):
         self.minimum = minimum
         self.maximum = maximum
         self.value = value
+
+
+class LayerLimits(NamedTuple):
+    minimum: float
+    maximum: float
 
 
 class ProcessValueUnsupported(Exception):
@@ -71,6 +78,33 @@ def _colour(filament: FlatPreset) -> str:
     return _DEFAULT_COLOUR
 
 
+def _of_nozzle(flat: Mapping, key: str, nozzle: int) -> float | None:
+    """The machine preset's own number for extruder ``nozzle`` (1-based); None when it says none."""
+    value = flat.get(key)
+    if isinstance(value, list):
+        value = value[min(nozzle - 1, len(value) - 1)] if value else None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def nozzle_diameter(flat: Mapping, nozzle: int) -> float | None:
+    return _of_nozzle(flat, "nozzle_diameter", nozzle)
+
+
+def layer_limits(flat: Mapping, nozzle: int) -> LayerLimits:
+    """The layers extruder ``nozzle`` takes, by its machine preset and never by a guessed nozzle size."""
+    minimum, maximum = (_of_nozzle(flat, key, nozzle) for key in ("min_layer_height", "max_layer_height"))
+    diameter = nozzle_diameter(flat, nozzle)
+    if not maximum and diameter is not None:  # 0 is the slicer's "by the nozzle"
+        maximum = round(diameter * 0.8, 4)
+    if minimum is None or not maximum:
+        raise LayerHeightLimitsUnknown
+    return LayerLimits(minimum, maximum)
+
+
 def compose_project_settings(
     process: FlatPreset,
     filament: FlatPreset,
@@ -100,21 +134,7 @@ def compose_project_settings(
         clean["sparse_infill_density"] = str(clean["sparse_infill_density"]).rstrip("%") + "%"
     height = clean.get("layer_height")
     if height is not None:
-        # Validate against the selected extruder's actual machine profile, never a guessed nozzle size.
-        index = nozzle - 1
-
-        def bound(key):
-            value = printer.flat.get(key)
-            if isinstance(value, list):
-                value = value[min(index, len(value) - 1)] if value else None
-            return float(value) if value is not None else None
-
-        minimum, maximum = bound("min_layer_height"), bound("max_layer_height")
-        diameter = bound("nozzle_diameter")
-        if maximum is None and diameter is not None:
-            maximum = diameter * 0.8
-        if minimum is None or maximum is None or not all(math.isfinite(v) for v in (minimum, maximum)):
-            raise LayerHeightLimitsUnknown
+        minimum, maximum = layer_limits(printer.flat, nozzle)
         if not minimum <= float(height) <= maximum:
             raise LayerHeightOutOfRange(minimum, maximum, float(height))
     config.update(clean)

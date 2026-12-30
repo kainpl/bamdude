@@ -60,6 +60,10 @@ class NozzleReach(BaseModel):
     index: int
     area: tuple[float, float, float, float]  # x0, y0, x1, y1
     max_height: float
+    diameter: float | None = None
+    # The layers it takes, by the printer preset; None – the preset does not say, and the start would refuse.
+    min_layer: float | None = None
+    max_layer: float | None = None
 
 
 class PrinterInfo(BaseModel):

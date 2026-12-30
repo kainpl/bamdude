@@ -90,6 +90,9 @@ async def farm(db_session, tmp_path, monkeypatch):
                 "printer_model": "Bambu Lab H2D",
                 "extruder_printable_area": [_area(0, 0, 325, 320), _area(25, 0, 350, 320)],
                 "extruder_printable_height": ["320", "325"],
+                "nozzle_diameter": ["0.4", "0.6"],
+                "min_layer_height": ["0.08", "0.12"],
+                "max_layer_height": ["0.28", "0.42"],
             },
         ),
         ("ghost", "printer", {"inherits": "A parent nobody has", "printable_height": "250"}),
@@ -489,7 +492,12 @@ async def test_printer_info_reports_the_reach_of_each_nozzle(async_client, farm)
         (1, [0.0, 0.0, 325.0, 320.0], 320.0),
         (2, [25.0, 0.0, 350.0, 320.0], 325.0),
     ]
-    assert len((await ask("x1")).json()["nozzles"]) == 1
+    assert [(n["diameter"], n["min_layer"], n["max_layer"]) for n in dual["nozzles"]] == [
+        (0.4, 0.08, 0.28),
+        (0.6, 0.12, 0.42),
+    ]
+    (only,) = (await ask("x1")).json()["nozzles"]
+    assert (only["diameter"], only["min_layer"], only["max_layer"]) == (None, None, None), "not said is not refused"
     ghost = await ask("ghost")
     assert ghost.status_code == 422 and ghost.json()["detail"]["error"] == "preset_unresolved"
     assert (await ask("process")).status_code == 400, "a preset of another kind is the resolver's own refusal"

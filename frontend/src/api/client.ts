@@ -8177,7 +8177,15 @@ export interface RelayoutRequest extends AssemblyRequest {
 export interface AssemblyPrinterInfo {
   model: string | null;
   bed_size: [number, number];
-  nozzles: { index: number; area: [number, number, number, number]; max_height: number }[];
+  /** min_layer / max_layer: the layers the nozzle takes, by the preset; null – it does not say. */
+  nozzles: {
+    index: number;
+    area: [number, number, number, number];
+    max_height: number;
+    diameter?: number | null;
+    min_layer?: number | null;
+    max_layer?: number | null;
+  }[];
 }
 
 export interface AssemblyRecordResponse {

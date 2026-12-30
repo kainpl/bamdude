@@ -35,12 +35,14 @@ from backend.app.schemas.assembly import (
     MAX_SOURCE_BYTES,
     AssemblyRecordResponse,
     AssemblyRequest,
+    NozzleReach,
     PrinterInfo,
     RelayoutRequest,
 )
 from backend.app.schemas.slicer import PresetRef
 from backend.app.services.assembly import job as assembly_job
 from backend.app.services.assembly.presets import PresetUnresolved, flatten
+from backend.app.services.assembly.settings import LayerHeightLimitsUnknown, layer_limits, nozzle_diameter
 from backend.app.services.assembly.zone import GeometryUnknown, OriginUnsupported, printer_geometry
 from backend.app.services.preview_artifacts import disk as preview_disk
 from backend.app.services.preview_protocol import STEP_PRINT_INPUT_BYTES
@@ -208,7 +210,22 @@ async def assembly_printer_info(
     return PrinterInfo(
         model=canonical_printer_model(printer.flat.get("printer_model") or printer.name),
         bed_size=geometry.bed_size,
-        nozzles=[{"index": n.index, "area": n.area, "max_height": n.max_height} for n in geometry.nozzles],
+        nozzles=[_nozzle_reach(printer.flat, n) for n in geometry.nozzles],
+    )
+
+
+def _nozzle_reach(flat: dict, nozzle) -> NozzleReach:
+    try:
+        layers = layer_limits(flat, nozzle.index)
+    except LayerHeightLimitsUnknown:
+        layers = None
+    return NozzleReach(
+        index=nozzle.index,
+        area=nozzle.area,
+        max_height=nozzle.max_height,
+        diameter=nozzle_diameter(flat, nozzle.index),
+        min_layer=layers and layers.minimum,
+        max_layer=layers and layers.maximum,
     )
 
 

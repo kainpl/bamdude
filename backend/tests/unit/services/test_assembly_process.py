@@ -6,12 +6,14 @@ from platenest import Zone
 from pydantic import ValidationError
 
 from backend.app.schemas.assembly_process import AssemblyProcessOverrides
+from backend.app.services.assembly import settings as assembly_settings
 from backend.app.services.assembly.presets import FlatPreset
 from backend.app.services.assembly.settings import (
     LayerHeightLimitsUnknown,
     LayerHeightOutOfRange,
     ProcessValueUnsupported,
     compose_project_settings,
+    layer_limits,
 )
 from backend.app.services.assembly.zone import reserve_brim, reserve_overridden_brim
 
@@ -60,6 +62,31 @@ def test_machine_bounds_use_selected_nozzle_and_unknown_is_not_accepted():
     with pytest.raises(LayerHeightLimitsUnknown):
         compose_project_settings(
             process, filament, preset("printer", {}), nozzle=1, nozzle_count=1, overrides={"layer_height": 0.12}
+        )
+
+
+@pytest.mark.parametrize("said", [{}, {"max_layer_height": ["0"]}], ids=["absent", "zero"])
+def test_no_maximum_is_eight_tenths_of_the_nozzle(said):
+    assert layer_limits({"min_layer_height": ["0.08"], "nozzle_diameter": ["0.4"], **said}, 1) == (0.08, 0.32)
+
+
+@pytest.mark.parametrize("said", [{"min_layer_height": "nil"}, {"max_layer_height": []}, {"min_layer_height": None}])
+def test_a_limit_that_is_no_number_is_unknown(said):
+    with pytest.raises(LayerHeightLimitsUnknown):
+        layer_limits({"min_layer_height": ["0.08"], "max_layer_height": ["0.28"], **said}, 1)
+
+
+def test_the_check_asks_the_one_reader_of_the_limits(monkeypatch):
+    monkeypatch.setattr(assembly_settings, "layer_limits", lambda flat, nozzle: (0.5, 0.6))
+    machine = preset("printer", {"min_layer_height": ["0.08"], "max_layer_height": ["0.28"]})
+    with pytest.raises(LayerHeightOutOfRange):
+        compose_project_settings(
+            preset("process", {}),
+            preset("filament", {}),
+            machine,
+            nozzle=1,
+            nozzle_count=1,
+            overrides={"layer_height": 0.2},
         )
 
 
