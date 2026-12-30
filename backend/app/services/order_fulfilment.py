@@ -455,7 +455,7 @@ async def ensure_prints_can_leave(db: AsyncSession, project_id: int, archive_ids
     await ensure_history_can_change(db, project_id, [a for a in ctx.archives if a.id in set(archive_ids)])
     leaving = set(archive_ids)
     without = replace(ctx, archives=[archive for archive in ctx.archives if archive.id not in leaving])
-    if shorter(shortage(ctx), shortage(without)):
+    if any(now > then for then, now in zip(shortage(ctx), shortage(without), strict=True)):
         raise FulfilmentError("These prints went onto the shelf for the order – they cannot leave it")
 
 
@@ -465,20 +465,17 @@ async def ensure_prints_can_move(
     """Refuse filing prints of an order under another of its lines (None – under none), when the goods
     received from them would be received there again. Filed by hand under a line of a product that does not
     have its plate, a print answers for that product's part only while it stands there. The other way about it
-    may go: it answers for its own product's part wherever it is filed."""
+    may go: it answers for its own product's part wherever it is filed. A line whose own prints made all it
+    received is only short of good ones since a defect: nothing of theirs came from these."""
     ctx = await load_order_context(db, project_id)
-    if ctx is not None and shorter(shortage(ctx), shortage(ctx.refiled(archive_ids, line_id))):
+    if ctx is not None and shortage(ctx.refiled(archive_ids, line_id))[1] > shortage(ctx)[1]:
         raise FulfilmentError("Goods of their line were received from these prints – they cannot move to another line")
 
 
-async def shortage_of(db: AsyncSession, project_id: int) -> tuple[int, int]:
-    """:func:`shortage` of the order as it is written now."""
+async def beyond_made(db: AsyncSession, project_id: int) -> int:
+    """How many parts the order received and gave away beyond all its prints made, as it is written now."""
     ctx = await load_order_context(db, project_id)
-    return shortage(ctx) if ctx is not None else (0, 0)
-
-
-def shorter(before: tuple[int, int], after: tuple[int, int]) -> bool:
-    return any(now > then for then, now in zip(before, after, strict=True))
+    return shortage(ctx)[1] if ctx is not None else 0
 
 
 def shortage(ctx: OrderContext) -> tuple[int, int]:

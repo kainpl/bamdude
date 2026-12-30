@@ -2495,7 +2495,7 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     project = await _get_project(db, project_id)
     # Its prints stay in the order, and what the line received of them or gave to free stock stays
     # used: another line, or the next one of this product, has only the rest.
-    short = await order_fulfilment.shortage_of(db, project_id)
+    beyond = await order_fulfilment.beyond_made(db, project_id)
     await order_surplus.keep_used(db, project_id, line_id)
     # Release BEFORE detaching, or the reservation becomes invisible to the
     # query that hands it back and the kits stay off the shelf for good.
@@ -2531,7 +2531,7 @@ async def _delete_line_in_lanes(db, project_id, line, request, current_user, lan
     )
     project.lines.remove(line)  # delete-orphan turns this into the DELETE
     await db.flush()
-    if order_fulfilment.shorter(short, await order_fulfilment.shortage_of(db, project_id)):
+    if await order_fulfilment.beyond_made(db, project_id) > beyond:
         # Its prints made one object of two products' parts, and another line's goods came from them.
         raise HTTPException(
             409,

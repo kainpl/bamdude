@@ -28,6 +28,7 @@ KIN = {
     "one plate and one more": "the first prints that object from a plate of its own as well",
     "one name": "the second has no plate: a print is its own only by the line a person files it under",
     "relatives": "each has a body of its own under one name, and only a plate of something else in common",
+    "one plate, two materials": "a line may want one of them, and a print of the other is its own by hand alone",
 }
 
 
@@ -54,9 +55,12 @@ class Walk:
             for mode in self.pick.sample(["product", "product", "parts"], 2):
                 await self.add_line(order, mode)
 
+    def material(self, *others: None) -> str | None:
+        return self.pick.choice(["PLA", "PETG", *others]) if self.kin == "one plate, two materials" else None
+
     async def add_line(self, order: int, mode: str) -> None:
         shop, quantity = self.pick.choice(self.shops), self.pick.randint(2, 6)
-        body = {"product_id": shop.product_id, "mode": mode}
+        body = {"product_id": shop.product_id, "mode": mode, "material": self.material(None)}
         body |= {"part_counts": {shop.part_id: quantity}} if mode == "parts" else {"quantity": quantity}
         await self.do("post", f"{ORDERS}/{order}/lines", body)
 
@@ -89,8 +93,10 @@ class Walk:
             maker, count = self.pick.choice(self.shops), self.pick.randint(1, 5)
             maker.order_id = order
             under = self.pick.choice([None, line.id])
-            self.prints.append(await maker.printed(count, under))
-            self.log.append((f"print {self.prints[-1]} of {count}, product {maker.product_id}", order, under))
+            material = self.material()
+            self.prints.append(await maker.printed(count, under, material=material))
+            made = f"print {self.prints[-1]} of {count}, product {maker.product_id}, {material}"
+            self.log.append((made, order, under))
             self.made += count
         elif does == "receive":
             take, give = self.pick.randint(0, 4), self.pick.randint(0, 3)

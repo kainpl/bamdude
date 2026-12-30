@@ -4,7 +4,7 @@ counted into stock or by another order, and a print with nothing left is taken n
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
@@ -437,6 +437,63 @@ async def test_a_line_whose_prints_another_received_stays(shop: Shop):
     await shop.remove(large_line)
     await shop.delete()
     assert await shop.finished() + await shop.shelf() + await large.shelf() == 3
+
+
+@pytest.mark.parametrize("received", [0, 3])
+async def test_a_line_of_another_material_goes_after_a_defect(shop: Shop, received: int):
+    """The other line's goods are its own print's, and it was not that print that ran short."""
+    petg, pla = await shop.line(5, material="PETG"), await shop.line(5, material="PLA")
+    leaves = await shop.printed(8, material="PETG")
+    bad = await shop.printed(5, material="PLA")
+    await shop.fulfil(pla, receive=5)
+    if received:
+        await shop.fulfil(petg, receive=received)
+    await shop.defective(bad, 2)
+    await shop.remove(petg)
+    assert (await shop.leave("remove", leaves)).status_code == 200
+    assert (await shop.shelf(), await shop.finished()) == (8 - received, 5 + received)
+    await shop.defective(bad, 0)
+    await shop.delete()
+    assert (await shop.shelf(), await shop.finished()) == (8 - received, 5 + received)
+
+
+async def test_a_line_goes_whose_prints_no_product_claims(shop: Shop):
+    """The same of prints from outside the library: each is its line's by hand alone."""
+    await shop.db.execute(delete(ProductPlate))
+    await shop.db.commit()
+    first, second = await shop.line(5), await shop.line(5)
+    await shop.printed(8, first)
+    bad = await shop.printed(5, second)
+    await shop.fulfil(second, receive=5)
+    await shop.defective(bad, 2)
+    await shop.remove(first)
+
+
+async def test_goods_of_a_print_of_another_material(shop: Shop):
+    """Received under the wrong line by hand and filed back: with its line gone the print still answers for them."""
+    petg, pla = await shop.line(5, material="PETG"), await shop.line(5, material="PLA")
+    archive = await shop.printed(8, pla, material="PETG")
+    await shop.fulfil(pla, receive=5)
+    await shop.refile(archive, petg)
+    await shop.remove(petg)
+    assert (await shop.leave("remove", archive)).status_code == 409
+    again = await shop.line(8, material="PETG")
+    assert await shop.can_receive(again) == 3
+    await shop.delete()
+    assert (await shop.shelf(), await shop.finished()) == (3, 5)
+
+
+async def test_a_wrong_print_goes_home_after_a_defect(shop: Shop):
+    """Nothing was received of it: the line's own print made all that was, and is only short of it now."""
+    other = await shop.second_product(on_the_plate=False)
+    home, foreign = await shop.line(4), await other.line(4)
+    wrong, own = await shop.printed(4, foreign), await other.printed(4, foreign)
+    await other.fulfil(foreign, receive=4)
+    await shop.defective(own, 1)
+    await shop.refile(wrong, home)
+    assert (await shop.can_receive(home), await other.can_receive(foreign)) == (3, 0)  # seven good, four received
+    await shop.defective(own, 0)
+    assert await shop.can_receive(home) == 4
 
 
 async def test_what_was_not_received_goes_home(shop: Shop):

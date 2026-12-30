@@ -26,8 +26,10 @@ class Shop:
         self.client, self.db, self.part, self.part_id = client, db, part, part.id
         self.product_id, self.file_id, self.order_id = product.id, file.id, order.id
 
-    async def line(self, quantity: int, *, mode: str = "product") -> int:
-        line = ProjectLine(project_id=self.order_id, product_id=self.product_id, quantity=quantity, mode=mode)
+    async def line(self, quantity: int, *, mode: str = "product", material: str | None = None) -> int:
+        line = ProjectLine(
+            project_id=self.order_id, product_id=self.product_id, quantity=quantity, mode=mode, material=material
+        )
         if mode == "parts":
             line.quantity = 1
         self.db.add(line)
@@ -39,7 +41,14 @@ class Shop:
         return line.id
 
     async def printed(
-        self, quantity: int, line_id: int | None = None, *, status: str = "completed", name: str = "body", **beside: int
+        self,
+        quantity: int,
+        line_id: int | None = None,
+        *,
+        status: str = "completed",
+        name: str = "body",
+        material: str | None = None,
+        **beside: int,
     ) -> int:
         """Without a line the print is filed to none: the order deals it out. ``beside`` – what else is on the plate."""
         archive = PrintArchive(
@@ -51,6 +60,7 @@ class Shop:
             file_path="",
             file_size=0,
             status=status,
+            filament_type=material,
             quantity=1,
         )
         self.db.add(archive)
