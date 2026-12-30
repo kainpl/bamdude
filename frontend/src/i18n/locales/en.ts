@@ -15850,6 +15850,7 @@ export default {
     eventsLoadFailed: 'The list of events could not be loaded, so subscriptions cannot be edited right now.',
     // NotificationProviderCard
     lastSuccess: 'Last: {{date}}',
+    lastNotDelivered: 'The last message was not delivered: {{date}}',
     error: 'Error',
     printer: 'Printer:',
     allPrinters: 'All printers',
@@ -16100,6 +16101,7 @@ export default {
     logTitle: 'Title',
     logMessage: 'Message',
     logError: 'Error',
+    logNotReached: 'Did not reach',
     logProvider: 'Provider: {{type}}',
     logTime: 'Time: {{time}}',
     refresh: 'Refresh',
@@ -16223,6 +16225,8 @@ export default {
         drukarmy_take: 'PrintArmy request',
         drukarmy_sync_held: 'PrintArmy sync paused by a restore',
         vp_upload_not_queued: 'Upload through a virtual printer not queued',
+        notification_channel_failed: 'Notification channel does not work',
+        notification_channel_recovered: 'Notification channel works again',
         worker_services_blocked: 'Worker service stopped until restart',
         worker_broker_recovery_required: 'Worker broker needs recovery',
         equipment_needs_action: 'Equipment needs action'

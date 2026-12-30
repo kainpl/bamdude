@@ -11,6 +11,20 @@
     "filament_runout": "Закінчився філамент",
     "printer_error": "Помилка принтера"
   },
+  "channel_failure": {
+    "reason_timeout": "сервіс не відповів вчасно",
+    "reason_unreachable": "немає з'єднання із сервісом",
+    "lost": "Повідомлення не доставлено: {reason}. BamDude не надсилає його повторно.",
+    "refused": "Telegram відхилив токен бота. Перевірте токен.",
+    "silent": "Telegram не відповідає боту вже понад 5 хвилин. BamDude пробує далі сам.",
+    "works": "Повідомлення знову доходять.",
+    "works_since": "Відтоді канал знову працює.",
+    "one_chat": "{channel}, чат «{chat}»",
+    "several_chats": "{channel}, чатів: {count}",
+    "chats_lost": "Не отримали повідомлення:",
+    "chat_line": "«{chat}»: {reason}",
+    "chat_line_back": "«{chat}»: {reason} (вже отримує)"
+  },
   "print_in_progress": "Іде друк",
   "plate_changer_count_unknown": "{printer}: не вдалося зберегти лічильник пластин. Перевірте змінювач пластин і скиньте лічильник на картці принтера. Доти черга не дає цьому принтеру роботи.",
   "print_default": "Друк",

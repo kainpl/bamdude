@@ -75,6 +75,16 @@ describe('InboxTab', () => {
     await waitFor(() => expect(calls.read).toEqual([2]));
   });
 
+  // On a phone the title is cut where it names what is wrong; there is no other place that says it whole.
+  it('an opened row shows its whole title', async () => {
+    render(<InboxTab />);
+    const row = (await screen.findAllByRole('listitem'))[0];
+    const title = within(row).getByText('Print failed on P1');
+    expect(title).toHaveClass('truncate');
+    await userEvent.click(title);
+    expect(title).not.toHaveClass('truncate');
+  });
+
   it('read-all carries the active severity filter', async () => {
     render(<InboxTab />);
     await screen.findAllByRole('listitem');

@@ -545,8 +545,6 @@ async def test_a_token_that_will_not_answer_takes_only_its_own_provider_out(tg, 
     """A stale token pasted into one provider must not cost the farm its working bot."""
     tb = tg.tb
     monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "111:A"), (2, "222:BAD"), (3, "333:C")))
-    recorded = AsyncMock()
-    monkeypatch.setattr(tb, "_record_provider_error", recorded)
     tg.bad_tokens.add("222:BAD")
 
     await tb.start_telegram_bot()
@@ -555,7 +553,7 @@ async def test_a_token_that_will_not_answer_takes_only_its_own_provider_out(tg, 
     assert list(tb._bots) == [1, 3]
     assert len(tg.alive_pollers) == 1
     assert tg.polled[-1] == (tg.bots[0], tg.bots[2])
-    assert recorded.await_args.args[0] == 2, "the failure is written where the operator sees it"
+    assert tb.bot_status(2).state == "refused", "the card and the review of the channels read it"
     tg.bots[1].session.close.assert_awaited(), "the bot that never started does not keep a session"
 
 
@@ -563,21 +561,18 @@ async def test_two_providers_behind_one_token_start_one_bot(tg, monkeypatch):
     """The backstop: one token is one bot, and polling it twice is a 409 from Telegram."""
     tb = tg.tb
     monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "111:SAME"), (2, "111:SAME"), (3, "333:C")))
-    recorded = AsyncMock()
-    monkeypatch.setattr(tb, "_record_provider_error", recorded)
 
     await tb.start_telegram_bot()
     await _settle()
 
     assert list(tb._bots) == [1, 3], "the older row polls the shared token"
-    assert recorded.await_args.args[0] == 2
-    assert "already polled" in recorded.await_args.args[1]
+    assert tb.bot_status(2).state == "conflict"
+    assert "already polled" in tb.bot_status(2).error
 
 
 async def test_no_bot_at_all_starts_no_session(tg, monkeypatch):
     tb = tg.tb
     monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "111:BAD"), (2, "222:BAD2")))
-    monkeypatch.setattr(tb, "_record_provider_error", AsyncMock())
     tg.bad_tokens.update({"111:BAD", "222:BAD2"})
 
     await tb.start_telegram_bot()
@@ -655,21 +650,16 @@ async def test_a_bot_nobody_answered_for_at_start_runs_once_telegram_answers(tg)
 
 async def test_a_refused_token_is_not_tried_again(tg, monkeypatch):
     tb = tg.tb
-    recorded = AsyncMock()
-    monkeypatch.setattr(tb, "_record_provider_error", recorded)
     tg.bad_tokens.add("123:AAfake")
 
     await tb.start_telegram_bot()
 
     assert tb._retry_task is None
     assert tb.bot_status(1).state == "refused"
-    recorded.assert_awaited_once()
 
 
 async def test_a_token_found_refused_while_trying_again_ends_the_tries(tg, monkeypatch):
     tb = tg.tb
-    recorded = AsyncMock()
-    monkeypatch.setattr(tb, "_record_provider_error", recorded)
     tg.offline_tokens.add("123:AAfake")
     await tb.start_telegram_bot()
 
@@ -677,7 +667,7 @@ async def test_a_token_found_refused_while_trying_again_ends_the_tries(tg, monke
     await _until(lambda: tb._retry_task.done())
 
     assert tb.bot_status(1).state == "refused"
-    assert "Unauthorized" in recorded.await_args.args[1], "the refusal is written where the operator sees it"
+    assert "Unauthorized" in tb.bot_status(1).error
     assert tb.get_bot(1) is None
 
 
@@ -704,7 +694,6 @@ async def test_a_malformed_token_takes_only_its_own_provider_out(tg, monkeypatch
 
     tb = tg.tb
     monkeypatch.setattr(tb, "current_bot_providers", _providers((1, "no-colon"), (2, "222:B")))
-    monkeypatch.setattr(tb, "_record_provider_error", AsyncMock())
 
     def make_bot(*args, **kwargs):
         if ":" not in kwargs["token"]:

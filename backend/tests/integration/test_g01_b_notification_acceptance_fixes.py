@@ -58,7 +58,9 @@ async def test_replaced_telegram_draft_uses_new_token_and_same_token_reuses_owne
             return False
 
         async def execute(self, *args, **kwargs):
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [SimpleNamespace(chat_id=42)]))
+            return SimpleNamespace(
+                scalars=lambda: SimpleNamespace(all=lambda: [SimpleNamespace(id=1, chat_id=42, label=None)])
+            )
 
     monkeypatch.setattr("backend.app.core.database.async_session", lambda: Chats())
     monkeypatch.setattr(NotificationService, "_build_telegram_actions", AsyncMock(return_value=None))

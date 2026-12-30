@@ -73,9 +73,6 @@ async def telegram(monkeypatch):
     async def providers():
         return [(1, TOKEN)]
 
-    async def no_record(*_args):
-        return None
-
     async def english():
         return "en"
 
@@ -90,7 +87,6 @@ async def telegram(monkeypatch):
     monkeypatch.setattr(tb, "_lifecycle_lock", asyncio.Lock())
     monkeypatch.setattr(tb, "_RETRY_DELAYS", (0.05,))
     monkeypatch.setattr(tb, "current_bot_providers", providers)
-    monkeypatch.setattr(tb, "_record_provider_error", no_record)
     monkeypatch.setattr("backend.app.i18n.get_language", english)
 
     yield tb, server

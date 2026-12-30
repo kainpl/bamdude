@@ -40,6 +40,10 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     # The worker group (worker group spec §5): a service stopped until BamDude restarts, a broker that needs recovery.
     "worker_services_blocked": _e("error", "system"),
     "worker_broker_recovery_required": _e("error", "system"),
+    # A channel of Settings → Notifications that stopped delivering, and one that delivers again
+    # (``services/channel_failures.py``): the only word of it outside its own card.
+    "notification_channel_failed": _e("error", "system"),
+    "notification_channel_recovered": _e("info", "system"),
     # A part's price that does not reach the prints yet: its carrier has no life, or a separately
     # depreciated item has none (spec equipment-wear §2) -- once per act line.
     "equipment_needs_action": _e("warning", "inventory"),
@@ -129,6 +133,8 @@ IN_APP_ONLY_EVENTS: frozenset[str] = frozenset(
         "worker_services_blocked",
         "worker_broker_recovery_required",
         "equipment_needs_action",
+        "notification_channel_failed",
+        "notification_channel_recovered",
     }
 )
 

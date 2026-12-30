@@ -14,7 +14,7 @@ import { Toggle } from '../../components/Toggle';
 import { useToast } from '../../contexts/ToastContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useState } from 'react';
-import { type NotificationsSubPage } from '../../components/settings/tree/settingsTree';
+import { providerCardAnchor, type NotificationsSubPage } from '../../components/settings/tree/settingsTree';
 import { useSettingsDraft } from './settingsDraftContext';
 
 export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
@@ -32,9 +32,11 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
   const { data: notificationProviders, isLoading: providersLoading } = useQuery({
     queryKey: ['notification-providers'],
     queryFn: api.getNotificationProviders,
-    // A bot out of reach is tried again by the server: show when it is back.
+    // A bot out of reach is tried again by the server, and the next message may get through: show when it is back.
     refetchInterval: (query) =>
-      query.state.data?.some((p) => p.bot_state === 'connecting' || p.bot_state === 'conflict') ? 10_000 : false,
+      query.state.data?.some((p) => p.failing_since || p.bot_state === 'connecting' || p.bot_state === 'conflict')
+        ? 10_000
+        : false,
   });
 
   const { data: notificationTemplates, isLoading: templatesLoading } = useQuery({
@@ -67,6 +69,7 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
     onSuccess: (data) => {
       setTestAllResult(data);
       queryClient.invalidateQueries({ queryKey: ['notification-providers'] });
+      queryClient.invalidateQueries({ queryKey: ['telegram-chats'] });
       if (data.failed === 0) {
         showToast(t('settings.testAllPassed', { count: data.tested }), 'success');
       } else {
@@ -190,11 +193,12 @@ export function NotificationsPage({ sub }: { sub: NotificationsSubPage }) {
             ) : notificationProviders && notificationProviders.length > 0 ? (
               <div className="space-y-3">
                 {notificationProviders.map((provider) => (
-                  <NotificationProviderCard
-                    key={provider.id}
-                    provider={provider}
-                    onEdit={(p) => { setEditingProvider(p); setShowNotificationModal(true); }}
-                  />
+                  <div key={provider.id} id={providerCardAnchor(provider.id)}>
+                    <NotificationProviderCard
+                      provider={provider}
+                      onEdit={(p) => { setEditingProvider(p); setShowNotificationModal(true); }}
+                    />
+                  </div>
                 ))}
               </div>
             ) : (
