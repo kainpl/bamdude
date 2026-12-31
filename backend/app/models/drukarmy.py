@@ -70,6 +70,9 @@ class DrukArmyProduct(Base):
     adopted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     #: What that SKU stood on when it was seen last: its person may rename it or take it away (m334).
     sku_options: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    #: The files of each variant's list as the product was last made by it (m341): ``{set_key, or "": [number, …]}``.
+    #: What a list had and has no more keeps its count in the product, and only this says that it left.
+    lists: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class DrukArmyVariant(Base):

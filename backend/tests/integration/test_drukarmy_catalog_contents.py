@@ -392,6 +392,83 @@ async def test_a_part_is_printed_as_its_file_of_now_says(sets, lists):
             assert said == listed[0]["layer_height"], (key, listed)
 
 
+async def heights(sets, built) -> dict[str, float]:
+    return {key: own((await sets.part(built, key)).print_params).get("layer_height") for key in await sets.kit(built)}
+
+
+@pytest.mark.parametrize("beside", [(), a_set(0.1)])
+async def test_another_variant_gives_a_part_other_parameters(sets, beside):
+    """The curator changed the models, and the first to take them so is of another variant."""
+    await sets.take(*a_set(0.1), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    await sets.take(*models(0.2), *beside, variant=SMALL)
+    big = await sets.take(*models(0.3), *beside, variant=BIG)
+    small = await sets.take(*models(0.3), *beside, variant=SMALL)
+    assert "params_kept" not in codes(big) + codes(small)
+    assert set((await heights(sets, big)).values()) == {0.3} == set((await heights(sets, small)).values())
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "after"),
+    [
+        (models(0.2), a_set(0.1), models(0.3, at=5)),
+        (models(0.2), a_set(0.1), models(0.3)),
+        (a_set(0.2), a_set(0.1, "Інший.3mf", at=8), a_set(0.3, "Новий.3mf", at=7)),
+    ],
+)
+async def test_a_person_types_what_was_said_once(sets, db_session, before, now, after):
+    """What PrintArmy said of another file long ago is a person's word when they type it now."""
+
+    async def taken(listed):
+        built = await sets.take(*listed, variant=SMALL)
+        name = listed[0]["stl_filename"]
+        if not name.endswith(".3mf"):
+            return built, built.notes
+        opened = await sets.loaded(name, кришка=4, корпус=1)
+        return built, opened.notes.get(built.da_variant.set_key, [])
+
+    await taken(before)
+    built, _ = await taken(now)
+    lid = next(part for part in (await sets.parts(built)).values() if "кришка" in part.name)
+    as_it_was = {**own(lid.print_params), "layer_height": 0.2}
+    lid.print_params = by_person(lid.print_params, PartPrintParamsIn(**as_it_was))
+    await db_session.commit()
+    built, notes = await taken(after)
+    said = {part.id: own(part.print_params)["layer_height"] for part in (await sets.parts(built)).values()}
+    assert said[lid.id] == 0.2
+    (kept,) = [note for note in notes if note["code"] == "params_kept"]
+    assert (kept["ours"]["layer_height"], kept["theirs"]["layer_height"]) == (0.2, 0.3)
+
+
+async def test_a_new_version_brings_its_parameters(sets, db_session):
+    built = await sets.take(*a_set(0.2), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    lid = await sets.part(built, "кришка")
+    lid.print_params = by_person(lid.print_params, PartPrintParamsIn(layer_height=0.28))
+    await db_session.commit()
+    listed = file(SET, at=9, layer_height=0.3, **NEWER)
+    built = await sets.take(listed, variant=SMALL)  # before it is loaded
+    opened = await sets.loaded(version=V2, кришка=4, корпус=1)
+    assert await heights(sets, await sets.take(listed, variant=SMALL)) == {"кришка": 0.28, "корпус": 0.3}
+    assert [note["code"] for note in opened.notes[built.da_variant.set_key]] == ["params_kept"]
+    assert codes(await sets.take(listed, variant=SMALL)) == []  # it is said once
+
+
+async def test_a_file_that_says_none_of_a_part_answers_for_nothing(sets):
+    """The second 3MF's case is the first model by the other variant's list, and another model by this one's. A 3MF
+    that has left opens: this variant still has as many of the first model as was said of it, and that is known."""
+    case, another = file("корпус.stl", 3, at=1), file("корпус.stl", at=7)
+    left, there = file("Набір а.3mf", at=20), file("Набір б.3mf", at=21)
+    await sets.take(case, left, variant=SMALL)
+    await sets.take(file("корпус.stl", at=1), there, variant=BIG)
+    built = await sets.take(another, there, variant=SMALL)
+    await sets.loaded("Набір б.3mf", корпус=1)
+    await sets.loaded("Набір а.3mf", кришка=2)
+    assert (await sets.standard(built))["корпус.stl"] == 3
+    built = await sets.take(file("корпус.stl", 2, at=1), variant=SMALL)
+    assert (await sets.standard(built))["корпус.stl"] == 2 and "count_kept" not in codes(built)
+
+
 async def test_a_part_this_variant_has_had_by_its_model_alone(sets):
     """The 3MF's own part stood in the other variant only: that this list counted it by the model is no count of
     it, so the next 3MF brings it into this variant."""
@@ -646,6 +723,22 @@ async def test_a_persons_product_without_parts(sets, db_session):
     assert await sets.kit(built) == await sets.standard(built) == {"кришка": 4, "корпус": 1}
     await sets.open()
     assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+
+
+@pytest.mark.parametrize("read", ["before", "after"])
+@pytest.mark.parametrize("persons", [False, True])
+async def test_a_variant_is_taken_before_the_first_one_opens(sets, db_session, persons, read):
+    """The first order named none, so the part for the file went to «no variant»: its parts go there too."""
+    if persons:
+        await handmade(db_session)
+    await sets.take(file(SET))
+    if read == "before":  # the variant's own take has the parts already
+        await sets.read(кришка=4, корпус=1)
+    small = await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    none = await sets.take(file(SET))
+    assert await sets.standard(none) == await sets.standard(small) == {"кришка": 4, "корпус": 1}
+    assert "count_kept" not in codes(none)
 
 
 async def test_an_older_version_after_the_newest(sets, db_session):

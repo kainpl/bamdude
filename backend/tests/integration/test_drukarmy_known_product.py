@@ -25,6 +25,7 @@ from backend.app.services import (
     product_skus,
     product_variants,
 )
+from backend.app.services.part_print_params import own
 from backend.app.services.product_gate import ProductBusy
 from backend.tests.integration.test_drukarmy_catalog import Shop, codes, file, shop  # noqa: F401
 from backend.tests.unit.test_drukarmy_reading import raw_option
@@ -568,7 +569,7 @@ async def test_print_parameters_are_filled_and_a_persons_kept(shop, db_session):
     built = await shop.take(file("корпус.stl", wall_lines_count="3"), file("кришка.stl", at=1, wall_lines_count="3"))
     parts = await shop.parts(built)
     assert parts["корпус.stl"].print_params["wall_loops"] == 3
-    assert parts["кришка.stl"].print_params == {"wall_loops": 6}
+    assert own(parts["кришка.stl"].print_params) == {"wall_loops": 6}
 
 
 async def test_an_archive_may_hold_the_parts_that_are_not_listed(shop, db_session):  # noqa: F811

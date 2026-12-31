@@ -49,6 +49,22 @@ def typed(params: Stored) -> bool:
     return read is not None and read.source is not None and read.source.from_ == PERSON and bool(own(params))
 
 
+def last_said(params: Stored) -> dict[str, Any] | None:
+    """The section as the source said it last of the part these belong to, also under a person's. None – it never did."""
+    source = (params or {}).get("source") or {}
+    return source.get("said") if source.get("from", PERSON) == PERSON else own(params) or None
+
+
+def is_persons(params: Stored) -> bool:
+    """There is something in them the source did not say, as far as they tell."""
+    return own(params) not in ({}, last_said(params))
+
+
+def when_told(params: dict[str, Any], said: dict[str, Any]) -> dict[str, Any]:
+    """A person's section, once the source has said something else and they were told."""
+    return {**params, "source": {"from": PERSON, **(params.get("source") or {}), "said": said}}
+
+
 def by_person(old: Stored, given: PartPrintParamsIn) -> Stored:
     """What is stored after a person saved the section. A save that changes nothing leaves them whose they were."""
     said = {name: value for name in FIELDS if (value := getattr(given, name)) is not None}
@@ -72,6 +88,8 @@ def _written(
     unread = {name: text for name, text in (old.get("unread") or {}).items() if name not in fields}
     unread |= {name: read.unread[name] for name in FIELDS if name in kept and name in read.unread}
     source: dict[str, Any] = {"from": PERSON}
+    if theirs := last_said(old):
+        source["said"] = theirs
     if _INFILL in kept and _INFILL not in unread:
         source["raw"] = {"product_infill_type_id": read.source.infill_number}
     made = {name: value for name, value in old.items() if name not in (*fields, "unread", "source")} | said

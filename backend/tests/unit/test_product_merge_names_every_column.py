@@ -144,6 +144,7 @@ NOT_OURS = {
     "drukarmy_takes.counted": _THEIRS,
     "drukarmy_reports.known": _THEIRS,
     "drukarmy_reports.told": _THEIRS,
+    "drukarmy_products.lists": "rows of files, which stay",
     "drukarmy_takes.files": "rows of files, which stay",
     "drukarmy_takes.contents": "rows of files, which stay",
     "drukarmy_takes.file_changes": _THEIRS,

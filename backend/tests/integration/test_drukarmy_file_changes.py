@@ -49,7 +49,7 @@ from backend.tests.integration.test_drukarmy_list_changes import (  # noqa: F401
 )
 from backend.tests.integration.test_drukarmy_numbers import one_clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_takes import API, REQUEST, refused
-from backend.tests.integration.test_drukarmy_unpack import recounts
+from backend.tests.integration.test_drukarmy_unpack import Bench, recounts
 from backend.tests.integration.test_library_folder_ownership import _make_user
 from backend.tests.integration.test_product_merge_orders import line_kit
 from backend.tests.unit.test_plate_objects import project
@@ -132,6 +132,10 @@ class Window(Lists):
         return line.covered_units, {part.name: part.surplus for part in line.parts if part.surplus}
 
     # --- what somebody does meanwhile ---
+    async def by_hand(self, out: dict, quantity: int = 5) -> dict:
+        """An order of the same product and variant nobody took at PrintArmy."""
+        return await Bench.by_hand(self, out, quantity)
+
     async def edits(self, out: dict, **counts: int) -> None:
         """A person changes counts of the order's line."""
         line = await self.line(out)
@@ -418,6 +422,49 @@ async def test_two_orders_with_a_3mf_of_their_own_each(window):
     await drukarmy_unpack.runtime.pass_once()
     assert await window.kit(one) == {"кришка": 4, "корпус": 1}
     assert await window.kit(two) == {"кришка": 6, "корпус": 1} == await window.product()
+
+
+async def test_a_3mf_ticked_in_the_older_order(window):
+    """The newest order still has the list without it. The product is of the list that was written last."""
+    one = await window.of(window.body(), variant=SMALL)
+    two = await window.of(window.body(), request=7, variant=SMALL)
+    listed = window.body(), window.ready(["вісь", "вісь", "ручка"])
+    window.lists(*listed, variant=SMALL)
+    await window.applies(one)
+    hand = await window.by_hand(one)
+    await drukarmy_unpack.runtime.pass_once()
+    kit = {"корпус": 2, "вісь": 2, "ручка": 1}
+    assert await window.kit(one) == await window.kit(hand) == await window.product() == kit
+    assert await window.kit(two) == {"корпус": 2}
+    window.lists(*listed, request=7, variant=SMALL)
+    await window.applies(two)
+    assert await window.kit(two) == await window.product() == kit
+
+
+@pytest.mark.parametrize("there", ["models", "another 3MF", "nothing"])
+async def test_an_order_made_by_hand_gets_the_parts_of_a_3mf_that_left(window, there):
+    """It was made while the 3MF was one part; a newer list came without it before it had loaded."""
+    one = await window.of(window.ready(["кришка"] * 4, ["корпус"]), window.hook(), variant=SMALL)
+    hand = await window.by_hand(one)
+    mine = await window.by_hand(one)
+    await window.edits(mine, гак=3)
+    other = project(window.folder / "other.3mf", [["кришка"] * 6, ["вісь"]]).read_bytes()
+    now = {
+        "models": [window.lid(qty=5), window.body(qty=1)],
+        "another 3MF": [window.keeps("інший.3mf", other, at=6)],
+        "nothing": [],
+    }[there]
+    two = await window.of(*now, window.hook(), request=7, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    kit = {"кришка": 4, "корпус": 1, "гак": 1}
+    assert await window.kit(one) == await window.kit(hand) == kit
+    assert await window.kit(mine) == {**kit, "гак": 3}
+    newer = {"models": {"кришка": 5, "корпус": 1}, "another 3MF": {"кришка": 6, "вісь": 1}, "nothing": {}}[there]
+    assert await window.kit(two) == {**newer, "гак": 1}
+    # What only the 3MF had stays in the product, as everything that has left the list does.
+    lids = {"models": 5, "another 3MF": 6, "nothing": 4}[there]
+    axle = {"вісь": 1} if there == "another 3MF" else {}
+    assert await window.product() == {"гак": 1, "кришка": lids, "корпус": 1, **axle}
 
 
 async def test_an_object_leaves_the_3mf_for_a_model(window):

@@ -15,7 +15,11 @@ from backend.app.models.library import LibraryTag
 
 pytestmark = pytest.mark.asyncio
 
-NEW = {"drukarmy_files": {"contents", "withdrawn"}, "drukarmy_takes": {"contents", "file_changes"}}
+NEW = {
+    "drukarmy_products": {"lists"},
+    "drukarmy_files": {"contents", "withdrawn"},
+    "drukarmy_takes": {"contents", "file_changes"},
+}
 
 
 @pytest.fixture
@@ -78,6 +82,7 @@ async def test_an_old_database_gets_the_columns_and_the_tag(old_db, db_session):
     file, take = await db_session.scalar(select(DrukArmyProductFile)), await db_session.scalar(select(DrukArmyTake))
     assert (file.counts, file.contents, file.withdrawn) == ({"": 2}, None, False)
     assert (take.files, take.contents, take.file_changes) == ([[1, 2]], None, None)
+    assert (await db_session.scalar(select(DrukArmyProduct))).lists is None
     assert await _tags(db_session) == [("Not current", "drukarmy_withdrawn", True, "drukarmy_withdrawn")]
 
 

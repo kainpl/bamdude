@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -34,6 +34,7 @@ from backend.app.services import (
     drukarmy_catalog,
     drukarmy_files,
     drukarmy_takes,
+    line_composition,
     line_config,
     line_counts,
     order_fulfilment,
@@ -273,9 +274,15 @@ async def _open(db: AsyncSession, file_id: int, version: str) -> bool:
             became[listing.take_id] = "parts"
             edits[listing.line_id] = line_counts.by_list(kit, was, now)
     theirs = {listing.line_id for listing in lists if listing.files.get(file_id)}
-    for line_id in lines.keys() - theirs - moved if follows else ():
-        if kits[line_id][whole.id] == before[line_id].get(whole.id):
-            edits[line_id] = _by_product(kits[line_id], before[line_id], after[line_id])
+    mine = {line_id: lines[line_id] for line_id in lines.keys() - theirs - moved} if follows else {}
+    late = await _without_the_file(db, mine, known.product_id, opened.left)
+    for line_id in mine:
+        kit = kits[line_id]
+        if (qty := kit[whole.id]) == before[line_id].get(whole.id):
+            edits[line_id] = _by_product(kit, before[line_id], after[line_id])
+            if line_id in late:  # the order is of the file as it was when it was made
+                held = known.asked([(file_id, qty)], {file_id: version})
+                edits[line_id] |= {part_id: count for part_id, count in held.items() if not kit.get(part_id)}
     refused = await _write(db, {lines[line_id]: counts for line_id, counts in edits.items()}, kits, opened, known, row)
     for listing in takes:
         if became[listing.take_id] == "parts" and listing.project_id in refused:
@@ -287,6 +294,19 @@ async def _open(db: AsyncSession, file_id: int, version: str) -> bool:
     if opened.placeholder_id is not None:
         await _drop(db, known.parts[opened.placeholder_id])
     return any(now != "held" for now in became.values())
+
+
+async def _without_the_file(
+    db: AsyncSession, lines: Mapping[int, ProjectLine], product_id: int, left: Collection[int | None]
+) -> set[int]:
+    """The lines of a variant whose list has the file no more: the product has its parts from other files there."""
+    if not left or not lines:
+        return set()
+    if None in left:
+        return set(lines)
+    defaults = (await line_composition.default_options(db, [product_id])).get(product_id, {})
+    configs = await line_config.load_line_configs(db, list(lines))
+    return {line_id for line_id in lines if left & {*{**defaults, **configs[line_id].choices}.values()}}
 
 
 def _by_product(kit: Mapping[int, int], was: Mapping[int, int], now: Mapping[int, int]) -> dict[int, int]:

@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.app.schemas.product import PartPrintParams, PartPrintParamsIn
-from backend.app.services.part_print_params import by_person, own, same_as, typed
+from backend.app.services.part_print_params import by_person, is_persons, last_said, own, same_as, typed, when_told
 from backend.app.services.print_groups import asks
 
 THEIRS = {
@@ -58,6 +58,23 @@ def test_parameters_of_a_part_that_had_none():
         "nozzles": ["0.4", "0.6"],
         "source": {"from": "person"},
     }
+
+
+def test_a_persons_section_remembers_what_drukarmy_said_last():
+    assert last_said(THEIRS) == own(THEIRS) and last_said(None) is None
+    saved = by_person(by_person(THEIRS, given(layer_height=0.3)), given(layer_height=0.4))
+    assert last_said(saved) == own(THEIRS) == last_said(same_as(THEIRS, {"layer_height": 0.1}))
+    told = when_told(saved, {"layer_height": 0.16})
+    assert (last_said(told), own(told), typed(told)) == ({"layer_height": 0.16}, own(saved), True)
+    assert last_said(by_person(None, PartPrintParamsIn(layer_height=0.2))) is None  # nobody said anything
+
+
+def test_whose_they_are():
+    changed = by_person(THEIRS, given(layer_height=0.3))
+    assert is_persons(changed) and not is_persons(by_person(changed, given()))  # typed back is not theirs any more
+    assert not any(is_persons(params) for params in (THEIRS, None, {}, by_person(THEIRS, PartPrintParamsIn())))
+    bare = {"wall_loops": 6}  # of a part whose parameters nobody signed
+    assert is_persons(bare) and last_said(bare) is None and typed(when_told(bare, {"wall_loops": 3}))
 
 
 def test_an_emptied_section_is_not_typed():

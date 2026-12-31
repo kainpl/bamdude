@@ -23,7 +23,7 @@ from backend.app.schemas.drukarmy import DrukArmyText
 from backend.app.schemas.product import PartPrintParamsIn
 from backend.app.services import drukarmy_catalog as catalog, line_composition, product_skus, product_variants
 from backend.app.services.drukarmy_reading import spec_files, take_facts
-from backend.app.services.part_print_params import by_person
+from backend.app.services.part_print_params import by_person, own
 from backend.tests.unit.test_drukarmy_reading import raw_option, row, take
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -500,7 +500,7 @@ async def test_print_parameters_follow_drukarmy_until_a_person_changes_them(shop
     part = (await shop.parts(changed))["корпус.stl"]
     assert part.print_params["wall_loops"] == 4 and changed.notes == []
 
-    part.print_params = {**part.print_params, "wall_loops": 6}
+    part.print_params = by_person(part.print_params, PartPrintParamsIn(**{**own(part.print_params), "wall_loops": 6}))
     await db_session.commit()
     same = await shop.take(file("корпус.stl", wall_lines_count="4"))
     assert same.notes == []  # nothing new was said
@@ -533,6 +533,27 @@ async def test_a_new_weight_alone_is_no_difference_with_the_person(shop, db_sess
     part.print_params = by_person(part.print_params, PartPrintParamsIn(wall_loops=6))
     await db_session.commit()
     assert (await shop.take(file("корпус.stl", wall_lines_count="3", print_weight="40"))).notes == []
+
+
+async def test_two_files_of_one_part_that_ask_for_different_things(shop, db_session):
+    """A person merged their parts and typed one word for both. What a file has said before is no news."""
+    listed = file("гвинт.stl", layer_height=0.2), file("гвинт-м3.stl", at=1, layer_height=0.3)
+    first = await shop.take(*listed, variant=SMALL)
+    parts = await shop.parts(first)
+    kept, gone = parts["гвинт.stl"], parts["гвинт-м3.stl"]
+    await catalog.repoint_part(db_session, gone.id, kept.id)
+    kept.aliases, kept.auto = [*kept.aliases, gone.name_key], False
+    await db_session.delete(gone)
+    await db_session.commit()
+    assert "params_kept" not in codes(await shop.take(*listed, variant=SMALL))
+    kept.print_params = by_person(kept.print_params, PartPrintParamsIn(layer_height=0.28))
+    await db_session.commit()
+    for _ in range(2):
+        assert "params_kept" not in codes(await shop.take(*listed, variant=SMALL))
+    changed = await shop.take(listed[0], file("гвинт-м3.stl", at=1, layer_height=0.12), variant=SMALL)
+    assert codes(changed).count("params_kept") == 1
+    again = await shop.take(listed[0], file("гвинт-м3.stl", at=1, layer_height=0.12), variant=SMALL)
+    assert "params_kept" not in codes(again)
 
 
 # --- names -----------------------------------------------------------------------------
