@@ -6,8 +6,8 @@
 - ``drukarmy_file_parts`` -- which part an object of a 3MF is, and how many DrukArmy last meant by it, per variant:
   ``drukarmy_files.part_id`` and ``counts`` say it of a file that is one part.
 - ``drukarmy_takes.contents`` -- the version of each 3MF an order was made of, and what became of its parts there.
-  ``file_changes`` -- how the list differs from the order's, which such state its person was told of and which one
-  they settled.
+  ``file_changes`` -- how the list differs from the order's now, which changes its person was told of and which ones
+  they left as they are.
 
 The catalogue of system tags gets «Not current», the mark of a withdrawn file.
 

@@ -93,6 +93,15 @@
       "headline": "files were updated",
       "what": "PrintArmy has a newer version of {names}. See the order's page."
     },
+    "list": {
+      "headline": "the request's files changed",
+      "what": "{changes}. See the order's page.",
+      "added": "added: {number}",
+      "removed": "removed: {number}",
+      "count": "another count: {number}",
+      "params": "other print parameters: {number}",
+      "contents": "other contents of a 3MF: {number}"
+    },
     "disconnected": {
       "headline": "the connection ended",
       "what": "BamDude no longer follows what you have taken. Connect PrintArmy again in Settings."

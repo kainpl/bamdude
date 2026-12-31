@@ -33,7 +33,7 @@ product, a part, an option or a group clears them here first (``detach_*``).
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import chain, count
 from typing import Any
@@ -56,7 +56,7 @@ from backend.app.models.product import Product, ProductPart, ProductPlate, Produ
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, bare_name, variant_key
 from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
 from backend.app.services import line_config, order_part_removal, part_images, product_skus, product_variants
-from backend.app.services.drukarmy_lists import Listed, counted, version_key
+from backend.app.services.drukarmy_lists import Listed, MadeAs, Was, counted, said_now, version_key
 from backend.app.services.drukarmy_reading import (
     SpecFile,
     TakeFacts,
@@ -289,6 +289,34 @@ class Known:
                 out[number] = Inside([(*said, by) for said, by in zip(counts, by_model, strict=True)], told.same_as)
         return out
 
+    def was(self, files: Iterable[Sequence[int]], versions: Mapping[int, str]) -> list[Was]:
+        """The files of an order as it has them, for the list of today to be compared with."""
+        out = []
+        for number, qty in files:
+            if (row := self.rows.get(number)) is None:
+                continue
+            held, of = held_in(row, versions[number]) if number in versions else None, self.objects.get(number, {})
+            made = (
+                [self.parts.get(of[one.key].part_id) for one in held if one.key in of]
+                if held
+                else [stands_for(row, self.parts)]
+            )
+            parts = [part for part in made if part is not None]
+            theirs = bool(parts) and all(typed(part.print_params) for part in parts)
+            out.append(
+                Was(
+                    row.id,
+                    row.da_created_at,
+                    row.da_name,
+                    row.library_name,
+                    qty,
+                    row.params,
+                    keeps_params=theirs or not row.printable,
+                    contents=held,
+                )
+            )
+        return out
+
     def _listed(self, files: Iterable[Sequence[int]], versions: Mapping[int, str]) -> list[Listed]:
         return [
             _listed(row, qty, held_in(row, versions[number]) if number in versions else None)
@@ -313,6 +341,27 @@ async def known(db: AsyncSession, da_product_id: int) -> Known | None:
 
 async def file(db: AsyncSession, file_id: int) -> DrukArmyProductFile | None:
     return await db.get(DrukArmyProductFile, file_id, populate_existing=True)
+
+
+async def mark_withdrawn(
+    db: AsyncSession,
+    da_product_id: int,
+    listed: Sequence[SpecFile],
+    off: Collection[MadeAs],
+    gone: Collection[int] = (),
+) -> None:
+    """Remember which files of a product DrukArmy took off, by a list just read. ``off`` – what its curator discarded,
+    ``gone`` – our numbers of the files that nothing here has a list with any more. One that is listed is there again.
+    The library's copies are marked after the commit (``drukarmy_files.retag``). Flushes."""
+    mine = select(DrukArmyProductFile).where(DrukArmyProductFile.da_product_id == da_product_id)
+    rows = (await db.scalars(mine.order_by(DrukArmyProductFile.id).execution_options(populate_existing=True))).all()
+    made = [(row.da_created_at, row.da_name) for row in rows]
+    for row, key, now in zip(rows, made, said_now(made, listed), strict=True):
+        if now is not None:
+            row.withdrawn = False
+        elif key in off or row.id in gone:
+            row.withdrawn = True
+    await db.flush()
 
 
 async def sets_among(db: AsyncSession, file_ids: Iterable[int]) -> set[int]:

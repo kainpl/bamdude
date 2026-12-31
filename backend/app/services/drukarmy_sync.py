@@ -699,14 +699,20 @@ async def hurry(db: AsyncSession, report_id: int) -> None:
 
 
 async def _files(db: AsyncSession, take_id: int) -> None:
-    """Once a day, while a take is in work: tell its person what DrukArmy has changed of its files."""
+    """Once a day, while a take and its order are in work: tell its person what DrukArmy has changed of its files."""
     row, now = await drukarmy_takes.of_take(db, take_id), drukarmy_takes._now()
     in_work = row is not None and row.project_id is not None and row.da_state not in drukarmy_takes.OVER
+    in_work = in_work and await db.scalar(select(Project.status).where(Project.id == row.project_id)) == "active"
     due = in_work and row.files and (row.files_checked_at is None or now - row.files_checked_at >= _FILES)
     user = await taker(db, row) if due else None
     await db.commit()
-    if user is not None and (names := await drukarmy_takes.compare_files(db, user, take_id)):
-        await drukarmy_news.tell(take_id, "files", names=", ".join(names))
+    if user is None:
+        return
+    news = await drukarmy_takes.compare_files(db, user, take_id)
+    if news.renewed:
+        await drukarmy_news.tell(take_id, "files", names=", ".join(news.renewed))
+    if news.list_differs:
+        await drukarmy_news.tell(take_id, "list", **news.list_differs)
 
 
 def _became(reading: drukarmy_takes.Reading) -> list[News]:

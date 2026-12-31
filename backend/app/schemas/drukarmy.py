@@ -514,6 +514,20 @@ class DrukArmyOrderTake(BaseModel):
     restore: DrukArmyRestore | None = None
 
 
+class DrukArmyChangesLine(BaseModel):
+    """How DrukArmy's list of files differs from the order's now: how many changes of each kind."""
+
+    added: int
+    removed: int
+    count: int
+    params: int
+    contents: int
+    #: Its person has looked at them all and left the order as it is.
+    settled: bool
+    #: DrukArmy shows the list to who took the request: the window is theirs.
+    can_open: bool
+
+
 class DrukArmyOrder(BaseModel):
     """What an order knows of the request it was made of."""
 
@@ -526,6 +540,8 @@ class DrukArmyOrder(BaseModel):
     files: list[DrukArmyOrderFile]
     #: ``{"code", …}`` – what the person should know about how the order was made.
     notes: list[dict[str, Any]]
+    #: None – the lists agree, or the order follows the list no more.
+    changes: DrukArmyChangesLine | None = None
     #: Something is missing, and this person may ask for it again.
     can_retry: bool
     #: DrukArmy has another version of something, and this person may ask for it.

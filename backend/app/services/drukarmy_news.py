@@ -20,6 +20,7 @@ from backend.app.i18n.api_errors import translate_sentence
 from backend.app.models.drukarmy import DrukArmyTake
 from backend.app.models.project import Project
 from backend.app.schemas.drukarmy import DrukArmyText
+from backend.app.services.drukarmy_lists import KINDS
 from backend.app.services.drukarmy_reading import in_language
 from backend.app.services.notification_service import notification_service
 
@@ -77,6 +78,10 @@ def _words(what: str, facts: dict[str, Any]) -> tuple[str, str]:
         asks, reason = facts.pop("asks"), facts["reason"]
         waits = said("unsent.asks" if asks else "unsent.waits")
         facts["reason"] = translate_sentence(reason, lang) if reason and not asks else waits
+    if what == "list":
+        said_of_each = [said(f"list.{kind}", number=facts[kind]) for kind in KINDS if facts.get(kind)]
+        listed = ", ".join(said_of_each)
+        facts = {"changes": listed[0].upper() + listed[1:]}
     if what == "rejected" and not facts["verdict"]:
         what = "rejected_plainly"
     return said(f"{what}.headline"), said(f"{what}.what", **facts)

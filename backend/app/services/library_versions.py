@@ -465,11 +465,11 @@ async def write_version(
                         )
                     )
                 await db.flush()
-                await sync_system_tags(db, row)
                 await apply_pairing(db, row.id, old_meta, chosen)
                 await drukarmy_files.not_theirs(db, row.id)
                 if before_commit is not None:
                     await before_commit(db, row)
+                await sync_system_tags(db, row)  # last: where the bytes are from is a part of what the tags say
                 committing = True
                 await db.commit()
                 committed = True

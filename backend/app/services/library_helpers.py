@@ -367,7 +367,13 @@ async def sync_system_tags(db, file) -> list[str]:
     from sqlalchemy import delete, select
 
     from backend.app.models.library import LibraryFileTag, LibraryTag
+    from backend.app.services import drukarmy_files
     from backend.app.services.swap_compatibility import library_fact
+
+    if file.id is None:
+        # Writing the cache and silently skipping the rows is exactly the drift
+        # this function exists to prevent, so fail rather than half-succeed.
+        raise ValueError("sync_system_tags needs a flushed file – associations key off file.id")
 
     codes = compute_file_tags(
         filename=file.filename,
@@ -377,12 +383,10 @@ async def sync_system_tags(db, file) -> list[str]:
         # The declaration as the reader answers it: without a valid hash it is unknown, and no tag promises it.
         swap_compatible=library_fact(file) is True,
     )
+    # Not of the file itself, hence not in ``compute_file_tags``: DrukArmy took it off, and this copy stayed.
+    if await drukarmy_files.withdrawn(db, file.id):
+        codes.append(drukarmy_files.WITHDRAWN)
     file.file_tags = codes
-
-    if file.id is None:
-        # Writing the cache and silently skipping the rows is exactly the drift
-        # this function exists to prevent, so fail rather than half-succeed.
-        raise ValueError("sync_system_tags needs a flushed file – associations key off file.id")
 
     wanted = dict(
         (await db.execute(select(LibraryTag.code, LibraryTag.id).where(LibraryTag.is_system.is_(True)))).all()

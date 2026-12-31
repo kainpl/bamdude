@@ -41,6 +41,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.app.core import database
 from backend.app.core.permissions import Permission
+from backend.app.core.websocket import ws_manager
 from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.user import User
@@ -50,7 +51,7 @@ from backend.app.services.drukarmy_lists import version_key
 from backend.app.services.drukarmy_reading import SpecFile
 from backend.app.services.library_file_preparation import Held, plate_objects
 from backend.app.services.library_folder_access import FolderActor
-from backend.app.services.library_helpers import detect_file_type
+from backend.app.services.library_helpers import detect_file_type, sync_system_tags
 from backend.app.services.library_identity import LibraryIdentity
 from backend.app.services.library_ingest import LibraryReadAccess, read_access, visible_clause
 from backend.app.services.library_versions import VersionRefused, write_version
@@ -59,6 +60,8 @@ from backend.app.utils.image_type import image_type
 
 logger = logging.getLogger(__name__)
 
+#: The system tag of a file DrukArmy took off (m341).
+WITHDRAWN = "drukarmy_withdrawn"
 MAX_FILE_BYTES = 512 * 1024 * 1024
 _LONGEST_DOWNLOAD = 30 * 60.0
 _HEAD_BYTES = 512
@@ -366,6 +369,45 @@ async def products_told(db: AsyncSession, library_file_id: int) -> set[int]:
     return set(await db.scalars(of))
 
 
+async def withdrawn(db: AsyncSession, library_file_id: int) -> bool:
+    """Whether a library file is a copy of one DrukArmy took off. What a person put in its place is theirs."""
+    of = select(DrukArmyFileCopy.id).join(DrukArmyProductFile, DrukArmyProductFile.id == DrukArmyFileCopy.file_id)
+    of = of.where(
+        DrukArmyFileCopy.library_file_id == library_file_id,
+        DrukArmyFileCopy.da_updated_at.is_not(None),
+        DrukArmyProductFile.withdrawn.is_(True),
+    )
+    return await db.scalar(select(of.exists()))
+
+
+async def retag(db: AsyncSession, da_product_id: int) -> None:
+    """Mark the library's copies of what DrukArmy took off of a product, and only those. After the commit that says
+    so: a library file is locked before anything of DrukArmy's. One file a transaction; one that failed is marked at
+    the next look."""
+    try:
+        of = select(
+            LibraryFile.id, LibraryFile.file_tags, DrukArmyFileCopy.da_updated_at, DrukArmyProductFile.withdrawn
+        )
+        of = of.join(DrukArmyFileCopy, DrukArmyFileCopy.library_file_id == LibraryFile.id)
+        of = of.join(DrukArmyProductFile, DrukArmyProductFile.id == DrukArmyFileCopy.file_id)
+        marked: dict[int, bool] = {}
+        wanted: dict[int, bool] = {}
+        for number, tags, theirs, off in await db.execute(of.where(DrukArmyProductFile.da_product_id == da_product_id)):
+            marked[number] = WITHDRAWN in (tags or ())
+            wanted[number] = wanted.get(number, False) or (off and theirs is not None)
+        await db.commit()
+        for number in sorted(number for number in wanted if wanted[number] != marked[number]):
+            row = await db.get(LibraryFile, number, populate_existing=True, with_for_update=True)
+            if row is not None:
+                await sync_system_tags(db, row)
+            await db.commit()
+            if row is not None:
+                await ws_manager.send_library_file_details_changed(number)
+    except Exception:
+        logger.exception("DrukArmy: the library's files of code %s were not marked", da_product_id)
+        await db.rollback()
+
+
 async def not_theirs(db: AsyncSession, library_file_id: int) -> None:
     """The file has other bytes now, and nobody says they are DrukArmy's: for everybody whose copy it is
     there is another version. In the caller's transaction."""
@@ -468,7 +510,8 @@ class FileRuntime:
         if fresh and not await _mark(wanted.copy_id, "waiting", state="loading"):
             return  # its person was deleted
         try:
-            await self._fetch(job, wanted)
+            if await self._fetch(job, wanted):
+                await _compare_again(wanted.copy_id)
         except Exception as e:
             why = _why(e)
             if why == "failed":
@@ -480,8 +523,8 @@ class FileRuntime:
             else:
                 await _mark(wanted.copy_id, "ready", state="ready", error=why)
 
-    async def _fetch(self, job: Job, wanted: Wanted) -> None:
-        """Load a file into the library."""
+    async def _fetch(self, job: Job, wanted: Wanted) -> _Holds:
+        """Load a file into the library; what it holds, of a 3MF."""
         limit = MAX_FILE_BYTES if wanted.size is None else wanted.size
         if limit > MAX_FILE_BYTES:
             raise _NotLoaded("too_large")
@@ -499,6 +542,7 @@ class FileRuntime:
             holds = await asyncio.to_thread(_contents, wanted.name, staged)
             if wanted.replaces is None or not await _renew(job, wanted, staged, holds):
                 await self._store(job, wanted, staged, holds)
+            return holds
 
     async def _store(self, job: Job, wanted: Wanted, staged: Path, holds: _Holds) -> None:
         from backend.app.api.routes.library import store_library_upload
@@ -540,6 +584,15 @@ def _tell_of_loaded() -> None:
     from backend.app.services import drukarmy_unpack
 
     drukarmy_unpack.runtime.wake()
+
+
+async def _compare_again(copy_id: int) -> None:
+    """What this version of a ready 3MF holds is known only now, and may be another thing than its orders have."""
+    from backend.app.services import drukarmy_takes
+
+    async with database.async_session() as db:
+        file_id = await db.scalar(select(DrukArmyFileCopy.file_id).where(DrukArmyFileCopy.id == copy_id))
+        await drukarmy_takes.look_again(db, file_id)
 
 
 async def _keep_contents(db: AsyncSession, wanted: Wanted, holds: _Holds) -> None:

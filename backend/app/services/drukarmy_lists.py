@@ -1,18 +1,29 @@
-"""What a DrukArmy file list asks for (spec drukarmy-files, §2–§3). Pure: no database, no network.
+"""What a DrukArmy file list asks for, and how it differs from an order (spec drukarmy-files, §2–§3). Pure: no
+database, no network.
 
 A list is of files, a product of parts. A model is one part; a ready 3MF is the parts that stand on its plates, and
 the same part may be in the list twice – as a model and in a 3MF, or in two 3MFs for two printers. Everything that
 turns a list into counts asks :func:`counted`: the product, an order's line and what the block says.
+
+A list changes after the take. :func:`changes` compares the one an order was made of with the one DrukArmy has now,
+file by file (:func:`said_now`). Every change has a mark of its own (``Change.id``): what a person was told of, ticked
+and declined is known by it, and with it goes neither a link nor anything else that is new at every reading.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from hashlib import sha256
+from typing import Any, Literal
 
+from backend.app.schemas.product import PartPrintParams
+from backend.app.services.drukarmy_reading import SpecFile
 from backend.app.services.library_file_preparation import Held
 from backend.app.services.part_names import canonicalize, name_key
+from backend.app.services.part_print_params import Stored, own
 from backend.app.services.product_composition import one_name
 
 
@@ -77,3 +88,130 @@ def counted(files: Sequence[Listed]) -> dict[int, Counted]:
 
 def _keys(names: Iterable[str]) -> set[str]:
     return {name_key(canonicalize(name)) for name in names}
+
+
+# --- a list that is another one now --------------------------------------------------------
+
+type Kind = Literal["added", "removed", "count", "params", "contents"]
+KINDS: tuple[Kind, ...] = ("added", "removed", "count", "params", "contents")
+type MadeAs = tuple[datetime, str]  # what a file is known by: when it was made, and its name there
+
+
+@dataclass(frozen=True)
+class Was:
+    """A file as an order has it."""
+
+    file_id: int
+    created_at: datetime
+    da_name: str
+    name: str  # what the library calls it
+    qty: int  # 0 – DrukArmy took it off, and the order let it go
+    params: Stored  # as the product was told
+    #: What is said of its parameters is nobody's: a person wrote theirs here, or nothing is printed of it.
+    keeps_params: bool = False
+    contents: tuple[Held, ...] | None = None  # of a ready 3MF the order is made of by its parts
+
+
+@dataclass(frozen=True)
+class Change:
+    id: str
+    kind: Kind
+    file_id: int | None  # None – a file no take of the product had
+    name: str
+    #: Counts of the file; its parameters; or what stands in it, ``[[name, copies], …]``.
+    was: Any
+    now: Any
+
+
+def said_now(known: Iterable[MadeAs], listed: Sequence[SpecFile]) -> list[SpecFile | None]:
+    """Each of these files as DrukArmy has it now. One renamed there is the only one left of its moment."""
+    known, named = list(known), {(file.created_at, file.da_name): file for file in listed}
+    renamed: dict[datetime, list[SpecFile]] = defaultdict(list)
+    for key, file in named.items():
+        if key not in known:
+            renamed[file.created_at].append(file)
+    lost = [key[0] for key in known if key not in named]
+
+    def now(key: MadeAs) -> SpecFile | None:
+        others = renamed[key[0]]
+        return named.get(key) or (others[0] if len(others) == 1 == lost.count(key[0]) else None)
+
+    return [now(key) for key in known]
+
+
+def changes(
+    before: Sequence[Was], listed: Sequence[SpecFile] | None, contents: Mapping[int, Sequence[Held] | None]
+) -> list[Change]:
+    """How the list differs from the files of the order. ``contents`` – what the 3MFs that are in the library now
+    hold. A list DrukArmy does not show, or shows empty, says nothing."""
+    if not listed:
+        return []
+    count: Counter[MadeAs] = Counter()
+    for file in listed:
+        count[file.created_at, file.da_name] += file.qty
+    found: list[tuple[MadeAs, Change]] = []
+    known: set[MadeAs] = set()
+    for was, file in zip(before, said_now([(was.created_at, was.da_name) for was in before], listed), strict=True):
+        if file is None:
+            if was.qty:
+                found.append(_change("removed", (was.created_at, was.da_name), was, was.qty, None))
+            continue
+        known.add(key := (file.created_at, file.da_name))
+        if not was.qty:
+            found.append(_change("added", key, was, None, count[key]))
+            continue
+        if was.qty != count[key]:
+            found.append(_change("count", key, was, was.qty, count[key]))
+        if not was.keeps_params and _how(was.params) != _how(file.params):
+            found.append(
+                _change("params", key, was, was.params, file.params, said=(_how(was.params), _how(file.params)))
+            )
+        holds = contents.get(was.file_id)
+        if was.contents and holds and _copies(was.contents) != _copies(holds):
+            sides = [[held.name, held.copies] for held in was.contents], [[held.name, held.copies] for held in holds]
+            found.append(_change("contents", key, was, *sides, said=(_copies(was.contents), _copies(holds))))
+    for key in count.keys() - known:
+        found.append(_change("added", key, None, None, count[key]))
+    place = {(file.created_at, file.da_name): at for at, file in reversed(list(enumerate(listed)))}
+    return [
+        change
+        for _, change in sorted(
+            found, key=lambda entry: (KINDS.index(entry[1].kind), place.get(entry[0], -1), entry[1].name)
+        )
+    ]
+
+
+def digest(found: Iterable[Change]) -> str:
+    """One word for a state of the list, whatever the order its changes came in."""
+    return _mark(sorted(change.id for change in found))
+
+
+def _change(
+    kind: Kind, key: MadeAs, was: Was | None, before: Any, after: Any, *, said: Any = None
+) -> tuple[MadeAs, Change]:
+    made_at, da_name = key
+    mark = _mark([kind, made_at.isoformat(), da_name, said if said is not None else (before, after)])
+    return key, Change(mark, kind, was.file_id if was else None, was.name if was else da_name, before, after)
+
+
+def _mark(said: Any) -> str:
+    return sha256(repr(said).encode()).hexdigest()[:16]
+
+
+def _copies(contents: Iterable[Held]) -> list[tuple[str, int]]:
+    count: Counter[str] = Counter()
+    for held in contents:
+        count[held.key] += held.copies
+    return sorted(count.items())
+
+
+def _how(params: Stored) -> list[tuple[str, Any]]:
+    """What is asked, to be compared. The type of infill goes by DrukArmy's number for it: the word is in another
+    answer, which may not come."""
+    said, read = own(params), PartPrintParams.read(params)
+    unread = said.pop("unread", {})
+    if read is not None and read.source is not None and read.source.infill_number is not None:
+        unread.pop("infill_type", None)
+        said["infill_type"] = read.source.infill_number
+    words = {name: sorted(word.casefold() for word in value) for name, value in said.items() if isinstance(value, list)}
+    return sorted({**said, **words}.items()) + sorted(unread.items())
