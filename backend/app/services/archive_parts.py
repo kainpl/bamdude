@@ -97,6 +97,7 @@ async def seed_archive_parts(
         old_defective = {r.name_key: r.defective for r in old_rows}
         old_used = {r.name_key: r.used for r in old_rows}
         old_taken = {r.name_key: r.taken for r in old_rows}
+        old_taken_for = {r.name_key: r.taken_for for r in old_rows}
         for row in old_rows:
             await db.delete(row)
 
@@ -110,6 +111,7 @@ async def seed_archive_parts(
                 defective=min(old_defective.get(part.name_key, 0), part.quantity),
                 used=old_used.get(part.name_key, 0),
                 taken=min(old_taken.get(part.name_key, 0), part.quantity),
+                taken_for=old_taken_for.get(part.name_key),
             )
             for part in tally_objects(objects)
         ]

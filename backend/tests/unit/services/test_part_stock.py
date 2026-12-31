@@ -1090,7 +1090,8 @@ async def test_the_credit_locks_the_parts_before_it_reads_what_is_standing(db_se
     completion handlers for one archive each find nothing standing and each
     credit it. The parts are known only after the print's rows are resolved
     through the product index, which is why the lock is taken there and not at
-    the top."""
+    the top. Whose the print is may be read off the shelf before that; what it
+    holds of each part is read again under the lock."""
     _product, parts, archive = shelf
     wanted = _normalise(str(lock_part_stmt(parts["lid"].id).compile(dialect=sqlite.dialect())))
 
@@ -1098,7 +1099,7 @@ async def test_the_credit_locks_the_parts_before_it_reads_what_is_standing(db_se
         await credit_unfiled_print(db_session, archive)
 
     statements = [_normalise(s) for s in seen]
-    net_read = next(
+    net_read = max(
         i for i, s in enumerate(statements) if "product_part_stock_movements.archive_id = ?" in s and "GROUP BY" in s
     )
     assert statements[:net_read].count(wanted) == 2, "both credited parts locked before the nets were read"
@@ -1334,16 +1335,31 @@ async def test_the_credit_and_the_correction_read_one_wanted_map(db_session, she
     assert wanted == {m.product_part_id: m.delta for m in written}
 
 
-async def test_a_plate_no_product_claims_any_more_is_unresolvable_not_empty(db_session, shelf):
+async def test_a_print_whose_plate_is_gone_is_corrected_where_it_lies(db_session, shelf):
     """The file was unlinked from the product between the credit and the defects
-    (``product_sync`` deletes and re-plants ``ProductPlate`` rows). ``_wanted_by_part``
-    then answers ``{}`` — "I cannot tell", not "this plate produced nothing" — and
-    reading it as a zero would write the WHOLE credit off as scrap. The credit
-    refuses to write in this state; so does the correction."""
+    (``product_sync`` deletes and re-plants ``ProductPlate`` rows). Its pieces on
+    the shelf still say whose they are: the bad one goes, the rest stays."""
     product, parts, archive = shelf
     await credit_unfiled_print(db_session, archive)
     plate = (await db_session.execute(select(ProductPlate).where(ProductPlate.library_file_id == 77))).scalar_one()
     await db_session.delete(plate)
+    await db_session.flush()
+    await _set_defective(db_session, archive, "lid", 2)
+
+    result = await adjust_unfiled_print(db_session, archive, note=NOTE_DEFECTS_RECORDED)
+
+    assert [(m.product_part_id, m.delta) for m in result.written] == [(parts["lid"].id, -1)] and result.refused == []
+    assert await balances(db_session, product.id) == {parts["lid"].id: 2, parts["base"].id: 4}
+
+
+async def test_a_plate_whose_objects_no_part_names_is_unresolvable_not_empty(db_session, shelf):
+    """``_wanted_by_part`` answers ``{}`` — "I cannot tell", not "this plate produced
+    nothing" — and reading it as a zero would write the WHOLE credit off as scrap.
+    The credit refuses to write in this state; so does the correction."""
+    product, parts, archive = shelf
+    await credit_unfiled_print(db_session, archive)
+    for part in parts.values():
+        part.name = part.name_key = f"{part.name} of another cut"
     await db_session.flush()
     await _set_defective(db_session, archive, "lid", 2)
 

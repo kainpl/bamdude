@@ -73,6 +73,7 @@ from backend.app.services import (
     order_working_plan,
     part_images,
     part_stock,
+    print_pieces,
     product_delete,
     product_skus,
     product_sync,
@@ -790,6 +791,7 @@ async def _merge(db: AsyncSession, first: Reading, second: Reading, done: MergeP
     for theirs, ours in m.parts.items():
         await part_stock.repoint(db, from_part_id=theirs, to_part_id=ours)
     await order_recount.repoint_parts(db, [line.id for line in second.lines], m.parts)
+    await print_pieces.repoint_product(db, gone.id, kept.id)
     await order_procurement.repoint(db, m.parts)
     await order_working_plan.repoint_plates(db, second.orders, twins)
     await stock_issues.move_product(db, gone.id, kept.id)

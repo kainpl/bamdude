@@ -345,13 +345,18 @@ class OrderContext:
         return self._objects.get(part_id, part_id)
 
     def claiming(self, archive: PrintArchive) -> list[int]:
-        """The products the print's plate belongs to (:func:`products_for_print`)."""
-        return products_for_print(
+        """The products the print's plate belongs to (:func:`products_for_print`), and those it belonged to when the
+        order took goods of the print (``PrintArchivePart.taken_for``): taking the file out of a product takes
+        nothing out of the order's books."""
+        now = products_for_print(
             self.plate_product,
             self.whole_file_product,
             library_file_id=archive.library_file_id,
             plate_index=archive.plate_index,
         )
+        rows = self.archive_parts_by_archive.get(archive.id, ())
+        then = {product_id for row in rows for product_id in row.taken_for or () if product_id in self.products_by_id}
+        return sorted(then.union(now)) if then else now
 
     def parts_named(self, archive: PrintArchive, name_key: str) -> list[int]:
         """The parts that object of the print answers for: of the products its plate belongs to, and of the
@@ -394,7 +399,7 @@ class OrderContext:
     def took_of(self, archive_ids: Collection[int]) -> bool:
         """Is anything of these prints written down as received by the order or given away?"""
         rows = (row for archive_id in archive_ids for row in self.archive_parts_by_archive.get(archive_id, []))
-        return any(row.taken for row in rows)
+        return any(row.taken or row.taken_for for row in rows)
 
     def refiled(self, archive_ids: Collection[int], line_id: int | None) -> OrderContext:
         """The order as it would be with these prints under that line – None, under none."""
@@ -956,14 +961,10 @@ def attribute(
 
         The exact plate first, then the whole-file wildcard — see
         :func:`products_for_print`, which is that rule; without its second
-        lookup every single-plate print lands in "other".
+        lookup every single-plate print lands in "other". And the products it was
+        counted for when goods of it were taken (:meth:`OrderContext.claiming`).
         """
-        product_ids = products_for_print(
-            ctx.plate_product,
-            ctx.whole_file_product,
-            library_file_id=archive.library_file_id,
-            plate_index=archive.plate_index,
-        )
+        product_ids = ctx.claiming(archive)
         materials = archive_material_set(archive.filament_type)
         return [
             ln
@@ -1253,43 +1254,6 @@ def prints_giving(
     return {row_id: pieces for row_id, pieces in given.items() if pieces}
 
 
-def taken_as(ctx: OrderContext, gone: Mapping[tuple[int, int], int]) -> dict[int, int]:
-    """``print_archive_parts.id → the part`` it was taken as, of the prints no product of the order counts any more:
-    the file was unlinked from the product since, or deleted. The row names the object all the same. Where several
-    products have a part of that name, it is the one whose goods (``gone``) the other prints say the least of and
-    could not have given. The prints that say something was taken of them choose first; a row is missing when no
-    product has such a part now."""
-    objects = ctx.objects_of_rows()
-    rows = [
-        row
-        for archive in ctx.archives
-        if archive.status == _DONE
-        for row in ctx.archive_parts_by_archive.get(archive.id, [])
-    ]
-    lost = sorted((row for row in rows if objects[row.id] is None), key=lambda row: not row.taken)
-    if not lost:
-        return {}
-    unsaid: dict[int | None, int] = defaultdict(int)
-    free: dict[int | None, int] = defaultdict(int)
-    for (_line_id, part_id), pieces in gone.items():
-        unsaid[ctx.object_of(part_id)] += pieces
-    for row in rows:
-        unsaid[objects[row.id]] -= row.taken or 0
-        free[objects[row.id]] += row.handed_over - (row.taken or 0)
-
-    def fits(part_id: int) -> tuple[int, int]:
-        key = ctx.object_of(part_id)
-        return max(0, unsaid[key] - free[key]), unsaid[key]
-
-    given: dict[int, int] = {}
-    for row in lost:
-        named = (index.get(row.name_key) for index in ctx._part_indexes.values())
-        if parts := [part.id for part in named if part is not None]:
-            given[row.id] = part_id = max(parts, key=fits)
-            unsaid[ctx.object_of(part_id)] -= row.taken or min(row.handed_over, fits(part_id)[0])
-    return given
-
-
 def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, tuple[int, int]]:
     """``print_archive_parts.id → (pieces, of them written down as taken)`` the order received or gave to free
     stock; with ``line_id``, that line alone, before it is deleted.
@@ -1297,8 +1261,8 @@ def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, t
     What the prints say was taken of them comes first. The rest was used before that was written down (m338),
     and is a reading of the books: a line used the good parts of its own prints, the oldest first, and what
     they do not cover came from the order's other prints. What no good part answers for was called defective
-    after it was used, or came of a print no product counts any more (:func:`taken_as`): it is written all the
-    same, or the parts would be there once more when the defect turns out a mistake or the file is linked again.
+    after it was used: it is written all the same, or the parts would be there once more when that turns out
+    a mistake.
 
     A line that goes takes nothing the lines that stay need for theirs: a print filed under it may be the
     only one of another line's product."""
@@ -1307,16 +1271,12 @@ def used_of_prints(ctx: OrderContext, line_id: int | None = None) -> dict[int, t
     gone = gone_by_line_part(ctx, figures)
     age = {archive.id: position for position, archive in enumerate(ctx.archives)}
     awards.sort(key=lambda award: age[award.archive_id])
-    given = taken_as(ctx, gone)
-    hidden = [
-        replace(some, part_ids={given[some.row_id]}) if some.row_id in given else some
-        for some in not_awarded(ctx, awards)
-    ]
+    hidden = not_awarded(ctx, awards)
     known, unknown = _known(ctx, _awarded(awards) + hidden)
     good, hidden = unknown[: len(awards)], unknown[len(awards) :]
     used: dict[int, list[int]] = defaultdict(lambda: [0, 0])
     later = ctx if line_id is None else ctx.without_line(line_id)
-    then = later.objects_of_rows() | {row_id: later.object_of(part_id) for row_id, part_id in given.items()}
+    then = later.objects_of_rows()
     # What a print answers for once the line is gone, beyond what the lines that stay need of it.
     spare: dict[int | None, int] = defaultdict(int)
     for some in known + unknown:

@@ -117,24 +117,8 @@ async def load(
     if any(
         a.project_line_id is None
         and a.status in ("completed", "printing")
-        and line.product_id
-        in order_metrics.products_for_print(
-            ctx.plate_product,
-            ctx.whole_file_product,
-            library_file_id=a.library_file_id,
-            plate_index=a.plate_index,
-        )
-        and sum(
-            row.product_id
-            in order_metrics.products_for_print(
-                ctx.plate_product,
-                ctx.whole_file_product,
-                library_file_id=a.library_file_id,
-                plate_index=a.plate_index,
-            )
-            for row in ctx.lines
-        )
-        > 1
+        and line.product_id in ctx.claiming(a)
+        and sum(row.product_id in ctx.claiming(a) for row in ctx.lines) > 1
         for a in ctx.archives
     ):
         raise FitError("ambiguous_output")

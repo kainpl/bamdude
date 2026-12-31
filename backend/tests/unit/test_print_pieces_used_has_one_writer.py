@@ -1,6 +1,6 @@
-"""What an order took of a print (``print_archive_parts.taken``, and ``used`` when the order is gone) is written
-by ``services/print_pieces.py`` alone, and kept by ``archive_parts.seed_archive_parts`` when the rows are made
-anew: a number written anywhere else would count a print's parts twice, or lose them."""
+"""What an order took of a print (``print_archive_parts.taken``, of what products – ``taken_for``, and ``used`` when
+the order is gone) is written by ``services/print_pieces.py`` alone, and kept by ``archive_parts.seed_archive_parts``
+when the rows are made anew: written anywhere else it would count a print's parts twice, or lose them."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def _writes(source: str, column: str) -> int:
     return sum(map(writes, ast.walk(ast.parse(source))))
 
 
-@pytest.mark.parametrize(("column", "times"), [("used", 1), ("taken", 3)])
+@pytest.mark.parametrize(("column", "times"), [("used", 3), ("taken", 3), ("taken_for", 4)])
 def test_the_number_has_one_writer(column: str, times: int):
     writers = {}
     for path in APP.rglob("*.py"):

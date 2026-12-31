@@ -9,7 +9,11 @@ with it. So it is written on the print's own rows (``print_archive_parts``):
   (:func:`write_taken`); the prints of an order together say what its books say. A print that leaves the order, or
   goes to a line it answers for otherwise, leaves its share to the prints that stay (:func:`pass_on`), and stays
   itself where they do not have as many good pieces;
-* ``used`` (m335) – the same, kept when the order or the line is gone (:func:`keep_used`).
+* ``taken_for`` (m340) – the products of the order the print's plate belonged to then. A file may be taken out of
+  its product later, or go to another, and without this nobody could tell whose the pieces were: every reading of
+  the order asks it beside today's plates (``OrderContext.claiming``). It goes when the print leaves the order, and
+  is told when a product goes (:func:`repoint_product`);
+* ``used`` (m335) – ``taken``, kept when the order or the line is gone (:func:`keep_used`).
 
 Which print a piece was of nobody asks the person: a line's own prints come before the order's others, one of another
 product's plate after the rest, and the one that ended first before the others (``order_metrics.prints_giving``).
@@ -21,23 +25,24 @@ Flushes; the caller holds the order's row and commits.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
 from backend.app.services.archive_write_scope import fresh_parts, lock_order_prints
 from backend.app.services.order_metrics import (
+    IN_CHUNK,
     OrderContext,
     gone_by_line_part,
     load_order_context,
     prints_giving,
     shortage,
-    taken_as,
     used_of_prints,
 )
+from backend.app.services.product_gate import lock_nowait
 
 
 def _rows(ctx: OrderContext) -> dict[int, PrintArchivePart]:
@@ -51,15 +56,30 @@ async def write_taken(db: AsyncSession, project_id: int, before: Mapping[tuple[i
     ctx = await load_order_context(db, project_id)
     if ctx is None:
         return
-    more = {key: gone - before.get(key, 0) for key, gone in gone_by_line_part(ctx).items()}
-    _add(ctx, {key: pieces for key, pieces in more.items() if pieces > 0})
+    rows, gone = _rows(ctx), gone_by_line_part(ctx)
+    more = {key: pieces - before.get(key, 0) for key, pieces in gone.items() if pieces > before.get(key, 0)}
+    _write(ctx, {row_id: rows[row_id].taken + pieces for row_id, pieces in prints_giving(ctx, more).items()})
+    if sum(gone.values()) > sum(row.taken for row in rows.values()):
+        # Goods from before m338: they may be of any of the prints, and what was just written of these too.
+        _remember(ctx, rows)
     await db.flush()
 
 
-def _add(ctx: OrderContext, wanted: Mapping[tuple[int, int], int]) -> None:
+def _write(ctx: OrderContext, taken: Mapping[int, int]) -> None:
+    """``print_archive_parts.id → taken`` from now on, and of what products."""
     rows = _rows(ctx)
-    for row_id, pieces in prints_giving(ctx, wanted).items():
-        rows[row_id].taken += pieces
+    for row_id, pieces in taken.items():
+        rows[row_id].taken = pieces
+    _remember(ctx, [row_id for row_id, pieces in taken.items() if pieces])
+
+
+def _remember(ctx: OrderContext, row_ids: Iterable[int]) -> None:
+    """Whose these objects of the finished prints are."""
+    rows = _rows(ctx)
+    whose = {archive.id: ctx.claiming(archive) for archive in ctx.archives if archive.status == "completed"}
+    for row in map(rows.__getitem__, row_ids):
+        if products := whose.get(row.archive_id):
+            row.taken_for = products
 
 
 async def pass_on(
@@ -75,30 +95,37 @@ async def pass_on(
 
     The caller holds the prints that go, so the others are not waited for (``product_gate.ProductBusy``)."""
     ctx = await load_order_context(db, project_id)
-    if ctx is None or _after(ctx, change(ctx), archive_ids) == {}:
+    if ctx is None:
         return True
-    await lock_order_prints(db, project_id, wait=False)
-    ctx = await load_order_context(db, project_id)
-    if (now := _after(ctx, change(ctx), archive_ids)) is None:
-        return False
-    rows = _rows(ctx)
-    for row_id, taken in now.items():
-        rows[row_id].taken = taken
+    if (now := _after(ctx, change(ctx), archive_ids)) != {}:
+        await lock_order_prints(db, project_id, wait=False)
+        ctx = await load_order_context(db, project_id)
+        if (now := _after(ctx, change(ctx), archive_ids)) is None:
+            return False
+    stay = {archive.id for archive in change(ctx).archives}
+    leaving = [row for row in _rows(ctx).values() if row.archive_id not in stay]
+    nobodys = _nobodys(ctx)
+    _write(ctx, now)
+    for row in leaving:
+        row.used += nobodys.get(row.id, 0)
+        row.taken_for = None
     await db.flush()
     return True
+
+
+def _nobodys(ctx: OrderContext) -> dict[int, int]:
+    """``print_archive_parts.id → taken`` of an object no product of the order has a part for any more: the part was
+    deleted, and the books of the order do not name its pieces. They are in what was received all the same."""
+    objects = ctx.objects_of_rows()
+    return {row_id: row.taken for row_id, row in _rows(ctx).items() if row.taken and objects[row_id] is None}
 
 
 def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) -> dict[int, int] | None:
     """``print_archive_parts.id → taken`` of the rows that say something else once the order is ``then``; None –
     it would be left with goods no print answers for. A print that stays where it is may answer for another
-    object then: two products' parts are one by a print of both. One no product counts any more answers for the
-    part it was taken as (``order_metrics.taken_as``)."""
+    object then: two products' parts are one by a print of both."""
     stands, stood = then.objects_of_rows(), ctx.objects_of_rows()
     gone = gone_by_line_part(then)
-    for row_id, part_id in taken_as(ctx, gone).items():
-        stood[row_id] = ctx.object_of(part_id)
-        if row_id in stands and stands[row_id] is None:
-            stands[row_id] = then.object_of(part_id)
     owed: dict[int | None, int] = defaultdict(int)
     for (_line_id, part_id), pieces in gone.items():
         owed[then.object_of(part_id)] += pieces
@@ -109,7 +136,7 @@ def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) 
     for row in sorted(rows.values(), key=lambda row: row.archive_id in moving):
         here, was = stands.get(row.id), stood.get(row.id)
         if was is None:
-            # Its product has no such part any more: there is nothing to answer for, and nobody to ask.
+            # Its product has no such part any more (:func:`_nobodys`): there is nobody to ask.
             taken[row.id] = row.taken if row.id in stands else 0
             continue
         taken[row.id] = keeps = 0 if here is None else max(0, min(row.taken, owed[here]))
@@ -133,10 +160,26 @@ def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) 
     return {row_id: pieces for row_id, pieces in taken.items() if pieces != rows[row_id].taken}
 
 
+async def repoint_product(db: AsyncSession, from_id: int, to_id: int | None) -> None:
+    """A product goes: what was taken for it was for the one it became (``product_merge``), or for nobody – the next
+    product may get its number. The prints are held as every writer of their rows holds them, and not waited for
+    (``product_gate.ProductBusy``): the caller has everything of the product already."""
+    row = PrintArchivePart
+    named = select(row.archive_id, row.taken_for).where(cast(row.taken_for, Text).contains(str(from_id)))
+    prints = sorted({print_id for print_id, whose in await db.execute(named) if from_id in (whose or ())})
+    await lock_nowait(db, PrintArchive.__table__, prints, key_share=True)
+    for start in range(0, len(prints), IN_CHUNK):
+        rows = select(row).where(row.archive_id.in_(prints[start : start + IN_CHUNK]))
+        for some in await db.scalars(rows.execution_options(populate_existing=True)):
+            if from_id in (some.taken_for or ()):
+                some.taken_for = sorted({*some.taken_for, to_id} - {from_id, None}) or None
+    await db.flush()
+
+
 async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = None) -> None:
     """Before an order, or one line of it, is deleted: what it received of its prints or gave to free
     stock is written on them. The books know it by the line, and go with it – the prints would look
-    like ones nobody has counted.
+    like ones nobody has counted. When the order goes, so does all that was taken of its prints.
 
     The prints are held before they are read: a 3MF that lands meanwhile makes their rows anew.
     Whoever holds one of them waits for nothing of ours – it is in an order whose row we hold."""
@@ -146,8 +189,14 @@ async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = Non
     ctx = await load_order_context(db, project_id)
     if ctx is None:
         return
-    rows = _rows(ctx)
+    rows, nobodys = _rows(ctx), _nobodys(ctx)
     for row_id, (pieces, taken) in used_of_prints(ctx, line_id).items():
         rows[row_id].used += pieces
         rows[row_id].taken -= taken
+    for row_id, row in rows.items():
+        if line_id is None or row_id in nobodys:
+            row.used += row.taken
+            row.taken = 0
+        if line_id is None:
+            row.taken_for = None
     await db.flush()

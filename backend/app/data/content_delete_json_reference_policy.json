@@ -279,6 +279,11 @@
     "column": "tray_remain_start",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
   },
+  "print_archive_parts.taken_for": {
+    "table": "print_archive_parts",
+    "column": "taken_for",
+    "policy": "Product ids of the print's order, written as the order takes goods of the print (services/print_pieces). A deleted product is taken out of it by services/product_delete, a merged one replaced by the one that stays (print_pieces.repoint_product); the row goes with its print."
+  },
   "print_archive_parts.identify_ids": {
     "table": "print_archive_parts",
     "column": "identify_ids",

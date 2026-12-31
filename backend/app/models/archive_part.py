@@ -31,6 +31,9 @@ class PrintArchivePart(Base):
     # Pieces the order the print is in received of it or gave to free stock, written down as it does
     # (m338) – the order's own books name a line and a part, never a print. The same two write it.
     taken: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # The products of that order the print's plate belonged to when it did (m340): the file may be taken out of
+    # them later, and the pieces are theirs all the same. NULL – nothing was taken. The same two write it.
+    taken_for: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     @property
     def handed_over(self) -> int:

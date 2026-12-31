@@ -1500,7 +1500,8 @@ async def _owners(
     db: AsyncSession, archive: PrintArchive, name_keys: Collection[str]
 ) -> tuple[dict[str, ProductPart], list[ProductPart]]:
     """The product part each of the print's objects goes onto the shelf as – one no product counts is
-    left out – and every part of the products its plate belongs to."""
+    left out – and every part of the products its plate belongs to. Pieces of the print that lie on the shelf say
+    whose it is before the plates do: the file may have been taken out of that product since, or given to another."""
     if not name_keys:
         return {}, []
     plates = (
@@ -1515,6 +1516,10 @@ async def _owners(
         library_file_id=archive.library_file_id,
         plate_index=archive.plate_index,
     )
+    if lying := [part_id for part_id, net in (await _net_by_part(db, archive.id)).items() if net > 0]:
+        whose = select(ProductPart.product_id).where(ProductPart.id.in_(lying)).distinct()
+        theirs = sorted(await db.scalars(whose))
+        product_ids = [*theirs, *(product_id for product_id in product_ids if product_id not in theirs)]
     if not product_ids:
         logger.debug("part_stock: archive %s prints a plate no product claims; nothing to credit", archive.id)
         return {}, []
@@ -1797,9 +1802,9 @@ async def adjust_unfiled_print(
     wanted, _parts = await _wanted_by_part(db, archive)
     if not wanted:
         # Unresolvable, not zero: no part rows, or a plate no product claims any
-        # more (the file was unlinked since the credit). The credit refuses to
-        # write in this state and so does the correction — a print we cannot
-        # judge is not a print that produced nothing.
+        # more and nothing of the print on the shelf to say whose it was. The
+        # credit refuses to write in this state and so does the correction — a
+        # print we cannot judge is not a print that produced nothing.
         return result
     credited = {part_id: net for part_id, net in (await _net_by_part(db, archive.id)).items() if net > 0}
     if not credited:

@@ -29,6 +29,7 @@ from backend.app.services import (
     finished_stock,
     part_images,
     part_stock,
+    print_pieces,
     product_facets,
     stock_issues,
     stock_write_offs,
@@ -55,6 +56,7 @@ async def delete_product(db: AsyncSession, product: Product) -> None:
     await stock_issues.detach_product(db, product.id)
     await stock_write_offs.detach_product(db, product.id)
     await drukarmy_catalog.detach_product(db, product.id)
+    await print_pieces.repoint_product(db, product.id, None)
     product.library_files = []
     product.library_folders = []
     await db.execute(
