@@ -12,8 +12,10 @@ import io
 import json
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from defusedxml import ElementTree
 
@@ -166,6 +168,89 @@ def assembled_objects(archive: zipfile.ZipFile) -> dict[str, int]:
     except (KeyError, SyntaxError, ValueError, OSError, zipfile.BadZipFile):
         return {}
     return counts
+
+
+class Held(NamedTuple):
+    """One part on the plates of a 3MF."""
+
+    key: str  # what a print of it is counted by
+    name: str
+    copies: int
+
+
+#: The build section closes the model; before it the meshes may stand, of any size.
+_BUILD_TAIL = 8 * 1024 * 1024
+_BUILD_ITEM = re.compile(rb"<item\b[^>]*>")
+
+
+def plate_objects(path: Path) -> list[Held] | None:
+    """What stands on all plates of a 3MF together, named as its sliced copy will name it: plate by plate, a
+    number after a name is a copy's only beside its like. An object on no plate, or switched off, is not there: the
+    slicer does not print it. None – this is no 3MF that says it. A disk that does not answer raises ``OSError``."""
+    from backend.app.services.part_names import canonicalize, name_key
+    from backend.app.services.product_composition import plate_instance_names
+    from backend.app.services.threemf_parser_core import parse_plates_from_3mf
+
+    with path.open("rb") as stream:
+        try:
+            with zipfile.ZipFile(stream) as archive:
+                if names_carry_sliced_gcode(archive.namelist()):
+                    sliced = {"plates": parse_plates_from_3mf(archive)}
+                    plates = [plate_instance_names(sliced, plate["index"]) for plate in sliced["plates"]]
+                else:
+                    plates = _project_plates(archive)
+        except (KeyError, SyntaxError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
+            return None
+    if not plates:
+        return None
+    found: dict[str, Held] = {}
+    for plate in plates:
+        for raw in plate:
+            name = canonicalize(raw, plate)
+            key = name_key(name)
+            before = found.get(key)
+            found[key] = Held(key, before.name if before else name, before.copies + 1 if before else 1)
+    return list(found.values())
+
+
+def _project_plates(archive: zipfile.ZipFile) -> list[list[str]]:
+    """The names on every plate of a project, one per instance. ``KeyError`` – an object there has no name."""
+    from backend.app.utils.threemf_tools import read_model_settings
+
+    settings = read_model_settings(archive)
+    names = {
+        element.get("id"): name.get("value")
+        for element in settings.findall("object")
+        if (name := element.find("metadata[@key='name']")) is not None and name.get("value")
+    }
+    printable = _printable_instances(archive)
+    plates = []
+    for plate in settings.findall("plate"):
+        on_plate = []
+        for instance in plate.findall("model_instance"):
+            said = {entry.get("key"): entry.get("value") for entry in instance.findall("metadata")}
+            flags = printable.get(said.get("object_id"), [])
+            number = said.get("instance_id") or ""
+            if not (number.isdigit() and int(number) < len(flags)) or flags[int(number)]:
+                on_plate.append(names[said.get("object_id")])
+        plates.append(on_plate)
+    return plates
+
+
+def _printable_instances(archive: zipfile.ZipFile) -> dict[str, list[bool]]:
+    """Whether each instance of an object is printed: its items in the build section, in their order."""
+    tail = b""
+    try:
+        with archive.open("3D/3dmodel.model") as model:
+            while block := model.read(1024 * 1024):
+                tail = (tail + block)[-_BUILD_TAIL:]
+    except KeyError:
+        return {}
+    flags: dict[str, list[bool]] = {}
+    for item in _BUILD_ITEM.findall(tail, max(0, tail.rfind(b"<build"))):
+        if number := re.search(rb'\bobjectid="(\d+)"', item):
+            flags.setdefault(number[1].decode(), []).append(re.search(rb'\bprintable="0"', item) is None)
+    return flags
 
 
 def prepare_file(path: Path, *, root: Path, display_filename: str | None = None) -> PreparedLibraryFile:

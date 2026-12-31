@@ -115,6 +115,31 @@ class DrukArmyProductFile(Base):
     counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     #: The print parameters as DrukArmy last said them.
     params: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: What stands on the plates of a ready 3MF, by version: ``{"<version>": [[key, name, copies], …]}``. An empty
+    #: list – it was read and does not say (m341).
+    contents: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: DrukArmy took it off. The copies stay, only marked (m341).
+    withdrawn: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+
+
+class DrukArmyFilePart(Base):
+    """An object of a ready 3MF and the part it is (m341). A file that is one part says so itself."""
+
+    __tablename__ = "drukarmy_file_parts"
+    __table_args__ = (
+        UniqueConstraint("file_id", "key", name="uq_drukarmy_file_parts_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    file_id: Mapped[int] = mapped_column(ForeignKey("drukarmy_files.id", ondelete="CASCADE"), nullable=False)
+    #: The object by the name a print counts it by (``part_names.name_key``).
+    key: Mapped[str] = mapped_column(String(255), nullable=False)
+    part_id: Mapped[int | None] = mapped_column(
+        ForeignKey("product_parts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: How many a unit takes, as ``DrukArmyProductFile.counts``.
+    counts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class DrukArmyFileCopy(Base):
@@ -236,6 +261,12 @@ class DrukArmyTake(Base):
     )
     #: What a unit was made of when the order was: ``[[drukarmy_files.id, count], …]``.
     files: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    #: Which version of each ready 3MF its order is made of, and what became of its parts there (m341):
+    #: ``{"<drukarmy_files.id>": {"at": "<version>", "is": "waits" | "parts" | "changed" | "moved" | "unread"}}``.
+    contents: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: How the list differs from ``files`` (m341): ``{"digest", "counts": {kind: n}, "told", "settled"}``, the last
+    #: two – the digests its person was told of and settled. NULL – it does not, as far as is known.
+    file_changes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     #: What the person should know about how the order was made: ``[{"code", …}]``.
     notes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

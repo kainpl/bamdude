@@ -37,7 +37,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta, timezone
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
@@ -94,6 +94,7 @@ from backend.app.services.drukarmy_reading import (
     TakeFacts,
     card_infill,
     card_pictures,
+    discarded,
     in_language,
     read_report,
     report_sent,
@@ -701,7 +702,7 @@ async def _order(
 ) -> int:
     account = await _account(db, actor.user)
     asked_at = _now()
-    _, (facts, files, pictures) = await ask(db, actor.user, lambda token: _read(token, take_id))
+    _, (facts, files, _, pictures) = await ask(db, actor.user, lambda token: _read(token, take_id))
     async with _making():
         made = await db.scalar(
             select(Project.id)
@@ -737,8 +738,15 @@ async def _order(
     return made
 
 
-async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | None, tuple[str, ...]]:
-    """A take, its files (None – DrukArmy does not show their list any more) and its pictures."""
+class _Read(NamedTuple):
+    facts: TakeFacts
+    files: list[SpecFile] | None  # None – DrukArmy does not show their list any more
+    discarded: frozenset[tuple[datetime, str]]  # by what a file is known by
+    pictures: tuple[str, ...]
+
+
+async def _read(token: str, take_id: int) -> _Read:
+    """A take, its files and its pictures."""
     facts = take_facts(await drukarmy.take_by_id(token, take_id))
 
     async def card() -> dict[str, Any]:
@@ -750,7 +758,12 @@ async def _read(token: str, take_id: int) -> tuple[TakeFacts, list[SpecFile] | N
             return {}
 
     listed, shown = await asyncio.gather(_specs(token, facts.request_id), card())
-    return facts, None if listed is None else spec_files(listed, facts, card_infill(shown)), card_pictures(shown)
+    return _Read(
+        facts,
+        None if listed is None else spec_files(listed, facts, card_infill(shown)),
+        discarded(listed or []),
+        card_pictures(shown),
+    )
 
 
 async def _specs(token: str, request_id: int) -> list[dict] | None:
@@ -950,7 +963,7 @@ async def load_files(
     take_id = await own_take(db, actor.user, project_id)
     await drukarmy_folders.check(db, actor)
     asked_at = _now()
-    _, (facts, listed, _) = await ask(db, actor.user, lambda token: _read(token, take_id))
+    _, (facts, listed, *_) = await ask(db, actor.user, lambda token: _read(token, take_id))
     if listed is None and newer:
         raise _refusal(409, "drukarmy_files_closed", "PrintArmy no longer shows the files of this print request.")
     async with _making():

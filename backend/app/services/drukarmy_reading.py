@@ -104,7 +104,7 @@ class TakeFacts:
 @dataclass(frozen=True)
 class SpecFile:
     created_at: datetime
-    updated_at: datetime | None  # when the file itself changed
+    updated_at: datetime  # when the file itself changed
     da_name: str
     title: DrukArmyText
     size: int | None
@@ -303,7 +303,8 @@ def spec_files(
 ) -> list[SpecFile]:
     """The files a take is printed from, in DrukArmy's order. ``infill_name`` is the word for the
     product's own infill type; a file only gives a number. Without ``facts`` their print parameters are
-    left out."""
+    left out. A file the curator discarded stays in the list, and is none of them."""
+    rows = [row for row in rows if not _discarded(row)]
     found = []
     for row in rows:
         created, name = _second(row.get("created_at")), _file_name(row.get("stl_filename"))
@@ -316,7 +317,7 @@ def spec_files(
                 _int(row.get("order_index")) or 0,
                 SpecFile(
                     created_at=created,
-                    updated_at=_second(row.get("stl_file_updated_at")) or _second(row.get("updated_at")),
+                    updated_at=_second(row.get("stl_file_updated_at")) or _second(row.get("updated_at")) or created,
                     da_name=name,
                     title=_text(row, "name"),
                     size=_int(row.get("stl_file_byte_size")),
@@ -335,6 +336,16 @@ def spec_files(
             facts.request_id if facts is not None else "–",
         )
     return [file for _, file in sorted(found, key=lambda entry: (entry[0], entry[1].created_at, entry[1].da_name))]
+
+
+def _discarded(row: dict[str, Any]) -> bool:
+    return row.get("discarded_at") is not None
+
+
+def discarded(rows: list[dict[str, Any]]) -> frozenset[tuple[datetime, str]]:
+    """The files their curator took off, by what a file is known by."""
+    known = ((_second(row.get("created_at")), _file_name(row.get("stl_filename"))) for row in rows if _discarded(row))
+    return frozenset((made, name) for made, name in known if made is not None and name is not None)
 
 
 def _params(row: dict[str, Any], facts: TakeFacts, infill_name: str | None) -> dict[str, Any]:

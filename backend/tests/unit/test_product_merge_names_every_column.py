@@ -97,6 +97,7 @@ HANDLED = {
     "drukarmy_products.sku_options": "drukarmy_catalog.absorb",
     "drukarmy_variants.option_id": "drukarmy_catalog.absorb",
     "drukarmy_files.part_id": "drukarmy_catalog.absorb",
+    "drukarmy_file_parts.part_id": "drukarmy_catalog.absorb",
 }
 
 _KEEPS = "a position keeps its number: two shelves of one kit stay two"
@@ -134,6 +135,8 @@ NOT_OURS = {
     "drukarmy_takes.da_product_id": "a code's row, which stays",
     "drukarmy_files.counts": _THEIRS,
     "drukarmy_files.params": _THEIRS,
+    "drukarmy_files.contents": _THEIRS,
+    "drukarmy_file_parts.counts": _THEIRS,
     "drukarmy_variants.options": _THEIRS,
     "drukarmy_takes.known_ids": _THEIRS,
     "drukarmy_takes.reports": _THEIRS,
@@ -142,6 +145,8 @@ NOT_OURS = {
     "drukarmy_reports.known": _THEIRS,
     "drukarmy_reports.told": _THEIRS,
     "drukarmy_takes.files": "rows of files, which stay",
+    "drukarmy_takes.contents": "rows of files, which stay",
+    "drukarmy_takes.file_changes": _THEIRS,
     "drukarmy_takes.notes": "names of files",
 }
 #: Groups of something else.

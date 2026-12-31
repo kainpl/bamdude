@@ -155,9 +155,14 @@ def part_called(parts: Iterable[ProductPart], names: Iterable[str]) -> ProductPa
     parts, asked = list(parts), set(names) - {""}
     fit = [part for part in parts if asked & known_by(part)]
     if not fit:
-        ours = {_SAVED_AS.sub("", name) for name in asked}
-        fit = [part for part in parts if _same_file(ours, {_SAVED_AS.sub("", known) for known in known_by(part)})]
+        fit = [part for part in parts if one_name(asked, known_by(part))]
     return fit[0] if len(fit) == 1 else None
+
+
+def one_name(some: Iterable[str], others: Iterable[str]) -> bool:
+    """Two sets of keys call one thing, as :func:`part_called` tells it."""
+    some, others = ({_SAVED_AS.sub("", name) for name in names} for names in (some, others))
+    return _same_file(some, others)
 
 
 def _same_file(some: set[str], others: set[str]) -> bool:

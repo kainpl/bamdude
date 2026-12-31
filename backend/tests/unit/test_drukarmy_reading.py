@@ -19,6 +19,7 @@ from backend.app.services.drukarmy_reading import (
     TakeFacts,
     card_infill,
     card_pictures,
+    discarded,
     recipient,
     set_key,
     shared_material,
@@ -311,6 +312,19 @@ def test_a_row_without_a_file_is_left_out_and_logged(caplog):
     rows = [row(stl_filename=None), row(created_at=None), row(created_at="soon"), row("ok.stl")]
     assert [file.da_name for file in spec_files(rows, FACTS, None)] == ["ok.stl"]
     assert "3 of 4" in caplog.text
+
+
+def test_a_discarded_row_is_no_file(caplog):
+    caplog.set_level(logging.INFO)
+    rows = [row("ok.stl"), row("old.stl", discarded_at="2026-05-03T10:00:00Z", stl_file_url=None)]
+    assert [file.da_name for file in spec_files(rows, FACTS, None)] == ["ok.stl"]
+    assert "say no name" not in caplog.text
+    assert discarded(rows) == {(datetime(2026, 5, 1, 10, 0, 0), "old.stl")}
+
+
+def test_the_version_falls_back_to_when_it_was_made():
+    silent = {"stl_file_updated_at": None, "updated_at": None}
+    assert spec_files([row(**silent)], FACTS, None)[0].updated_at == datetime(2026, 5, 1, 10, 0, 0)
 
 
 def test_a_link_that_is_not_their_storage_is_no_link():
