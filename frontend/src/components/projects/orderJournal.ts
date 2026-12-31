@@ -14,6 +14,7 @@ export const ORDER_JOURNAL_KINDS = [
   'surplus_banked', 'procurement_updated', 'parts_recounted',
   'kits_assembled', 'goods_received', 'goods_issued', 'stock_taken', 'goods_written_off', 'goods_stocked',
   'attachment_added', 'attachment_removed', 'cover_changed', 'version_migrated', 'product_merged',
+  'drukarmy_opened_up',
 ] as const;
 
 type JournalKind = (typeof ORDER_JOURNAL_KINDS)[number];
@@ -37,6 +38,15 @@ const text = (value: unknown): string => (value == null ? '' : String(value));
 
 /** A name snapshot for a sentence — «—» when the thing named is gone (e.g. a deleted product). */
 const named = (value: unknown): string => text(value) || '–';
+
+/** `[[name, n], …]` – «lid × 4, body × 1». */
+const counted = (pairs: unknown): string =>
+  Array.isArray(pairs)
+    ? pairs
+        .filter((pair): pair is [unknown, unknown] => Array.isArray(pair) && pair.length === 2)
+        .map(([name, n]) => `${named(name)} × ${text(n)}`)
+        .join(', ')
+    : '';
 
 /** Field codes («name», «due_date») in the reader's language, joined. */
 function fieldList(fields: unknown, t: TFunction): string {
@@ -107,23 +117,13 @@ export function journalText(event: TimelineEvent, t: TFunction): string | null {
     }
     case 'goods_received': {
       // A parts line receives part by part: `parts` is `[[name, n], …]` (spec workshop-order-issue, rule 24).
-      const units = Array.isArray(m.parts)
-        ? m.parts
-            .filter((pair): pair is [unknown, unknown] => Array.isArray(pair) && pair.length === 2)
-            .map(([name, n]) => `${named(name)} × ${text(n)}`)
-            .join(', ')
-        : text(m.units);
+      const units = Array.isArray(m.parts) ? counted(m.parts) : text(m.units);
       return t('orders.timeline.events.goods_received', { product: named(m.product), units });
     }
     case 'goods_written_off':
     case 'goods_stocked': {
       // Per line, like `goods_received`; a parts line names its parts (followups, rules 38, 46).
-      const units = Array.isArray(m.parts)
-        ? m.parts
-            .filter((pair): pair is [unknown, unknown] => Array.isArray(pair) && pair.length === 2)
-            .map(([name, n]) => `${named(name)} × ${text(n)}`)
-            .join(', ')
-        : text(m.units);
+      const units = Array.isArray(m.parts) ? counted(m.parts) : text(m.units);
       const said = t(`orders.timeline.events.${event.event_type}`, { product: named(m.product), units });
       return m.note ? `${said} (${text(m.note)})` : said;
     }
@@ -137,13 +137,8 @@ export function journalText(event: TimelineEvent, t: TFunction): string | null {
       const kits = Number(m.kits) || 0;
       if (ready > 0) bits.push(t('orders.timeline.stock.ready', { count: ready }));
       if (kits > 0) bits.push(t('orders.timeline.stock.kits', { count: kits }));
-      if (Array.isArray(m.parts_taken)) {
-        const parts = m.parts_taken
-          .filter((pair): pair is [unknown, unknown] => Array.isArray(pair) && pair.length === 2)
-          .map(([name, n]) => `${named(name)} × ${text(n)}`)
-          .join(', ');
-        if (parts) bits.push(t('orders.timeline.stock.parts', { parts }));
-      }
+      const parts = counted(m.parts_taken);
+      if (parts) bits.push(t('orders.timeline.stock.parts', { parts }));
       return bits.join(', ');
     }
     case 'prints_relined':
@@ -157,6 +152,8 @@ export function journalText(event: TimelineEvent, t: TFunction): string | null {
       return t(`orders.timeline.events.${event.event_type}`, { name: named(m.name) });
     case 'line_configured':
       return t('orders.timeline.events.line_configured', { product: named(m.product), config: configText(m.to, t) });
+    case 'drukarmy_opened_up':
+      return t('orders.timeline.events.drukarmy_opened_up', { file: named(m.file), parts: counted(m.parts) });
     case 'cover_changed':
       return t(`orders.timeline.cover.${m.action === 'removed' ? 'removed' : 'set'}`);
     default:

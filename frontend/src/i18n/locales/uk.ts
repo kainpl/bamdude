@@ -11318,6 +11318,7 @@ export default {
         cover_changed: 'Змінено обкладинку',
         version_migrated: 'Завдання черги перенесено на нову версію файлу: перенесено {{moved}}, додано {{added}}, прибрано {{removed}}',
         product_merged: 'Виріб «{{from}}» ({{from_code}}) злито з «{{to}}»',
+        drukarmy_opened_up: 'Файл ДрукАрмії «{{file}}» розкладено на деталі: {{parts}} (на один виріб)',
         // spec workshop-order-issue, rule 24.
         kits_assembled: '{{product}}: зібрано комплектів під замовлення – {{units}}',
         goods_received: '{{product}}: оприбутковано на склад – {{units}}',

@@ -16,6 +16,9 @@ empty when its library file was changed by anybody else (:func:`not_theirs`), ``
 one DrukArmy was seen to have (:func:`compare`). A newer one is loaded when its person asks and becomes the
 next version of the same library file (``library_versions``); until then, and when it does not come, the
 copy stays ``ready`` with the file it has, and ``error`` says why.
+
+What a ready 3MF holds is read before it goes into the library and kept in the same transaction: from then on it
+is a matter of ``drukarmy_unpack``.
 """
 
 from __future__ import annotations
@@ -41,9 +44,11 @@ from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.library import LibraryFile, LibraryFolder
 from backend.app.models.user import User
-from backend.app.services import drukarmy, drukarmy_folders, product_files
+from backend.app.services import drukarmy, drukarmy_catalog, drukarmy_folders, product_files
 from backend.app.services.domain_authority import guard
+from backend.app.services.drukarmy_lists import version_key
 from backend.app.services.drukarmy_reading import SpecFile
+from backend.app.services.library_file_preparation import Held, plate_objects
 from backend.app.services.library_folder_access import FolderActor
 from backend.app.services.library_helpers import detect_file_type
 from backend.app.services.library_identity import LibraryIdentity
@@ -63,6 +68,8 @@ _PICTURE_ENDINGS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gi
 #: Why what DrukArmy has now can be no version of the file here. True until its list says otherwise.
 _NO_VERSION = ("unlisted", "other_type")
 _REFUSED = {"version_folder_readonly": "refused", "share_changed_unscanned": "share_changed"}
+
+type _Holds = list[Held] | None
 
 
 @dataclass(frozen=True)
@@ -263,6 +270,32 @@ async def everybodys(db: AsyncSession, file_ids: Sequence[int]) -> dict[int, dic
     return out
 
 
+@dataclass(frozen=True)
+class Here:
+    """A person's copy that lies in the library as DrukArmy has it, or had it."""
+
+    updated_at: datetime
+    library_file_id: int
+    path: str
+    file_hash: str | None
+
+
+async def here(db: AsyncSession, file_ids: Iterable[int]) -> dict[tuple[int, int], Here]:
+    """The copies of these files whose version is known: (file, person) → copy."""
+    rows = await db.execute(
+        _with_library_files().where(
+            DrukArmyFileCopy.file_id.in_(sorted(file_ids)),
+            DrukArmyFileCopy.state == "ready",
+            DrukArmyFileCopy.da_updated_at.is_not(None),
+        )
+    )
+    return {
+        (copy.file_id, copy.user_id): Here(copy.da_updated_at, file.id, file.file_path, file.file_hash)
+        for copy, file in rows
+        if file is not None
+    }
+
+
 async def source_names(db: AsyncSession, library_file_ids: Sequence[int]) -> dict[int, str]:
     """What DrukArmy calls the files that came from it: library file → name."""
     rows = await db.execute(
@@ -319,6 +352,18 @@ async def is_theirs(db: AsyncSession, library_file_id: int) -> bool:
     return await db.scalar(select(exists().where(DrukArmyFileCopy.library_file_id == library_file_id)))
 
 
+async def products_told(db: AsyncSession, library_file_id: int) -> set[int]:
+    """The products a list of DrukArmy's asks for with this library file: their parts are said by the list and by
+    what stands in the file (``drukarmy_unpack``), never guessed from its plates."""
+    of = (
+        select(DrukArmyProduct.product_id)
+        .join(DrukArmyProductFile, DrukArmyProductFile.da_product_id == DrukArmyProduct.id)
+        .join(DrukArmyFileCopy, DrukArmyFileCopy.file_id == DrukArmyProductFile.id)
+    )
+    of = of.where(DrukArmyFileCopy.library_file_id == library_file_id, DrukArmyProduct.product_id.is_not(None))
+    return set(await db.scalars(of))
+
+
 async def not_theirs(db: AsyncSession, library_file_id: int) -> None:
     """The file has other bytes now, and nobody says they are DrukArmy's: for everybody whose copy it is
     there is another version. In the caller's transaction."""
@@ -356,6 +401,7 @@ class FileRuntime:
 
     def submit(self, job: Job) -> None:
         """Take a job whose order is committed. A closed runtime takes none: its files read as cut off."""
+        _tell_of_loaded()  # a colleague's copy may be there already
         for copy_id, folder_id in job.folders.items():
             if self.holds(copy_id):
                 self._folders[copy_id] = folder_id
@@ -411,6 +457,7 @@ class FileRuntime:
                 logger.exception("DrukArmy: how file copy %s ended was not written", wanted.copy_id)
             finally:
                 self._folders.pop(wanted.copy_id, None)
+            _tell_of_loaded()
         if self.admitting and job.da_product_id is not None:
             await _add_pictures(job.da_product_id, job.pictures)
 
@@ -447,13 +494,15 @@ class FileRuntime:
             if not size or wanted.size not in (None, size):
                 raise _NotLoaded("damaged")
             await asyncio.to_thread(_check, wanted.name, staged)
-            if wanted.replaces is None or not await _renew(job, wanted, staged):
-                await self._store(job, wanted, staged)
+            holds = await asyncio.to_thread(_contents, wanted.name, staged)
+            if wanted.replaces is None or not await _renew(job, wanted, staged, holds):
+                await self._store(job, wanted, staged, holds)
 
-    async def _store(self, job: Job, wanted: Wanted, staged: Path) -> None:
+    async def _store(self, job: Job, wanted: Wanted, staged: Path, holds: _Holds) -> None:
         from backend.app.api.routes.library import store_library_upload
 
         async def ready(db: AsyncSession, file: LibraryFile) -> None:
+            await _keep_contents(db, wanted, holds)
             await db.execute(
                 update(DrukArmyFileCopy)
                 .where(DrukArmyFileCopy.id == wanted.copy_id)
@@ -484,7 +533,23 @@ class FileRuntime:
 file_runtime = FileRuntime()
 
 
-async def _renew(job: Job, wanted: Wanted, staged: Path) -> bool:
+def _tell_of_loaded() -> None:
+    """A ready 3MF that is here is taken apart for its orders (``drukarmy_unpack``)."""
+    from backend.app.services import drukarmy_unpack
+
+    drukarmy_unpack.runtime.wake()
+
+
+async def _keep_contents(db: AsyncSession, wanted: Wanted, holds: _Holds) -> None:
+    """Before the copy's own row, as whoever makes an order takes them."""
+    if holds is None or wanted.updated_at is None:
+        return
+    file_id = await db.scalar(select(DrukArmyFileCopy.file_id).where(DrukArmyFileCopy.id == wanted.copy_id))
+    if file_id is not None:
+        await drukarmy_catalog.keep_contents(db, file_id, version_key(wanted.updated_at), holds)
+
+
+async def _renew(job: Job, wanted: Wanted, staged: Path, holds: _Holds) -> bool:
     """Make what was loaded the next version of the library file. False – that one was deleted meanwhile."""
     async with database.async_session() as db:
         row = await db.scalar(LibraryFile.active().where(LibraryFile.id == wanted.replaces))
@@ -495,6 +560,7 @@ async def _renew(job: Job, wanted: Wanted, staged: Path) -> bool:
             _, principal = await guard(db, job.authority, permissions=(Permission.LIBRARY_UPLOAD.value,))
             if not may_change(principal.user, file):
                 raise _NotLoaded("no_right")
+            await _keep_contents(db, wanted, holds)
             await _theirs(db, file.id, wanted.updated_at)
 
         outcome = await write_version(
@@ -510,6 +576,7 @@ async def _renew(job: Job, wanted: Wanted, staged: Path) -> bool:
         )
         if outcome.kind == "same_bytes":
             same = exists().where(LibraryFile.id == row.id, LibraryFile.file_hash == outcome.file.file_hash)
+            await _keep_contents(db, wanted, holds)
             await _theirs(db, row.id, wanted.updated_at, same)
             await db.commit()
     return True
@@ -539,6 +606,11 @@ def _check(name: str, staged: Path) -> None:
         validate_print_file_upload(name, head)
     except HTTPException as e:
         raise _NotLoaded("damaged" if ending.endswith(".3mf") else "unsupported") from e
+
+
+def _contents(name: str, staged: Path) -> _Holds:
+    """What stands on the plates of a 3MF; nothing – it does not say. None – no 3MF."""
+    return (plate_objects(staged) or []) if name.lower().endswith(".3mf") else None
 
 
 def _why(error: Exception) -> str:

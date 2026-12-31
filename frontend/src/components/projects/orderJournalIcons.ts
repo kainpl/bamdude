@@ -24,6 +24,7 @@ import {
   Trash2,
   TriangleAlert,
   Truck,
+  Ungroup,
   Unlink,
   UserRound,
   Warehouse,
@@ -72,4 +73,5 @@ export const JOURNAL_ICONS: Record<(typeof ORDER_JOURNAL_KINDS)[number], LucideI
   cover_changed: Image,
   version_migrated: History,
   product_merged: Merge,
+  drukarmy_opened_up: Ungroup,
 };

@@ -14657,6 +14657,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.drukarmy_files import file_runtime as drukarmy_file_runtime
 
     drukarmy_file_runtime.start()  # nothing resumes: a file cut off waits for its person
+    from backend.app.services import drukarmy_unpack
+
+    drukarmy_unpack.runtime.start()  # the ready 3MFs no order has the parts of yet, at once and after every load
     from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
 
     drukarmy_sync_runtime.start()  # the first round in five minutes
@@ -15092,6 +15095,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.drukarmy_files import file_runtime as drukarmy_file_runtime
 
     await drukarmy_file_runtime.stop()  # the file being loaded is dropped with its staging file
+    from backend.app.services import drukarmy_unpack
+
+    await drukarmy_unpack.runtime.stop()  # what is cut off comes to nothing; the next start does it
     from backend.app.services import slot_filament_weight
 
     await slot_filament_weight.stop()  # its Spoolman retry task and passes, cancelled

@@ -15,6 +15,16 @@ describe('the order journal · where an order came from', () => {
   });
 });
 
+describe('the order journal · a 3MF of PrintArmy’s that became parts', () => {
+  it('names the file and what a unit takes of it, in both languages', () => {
+    const opened = event('drukarmy_opened_up', { file: 'набір.3mf', parts: [['кришка', 4], ['корпус', 1]] });
+    expect(journalText(opened, t)).toBe('PrintArmy file набір.3mf taken apart: кришка × 4, корпус × 1 (per unit)');
+    expect(journalText(opened, i18n.getFixedT('uk'))).toBe(
+      'Файл ДрукАрмії «набір.3mf» розкладено на деталі: кришка × 4, корпус × 1 (на один виріб)',
+    );
+  });
+});
+
 describe('the order journal · a product that went into another one', () => {
   it('names both, and the number the first is no longer found by', () => {
     const merged = event('product_merged', { from: 'КАБУМ 1000', from_code: 'P-0019', to: 'Камікадзе' });

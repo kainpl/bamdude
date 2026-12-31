@@ -5,10 +5,8 @@ moves it (spec order-line-composition-snapshot, п. 2). So a part deleted from t
 product stays wanted by every saved line that had it, and no plate makes it any more:
 the order's plan reports it unplanned for good. Deleting the part therefore asks the
 person, and only on their explicit choice (``remove_from_orders``) does each line of an
-ACTIVE order that wants it take a count of 0 — through ``line_config.set_configuration``,
-the line's one writer, exactly as «Edit line» → 0 would: a new composition revision,
-the reservation following the new kit, finished units following the line, and the
-order's journal. Completed and cancelled orders are history and keep their kits.
+ACTIVE order that wants it take a count of 0 — through ``line_counts``, exactly as
+«Edit line» → 0 would, with a word in the order's journal. Completed and cancelled orders are history and keep their kits.
 
 Two lines are not the removal's to change, and refuse it with the order's code: a line
 whose stock has moved (assembled, received, issued or written off — spec
@@ -27,12 +25,11 @@ afterwards.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models.product import Product, ProductPart
+from backend.app.models.product import ProductPart
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
@@ -40,23 +37,12 @@ from backend.app.services import (
     finished_stock,
     line_composition,
     line_config,
+    line_counts,
     order_fulfilment,
-    order_journal,
     part_stock,
 )
 from backend.app.services.entity_codes import code_for
-
-#: Why an order's line is not the removal's to change.
-Blocked = Literal["stock_moved", "parts_alone"]
-
-
-class LineNotChangeable(Exception):
-    """A line of the order coded ``order`` refuses the removal, for ``reason``."""
-
-    def __init__(self, order: str, reason: Blocked) -> None:
-        super().__init__(order, reason)
-        self.order = order
-        self.reason = reason
+from backend.app.services.line_counts import Blocked, LineNotChangeable
 
 
 @dataclass(frozen=True)
@@ -122,6 +108,11 @@ async def is_held_for_good(db: AsyncSession, part: ProductPart) -> bool:
     return await line_config.part_on_shelf(db, part)
 
 
+async def is_held(db: AsyncSession, part: ProductPart) -> bool:
+    """Does any kit hold ``part`` – of a line of any order, of a stock position?"""
+    return bool(await _lines_holding(db, part, active=False)) or await line_config.part_on_shelf(db, part)
+
+
 async def _blocked(db: AsyncSession, wanting: list[Wanting]) -> dict[int, Blocked]:
     """Per line that refuses the removal, why."""
     out: dict[int, Blocked] = {w.line.id: "parts_alone" for w in wanting if w.alone}
@@ -163,14 +154,7 @@ async def lock(db: AsyncSession, part: ProductPart, wanting: list[Wanting]) -> N
     alone = [w for w in wanting if w.alone]
     if alone:
         raise LineNotChangeable(code_for("order", min(w.line.project_id for w in alone)), "parts_alone")
-    moves = [
-        (w.line, await line_config.target_key(db, w.line, choices={}, counts={}, edits={part.id: 0})) for w in wanting
-    ]
-    await finished_stock.lock_lines_for_reconfiguration(db, moves)
-    moved = await order_fulfilment.moved_line_ids(db, [w.line for w in wanting])
-    if moved:
-        first = min(w.line.project_id for w in wanting if w.line.id in moved)
-        raise LineNotChangeable(code_for("order", first), "stock_moved")
+    await line_counts.lock(db, _without(part, wanting))
 
 
 async def holds_stock(db: AsyncSession, wanting: list[Wanting]) -> bool:
@@ -183,37 +167,9 @@ async def holds_stock(db: AsyncSession, wanting: list[Wanting]) -> bool:
 
 async def remove(db: AsyncSession, part: ProductPart, wanting: list[Wanting], *, actor: User | None) -> int:
     """Each line takes 0 of the part, through the line's one writer. Call after :func:`lock`."""
-    for w in sorted(wanting, key=lambda w: w.line.id):
-        line = w.line
-        old_key = line.config_key
-        old_revision = len(line.composition_revisions or [])
-        finished_before = await finished_stock.held_for_line(db, line.id)
-        await line_config.set_configuration(
-            db, line, choices={}, counts={}, actor=actor, edits={part.id: 0}, expected_revision=old_revision
-        )
-        await follow_finished_stock(
-            db, line, old_key=old_key, old_revision=old_revision, finished_before=finished_before, actor=actor
-        )
+    await line_counts.write(db, _without(part, wanting), actor=actor)
     return len(wanting)
 
 
-async def follow_finished_stock(
-    db: AsyncSession, line: ProjectLine, *, old_key: str | None, old_revision: int, finished_before: int, actor
-) -> None:
-    """The ready units follow a reconfigured line into the position of its new
-    configuration (spec workshop-add-to-order, rule 8), in the same transaction."""
-    if not finished_before or (line.config_key == old_key and len(line.composition_revisions or []) == old_revision):
-        return
-    before, after = await finished_stock.move_for_line(db, line, actor=actor)
-    product = await db.get(Product, line.product_id)
-    await order_journal.record(
-        db,
-        line.project_id,
-        "line_changed",
-        {
-            "line_id": line.id,
-            "product": product.name if product else None,
-            "changes": {"from_finished": [before, after]},
-        },
-        actor=actor,
-    )
+def _without(part: ProductPart, wanting: list[Wanting]) -> dict[ProjectLine, dict[int, int]]:
+    return {w.line: {part.id: 0} for w in wanting}

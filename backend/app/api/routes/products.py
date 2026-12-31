@@ -146,6 +146,7 @@ from backend.app.services import (
     finished_stock_views,
     line_config,
     order_part_removal,
+    part_delete,
     part_images,
     part_print_params,
     part_stock,
@@ -1935,23 +1936,10 @@ async def delete_part(
         )
     ):
         await ensure_consequence(creds, Permission.ORDERS_UPDATE)
-    # ``project_procurement.product_part_id`` is ON DELETE CASCADE, which
-    # PostgreSQL honours and SQLite does not — this codebase never sets
-    # ``PRAGMA foreign_keys = ON``. Left behind, the row counts acquisitions
-    # towards a part nothing can name any more.
-    await db.execute(delete(ProjectProcurement).where(ProjectProcurement.product_part_id == part_id))
-    # Same story for the stock ledger, whose FK is the same kind of cascade —
-    # and ``part_stock`` is its only writer, so the deletion goes through it.
-    await part_stock.delete_for_part(db, part_id)
-    # Lines and stock positions that changed this part's count lose that row
-    # (spec workshop-product-variants; workshop-finished-goods, rule 14).
     try:
-        await line_config.forget_part(db, part_id)
+        await part_delete.delete_part(db, part)
     except line_config.LineConfigError as e:
         raise HTTPException(status_code=e.status, detail=combination_gate.refusal_detail(e)) from e
-    await drukarmy_catalog.detach_part(db, part_id)
-    part_images.forget_part(db, part)  # its photo goes after the commit (spec part-thumbnails §10.3)
-    await db.delete(part)
     return {"message": "Part deleted"}
 
 

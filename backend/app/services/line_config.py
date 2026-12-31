@@ -852,8 +852,10 @@ async def set_configuration(
     review_version: str | None = None,
     expected_revision: int | None = None,
     enforce_review: bool = False,
+    journal: bool = True,
 ) -> ConfigOutcome:
-    """Change a line's configuration (spec rules 11, 13–14).
+    """Change a line's configuration (spec rules 11, 13–14). ``journal`` – False: the caller tells the order's
+    journal itself (``line_counts``).
 
     ``choices`` names the groups to change — the others keep the line's current
     choice; ``counts`` is the WHOLE set of changed counts (or, for a parts line,
@@ -969,6 +971,8 @@ async def set_configuration(
     if not proposal.choices_changed and new_counts == current.counts and before_by_identity == after_by_identity:
         # A line saved without a row for a group got its rows; the kit it reads is the
         # same, so the order's journal has nothing to say.
+        return ConfigOutcome(reserved_before, after, [], line.config_key)
+    if not journal:
         return ConfigOutcome(reserved_before, after, [], line.config_key)
     prior_description = _describe(product, current)
     next_description = _describe(product, LineConfig(new_choices, new_counts))

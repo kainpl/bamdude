@@ -239,6 +239,7 @@ async def test_a_persons_product_gets_no_new_part(sets, db_session):
     assert [(note["code"], note["file"]) for note in opened.notes[""]] == [
         ("part_new_zero", "гак"),
         ("count_kept", "кришка"),
+        ("part_unlisted", "прокладка"),
     ]
     assert await sets.standard(built) == {"кришка": 1, "корпус.stl": 1, "прокладка": 1}
 
@@ -398,10 +399,12 @@ async def test_a_changed_placeholder_is_the_persons(sets, db_session, change):
 
 
 async def test_opened_twice_is_opened_once(sets):
+    """Another person's copy of the same version comes later: their order asks the same, and gets the same."""
     built = await sets.take(file(SET), variant=SMALL)
-    assert await sets.loaded(кришка=4, корпус=1)
+    first = await sets.loaded(кришка=4, корпус=1)
     before, kit = await sets.rows(), await sets.standard(built)
-    assert await sets.open() is None
+    again = await sets.open()
+    assert (again.placeholder_id, again.parts, again.changed) == (first.placeholder_id, first.parts, False)
     assert await sets.rows() == before and await sets.standard(built) == kit
     await sets.read(кришка=9)  # a version is read once
     assert (await sets.row()).contents == {V1: [["кришка", "кришка", 4], ["корпус", "корпус", 1]]}
@@ -417,6 +420,47 @@ async def test_a_take_between_the_load_and_the_opening(sets):
     opened = await sets.open()
     assert opened.placeholder_id == (await sets.part(built, KEY)).id
     assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+
+
+async def test_an_older_version_after_the_newest(sets, db_session):
+    """The product is of the newest one; what only an older one holds is a part that stands in no kit."""
+    built = await sets.take(file(SET), variant=SMALL)
+    await sets.read(кришка=4, корпус=1)
+    await sets.loaded(version=V2, кришка=6, шайба=1)
+    assert await sets.standard(built) == {"кришка": 6, "шайба": 1}
+    opened = await sets.open()
+    case = await sets.part(built, "корпус")
+    assert opened.parts == {"кришка": (await sets.part(built, "кришка")).id, "корпус": case.id}
+    assert await sets.standard(built) == {"кришка": 6, "шайба": 1} and case.qty_per_unit == 0
+    number = (await sets.row()).id
+    known = await catalog.known(db_session, built.da_product.id)
+    lists = {version: known.asked([(number, 2)], {number: version}) for version in (V1, V2)}
+    parts = opened.parts
+    washer = (await sets.part(built, "шайба")).id
+    assert lists == {V1: {parts["кришка"]: 8, parts["корпус"]: 2}, V2: {parts["кришка"]: 12, washer: 2}}
+    assert known.asked([(number, 2)], {}) == {opened.placeholder_id: 2}
+
+
+async def test_the_part_it_became_stands_for_a_newer_one(sets):
+    """Until the newer one is read nobody knows better, whoever takes it then."""
+    await sets.take(file(SET), variant=SMALL)
+    became = (await sets.loaded(кришка=4)).became
+    for _ in range(2):
+        built = await sets.take(file(SET, **NEWER), variant=SMALL)
+        assert says(built) == {"at": V2, "is": "waits"} and await sets.kit(built) == {KEY: 1}
+    opened = await sets.loaded(version=V2, кришка=6, шайба=1)
+    assert (opened.placeholder_id, opened.became) == (None, became)
+    assert await sets.standard(built) == {KEY: 6, "шайба": 1}
+
+
+async def test_a_deleted_placeholder_is_not_made_again(sets, db_session):
+    built = await sets.take(file(SET), variant=SMALL)
+    part = await sets.part(built, KEY)
+    await catalog.detach_part(db_session, part.id)
+    await db_session.delete(part)
+    await db_session.commit()
+    opened = await sets.loaded(кришка=4, корпус=1)
+    assert opened.changed and opened.placeholder_id is None and await sets.parts(built) == {}
 
 
 # --- what is said later --------------------------------------------------------------

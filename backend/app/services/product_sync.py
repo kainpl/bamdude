@@ -13,7 +13,8 @@ guarantees three things for each product in ``product_ids``:
 3. every object key on those plates resolves to exactly one printed part —
    an unknown key creates one (``aliases=[key]``, ``auto=True``,
    ``qty_per_unit`` = its count on the plate where it was first seen) – but a
-   catalogue product gets none of a project assembled here and not sliced.
+   catalogue product gets none of a project assembled here and not sliced, nor
+   of a file of DrukArmy's its list asks for (``drukarmy_files.products_told``).
 
 Products NOT in ``product_ids`` lose their plates for this file. Parts are
 never deleted here: targets belong to the product, not the file.
@@ -208,9 +209,13 @@ async def sync_product_for_file(
     }
     # A project assembled here is made of models: what the product calls them it knows, or will be told by the
     # sliced file, as ever. A one-off product is made of its file, so there the objects are its parts.
-    knows_its_parts = {
-        product.id for product in products.values() if is_assembled(meta) and product.origin == ProductOrigin.CATALOG
-    }
+    # A file of a DrukArmy list is told of by that list.
+    from backend.app.services import drukarmy_files
+
+    catalog = {product.id for product in products.values() if product.origin == ProductOrigin.CATALOG}
+    knows_its_parts = (
+        catalog if is_assembled(meta) else catalog & await drukarmy_files.products_told(db, library_file_id)
+    )
     for product_id in desired:
         have = by_product.get(product_id, {})
         for plate_index, plate in have.items():

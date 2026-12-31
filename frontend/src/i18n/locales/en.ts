@@ -11057,6 +11057,7 @@ export default {
         cover_changed: 'Cover image changed',
         version_migrated: 'Queue jobs moved to a new file version: {{moved}} moved, {{added}} added, {{removed}} removed',
         product_merged: 'Product {{from}} ({{from_code}}) merged into {{to}}',
+        drukarmy_opened_up: 'PrintArmy file {{file}} taken apart: {{parts}} (per unit)',
         // spec workshop-order-issue, rule 24.
         kits_assembled: '{{product}}: {{units}} kits assembled for the order',
         goods_received: '{{product}}: received into stock – {{units}}',

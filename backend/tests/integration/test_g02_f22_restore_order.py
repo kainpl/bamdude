@@ -94,6 +94,60 @@ async def test_the_drukarmy_sync_ends_before_anything_closes(db_session, monkeyp
     assert (events, error.value.detail) == ((["sync", "auth"], "far enough") if ended else (["sync"], refused))
 
 
+@pytest.mark.parametrize("ended", [True, False])
+async def test_a_3mf_being_taken_apart_ends_before_storage_moves(db_session, monkeypatch, tmp_path, ended):
+    from backend.app.services import geometry_preview, worker_group
+    from backend.app.services.auto_queue_return_runtime import auto_queue_return_runtime
+    from backend.app.services.drukarmy_files import file_runtime
+    from backend.app.services.drukarmy_sync import sync_runtime
+    from backend.app.services.drukarmy_unpack import runtime
+    from backend.app.services.label_sender import label_sender
+    from backend.app.services.spoolman_delete import delete_runtime
+
+    class Files:
+        committed = False
+
+        def __init__(self, *args):
+            pass
+
+        def finish(self):
+            pass
+
+    monkeypatch.setattr(backup_files, "FileRestore", Files)
+    monkeypatch.setattr(db_portable, "validate_sqlite_backup", lambda *args, **kwargs: None)
+    monkeypatch.setattr(backup_files, "validate_staged_queue_spool", lambda *args: None)
+    monkeypatch.setattr(obico_history_files, "validate_history", lambda *args: None)
+    monkeypatch.setattr(farm_startup_guard, "active", False)
+    monkeypatch.setattr(farm_module, "notify_change", AsyncMock())
+    monkeypatch.setattr(virtual_printer, "virtual_printer_manager", VirtualPrinterManager())
+    monkeypatch.setattr(worker_group.group, "close", AsyncMock(return_value=True))
+    events, others = [], (auth_runtime, cloud_credentials, slice_dispatch, geometry_preview.geometry_preview_cache)
+    others += (library_scan, auto_queue_return_runtime, delete_runtime, label_sender)
+    for owner in others:
+        monkeypatch.setattr(owner, "close_admission", lambda: None)
+    for owner in (sync_runtime, auto_queue_return_runtime, delete_runtime, label_sender):
+        monkeypatch.setattr(owner, "quiesce_for_restore", AsyncMock(return_value=True))
+
+    async def drained(name, answer):
+        events.append(name)
+        return answer
+
+    monkeypatch.setattr(file_runtime, "close_admission", lambda: events.append("closed: files"))
+    monkeypatch.setattr(runtime, "close_admission", lambda: events.append("closed: parts"))
+    monkeypatch.setattr(file_runtime, "quiesce_for_restore", lambda: drained("files", True))
+    monkeypatch.setattr(runtime, "quiesce_for_restore", lambda: drained("parts", ended))
+    monkeypatch.setattr(slice_dispatch, "quiesce_for_restore", AsyncMock(side_effect=HTTPException(409, "far enough")))
+    body = BytesIO()
+    with ZipFile(body, "w") as archive:
+        archive.writestr("bamdude.db", _source_bytes(tmp_path))
+    await db_session.scalar(select(1))
+    with pytest.raises(HTTPException) as error:
+        await routes.restore_backup(UploadFile(BytesIO(body.getvalue()), filename="backup.zip"), db_session)
+    refused = "A PrintArmy 3MF is still being taken apart; retry restore in a minute"
+    assert events == ["closed: files", "closed: parts", "files", "parts"]
+    assert error.value.detail == ("far enough" if ended else refused)
+
+
 @pytest.mark.parametrize("timeout", [False, True])
 async def test_zip_closes_g01_admission_then_proves_vp_before_any_other_join(
     db_session, monkeypatch, tmp_path, timeout, isolated_git_backup

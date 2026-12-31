@@ -5915,13 +5915,14 @@ async def store_library_upload(
     swap_compatibility.declare_ingest(library_file, swap_compatible, origin="classifier")
     db.add(library_file)
     await db.flush()
+    # What stands with the row comes first: a file of DrukArmy's is known as one before its folder's products join.
+    if on_created is not None:
+        await on_created(db, library_file)
     await sync_system_tags(db, library_file)
     # Inherit the target folder's products + plant matching plate rows so a
     # 3MF dropped into a product-tagged folder shows up in the product's
     # recipe automatically.
     await inherit_folder_products(db, library_file, target_folder)
-    if on_created is not None:
-        await on_created(db, library_file)
     await db.commit()
     thumbnail_job = None
     if generate_stl_thumbnails:

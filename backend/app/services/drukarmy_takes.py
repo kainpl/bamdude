@@ -124,7 +124,7 @@ _RUNNING: set[tuple[int, int]] = set()
 _MAKING: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 
 
-def _making() -> asyncio.Lock:
+def making() -> asyncio.Lock:
     return _MAKING.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
 
@@ -136,7 +136,7 @@ _LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, weakref.WeakValueDi
 
 def lock(take_id: int) -> asyncio.Lock:
     """Held from the first question about a take to the last write of its answer. Never asked for
-    under :func:`_making`: that one comes after it."""
+    under :func:`making`: that one comes after it."""
     return _LOCKS.setdefault(asyncio.get_running_loop(), weakref.WeakValueDictionary()).setdefault(
         take_id, asyncio.Lock()
     )
@@ -714,7 +714,7 @@ async def _order(
     account = await _account(db, actor.user)
     asked_at = _now()
     _, (facts, files, _, pictures) = await ask(db, actor.user, lambda token: _read(token, take_id))
-    async with _making():
+    async with making():
         made = await db.scalar(
             select(Project.id)
             .join(DrukArmyTake, DrukArmyTake.project_id == Project.id)
@@ -918,6 +918,75 @@ async def requests_of(db: AsyncSession, project_ids: Iterable[int]) -> dict[int,
     return dict(rows.tuples().all())
 
 
+# --- What its ready 3MFs are made of -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Listing:
+    """What an active order of a take was made of."""
+
+    take_id: int  # its number here
+    user_id: int | None
+    project_id: int
+    line_id: int | None
+    set_key: str  # of the variant; "" – none
+    files: dict[int, int]  # ``drukarmy_files.id`` → how many a unit takes
+    contents: dict[int, dict[str, str]]
+
+    @property
+    def versions(self) -> dict[int, str]:
+        """The ready 3MFs the order has by their parts."""
+        return {number: said["at"] for number, said in self.contents.items() if said["is"] == "parts"}
+
+
+async def listings(db: AsyncSession) -> list[Listing]:
+    """Of every active order."""
+    rows = await db.execute(
+        select(DrukArmyTake, DrukArmyVariant.set_key)
+        .join(Project, Project.id == DrukArmyTake.project_id)
+        .outerjoin(DrukArmyVariant, DrukArmyVariant.id == DrukArmyTake.da_variant_id)
+        .where(Project.status == "active", DrukArmyTake.files.is_not(None))
+        .order_by(DrukArmyTake.id)
+        .execution_options(populate_existing=True)
+    )
+    return [
+        Listing(
+            take_id=row.id,
+            user_id=row.user_id,
+            project_id=row.project_id,
+            line_id=row.line_id,
+            set_key=key or "",
+            files=dict(row.files or ()),
+            contents={int(number): said for number, said in (row.contents or {}).items()},
+        )
+        for row, key in rows
+    ]
+
+
+async def opened(
+    db: AsyncSession,
+    row_id: int,
+    file_id: int,
+    version: str,
+    became: str,
+    *,
+    name: str | None = None,
+    notes: Iterable[Mapping[str, Any]] = (),
+) -> None:
+    """Write down what became of a ready 3MF of an order. By its parts, what was said of the whole file, called
+    ``name``, is true no more, and ``notes`` are. Under :func:`making`; the caller commits."""
+    row = await db.get(DrukArmyTake, row_id, populate_existing=True)
+    row.contents = {**(row.contents or {}), str(file_id): {"at": version, "is": became}}
+    if became == "parts":
+        kept = [note for note in row.notes or () if note["code"] not in _OF_A_PART or note.get("file") != name]
+        row.notes = kept + [note for note in notes if note not in kept]
+    await db.flush()
+
+
+#: What is said of a part by its file (``drukarmy_catalog``).
+_OF_A_PART = ("part_new", "part_new_zero", "count_kept", "params_kept")
+
+
 # --- An order of theirs --------------------------------------------------------------------
 
 
@@ -980,7 +1049,7 @@ async def load_files(
     _, (facts, listed, *_) = await ask(db, actor.user, lambda token: _read(token, take_id))
     if listed is None and newer:
         raise _refusal(409, "drukarmy_files_closed", "PrintArmy no longer shows the files of this print request.")
-    async with _making():
+    async with making():
         await db.commit()
         row = await of_order(db, project_id)
         files = await _files_of(db, [file_id for file_id, _ in row.files or ()]) if row is not None else []
@@ -1005,7 +1074,7 @@ async def compare_files(db: AsyncSession, user: User, take_id: int) -> list[str]
     request_id, asked_at = row.request_id, _now()
     _, listed = await ask(db, user, lambda token: _specs(token, request_id))
     changed: list[str] = []
-    async with _making():
+    async with making():
         await db.commit()
         row = await of_take(db, take_id)
         if row is None:

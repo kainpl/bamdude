@@ -190,12 +190,12 @@ from backend.app.services import (
     finished_stock,
     finished_stock_views,
     line_config,
+    line_counts,
     line_intake,
     order_filing,
     order_from_files,
     order_fulfilment,
     order_journal,
-    order_part_removal,
     order_surplus,
     part_images,
     part_stock,
@@ -2420,7 +2420,7 @@ async def configure_line(
             ],
             review_version=outcome.review_version,
         )
-    await order_part_removal.follow_finished_stock(
+    await line_counts.follow_finished_stock(
         db, line, old_key=old_key, old_revision=old_revision, finished_before=finished_before, actor=current_user
     )
     return await _response(db, project_id)

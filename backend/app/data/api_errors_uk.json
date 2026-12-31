@@ -118,6 +118,7 @@
   "A print is being charged to Spoolman right now. Try again in a moment": "Друк саме списується у Spoolman. Спробуйте за мить",
   "A print is finishing and may still charge this spool. Try again in a moment": "Друк завершується і ще може списати цю котушку. Спробуйте за мить",
   "A print may use at most one TPU filament. Replace the other TPU filaments of this slice.": "Один друк може використовувати щонайбільше один філамент TPU. Замініть інші філаменти TPU цієї нарізки.",
+  "A PrintArmy 3MF is still being taken apart; retry restore in a minute": "3MF із ДрукАрмії ще розкладається на деталі; повторіть відновлення за хвилину",
   "A PrintArmy account belongs to a person.": "Акаунт ДрукАрмії належить людині.",
   "A printer-scoped API key cannot read storage sensor bindings": "API-ключ, обмежений принтерами, не може читати прив'язки датчиків сховища",
   "A printer-scoped API key cannot sort storage conditions": "API-ключ, обмежений принтерами, не може сортувати умови сховища",

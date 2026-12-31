@@ -297,8 +297,8 @@ PrintCount = Annotated[int, Field(strict=True, ge=0)]
 class PartPrintParamsSource(BaseModel):
     from_: str = Field(alias="from")
     updated_at: str | None = None
-    #: The type of infill the source named by its number only; there is no word for it.
-    infill_number: int | None = None
+    #: The type of infill the source named by its number only: there is no word for it, and no answer has it.
+    infill_number: int | None = Field(default=None, exclude=True)
 
     @model_validator(mode="before")
     @classmethod
