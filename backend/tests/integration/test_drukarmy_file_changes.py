@@ -7,6 +7,7 @@ list and in the journal. The same tests run on PostgreSQL (``test_drukarmy_file_
 
 from __future__ import annotations
 
+import asyncio
 from itertools import combinations
 
 import httpx
@@ -25,6 +26,7 @@ from backend.app.models.project import ProjectEvent
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
 from backend.app.services import drukarmy_changes, drukarmy_unpack, finished_stock, line_config, part_images
+from backend.app.services.drukarmy_files import file_runtime
 from backend.app.services.line_composition import standard_per
 from backend.app.services.order_metrics import attribute, load_order_context
 from backend.tests.integration.test_drukarmy_calls import takes  # noqa: F401
@@ -66,9 +68,11 @@ class Window(Lists):
         return self.keeps(BUSH, qty=qty, at=4, **changes)
 
     async def door(self, out: dict, door: str = "", **choice) -> httpx.Response:
+        """The answer, once what a press loads is there: the tests' SQLite is one connection for everybody."""
         self.answered.clear()
         resp = await self.client.post(f"{API}/orders/{out['project_id']}/file-changes{door}", json=choice)
         self.answered.set()
+        await asyncio.wait_for(file_runtime.idle(), 20)
         return resp
 
     async def opens(self, out: dict) -> dict:
@@ -383,6 +387,28 @@ async def test_models_come_in_place_of_a_3mf(window):
     assert await window.figures(out) == (20, {})
 
 
+async def test_a_3mf_comes_in_place_of_the_models(window):
+    """The product is of the newest list, though nobody had read the 3MF when the models left."""
+    before = await window.of(window.lid(qty=4), window.body(qty=1), variant=SMALL)
+    out = await window.of(window.ready(["кришка"] * 6, ["корпус"]), request=7, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    assert await window.product() == {"кришка": 6, "корпус": 1} == await window.kit(out)
+    assert await window.kit(before) == {"кришка": 4, "корпус": 1}
+
+    window.lists(window.lid(qty=2), window.body(qty=1), request=7, variant=SMALL)  # the models are there again
+    await window.applies(out)
+    assert await window.product() == {"кришка": 2, "корпус": 1} == await window.kit(out)
+
+
+async def test_an_older_order_opens_a_3mf_the_newest_list_has_not(window):
+    """It gets the parts of its own 3MF, and the product stays as the newest list has it."""
+    out = await window.of(window.ready(["кришка"] * 6, ["корпус"]), variant=SMALL)
+    await window.of(window.lid(qty=4), window.body(qty=1), request=7, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    assert await window.kit(out) == {"кришка": 6, "корпус": 1}
+    assert await window.product() == {"кришка": 4, "корпус": 1}
+
+
 async def test_an_object_leaves_the_3mf_for_a_model(window):
     out = await window.of(window.ready(["кришка", "корпус"]))
     await drukarmy_unpack.runtime.pass_once()
@@ -402,6 +428,24 @@ async def test_a_part_taken_out_by_hand_stays_out(window):
     await window.renewed(out)
     await window.applies(out)
     assert await window.kit(out) == {"корпус": 1, "вісь": 1}
+
+
+@pytest.mark.parametrize("beside", [False, True])
+async def test_a_model_of_a_part_taken_out_by_hand(window, beside):
+    """It is said so and has no tick; its person ticks it, and has as many as PrintArmy asks for."""
+    out = await window.of(window.ready(["кришка", "корпус"]))
+    await drukarmy_unpack.runtime.pass_once()
+    await window.edits(out, кришка=0)
+    now = (window.lid(), window.ready(["кришка", "корпус"])) if beside else (window.lid(), window.body(qty=1))
+    window.lists(*now)
+    shown = await window.opens(out)
+    offered = {one["name"]: (one["ticked"], one["ours"]) for one in shown["changes"]}
+    assert offered == {LID: (False, 0)} | ({} if beside else {CASE: (True, None), SET: (True, None)})
+    if not beside:
+        await window.applies(out)
+        assert await window.kit(out) == {"корпус": 1}
+    await window.applies(out, LID)
+    assert await window.kit(out) == {"кришка": 1, "корпус": 1}
 
 
 async def test_a_part_deleted_here_is_not_made_again_by_its_parameters(window):

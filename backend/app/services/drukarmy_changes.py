@@ -230,6 +230,8 @@ class _Window:
 
     def ours(self, change: Change) -> int | None:
         """How many of the part the line takes by its person's own word; None – as the list has it."""
+        if self._taken_out(change) is not None:
+            return 0
         if change.kind != "count" or (about := self._about(change)) is None:
             return None
         has = self.kit.get(about, 0)
@@ -237,7 +239,19 @@ class _Window:
 
     def exact(self, ticked: Sequence[Change]) -> set[int]:
         """The parts whose count was ticked: it is the list's then, whatever it was here."""
-        return {about for one in ticked if one.kind == "count" and (about := self._about(one)) is not None}
+        about = [self._about(one) if one.kind == "count" else self._taken_out(one) for one in ticked]
+        return {part for part in about if part is not None}
+
+    def _taken_out(self, change: Change) -> int | None:
+        """The part an added model is here already, as an object of a ready 3MF, when its person took it out of the
+        line: by itself it does not come back."""
+        if change.kind != "added":
+            return None
+        gone = {one.file_id for one in self.found if one.kind == "removed"}
+        listed = [number for number, qty in self.order.files.items() if qty and number in self.known.rows]
+        models = {self.known.rows[number].part_id for number in listed if number not in gone}
+        out = {number for number, qty in self.asked.items() if qty and not self.kit.get(number)} - models
+        return self.known.object_called(change.file_id, change.made_as[1], _versions(self.order), out)
 
     def _about(self, change: Change) -> int | None:
         """The part a count is of; None – of several, or of none."""

@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from itertools import chain, count
 from typing import Any
 
-from sqlalchemy import delete, exists, null, select, update
+from sqlalchemy import delete, exists, func, null, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.db_dialect import insert_ignoring_conflicts
@@ -331,6 +331,20 @@ class Known:
                 out[number] = Inside([(*said, by) for said, by in zip(counts, by_model, strict=True)], told.same_as)
         return out
 
+    def object_called(
+        self, file_id: int | None, da_name: str, sets: Iterable[int], among: Collection[int]
+    ) -> int | None:
+        """Which of the parts ``among`` a model is that came into a list: an object of one of the ready 3MFs
+        ``sets``."""
+        held = {of.part_id for number in sets for of in self.objects.get(number, {}).values()}
+        parts = [self.parts[number] for number in sorted(held.intersection(among, self.parts))]
+        if _is_3mf(da_name) or not parts:
+            return None
+        if (row := self.rows.get(file_id)) is not None and (known := stands_for(row, self.parts)) is not None:
+            return known.id if known in parts else None
+        part = part_called(parts, [_key(_on_disk(*_split(da_name)))])
+        return part.id if part is not None else None
+
     def was(self, files: Iterable[Sequence[int]], versions: Mapping[int, str]) -> list[Was]:
         """The files of an order as it has them, for the list of today to be compared with."""
         out = []
@@ -494,6 +508,10 @@ class _Kit:
         self.behind: set[int] = set()
         #: What is not asked now, and still says how many of a part there are: by what was said of it last.
         self.stands: list[tuple[DrukArmyProductFile, DrukArmyProductFile | DrukArmyFilePart]] = []
+        #: Files this variant's list has no more, though the product has as many as was said of them last.
+        self.gone: set[int] = set()
+        #: 3MFs whose parts came into the product in place of the one it stood in its kit as.
+        self.opened: set[int] = set()
         self.typed: Stored = None  # a person's parameters for every part made here
         self.on_plates: set[str] | None = None  # what the product's other 3MFs hold
 
@@ -516,6 +534,10 @@ class _Kit:
     def _says(self, row: DrukArmyProductFile, of: DrukArmyProductFile | DrukArmyFilePart) -> bool:
         """This variant's list had it, and the product was told so."""
         return self.key in (of.counts or {}) and not (of is row and self._is_beside(row))
+
+    def _had(self) -> set[int]:
+        """The files this variant's lists have had."""
+        return {row.id for row in self.rows if self.key in (row.counts or {})}
 
     def _last(self, part_id: int) -> int | None:
         """How many of the part this variant's list had the last time; None – it had none."""
@@ -636,14 +658,15 @@ class _Kit:
         """The part's count in the product, where the list may say it. ``piece`` – whose name stands beside a word."""
         others = self._stood(part.id)
         total = min(asks + others, line_config.MAX_COUNT)
+        is_its = self.first or piece.row.id in self.opened
         if is_new:
-            if not self.theirs and (self.key or self.first):
+            if not self.theirs and (self.key or is_its):
                 await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
         elif self.theirs or (self.da.adopted and not self.key):
             self._compare(part, total, piece)
         elif self.key:
             await self._take_count(part, total, self._last(part.id), piece)
-        elif self.first and (_is_our_zero(part) or self._is_said(part, others) or await self._is_seeded(part)):
+        elif is_its and (_is_our_zero(part) or self._is_said(part, others) or await self._is_seeded(part)):
             await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
 
     def _gone_from(self, row: DrukArmyProductFile) -> list[DrukArmyFilePart]:
@@ -718,10 +741,8 @@ class _Kit:
         return part
 
     def _is_of(self, model: DrukArmyProductFile, part: ProductPart) -> None:
-        """The part was here before its model: what is printed of the model counts for it, and what DrukArmy said of
-        it until now was said of the 3MF it was an object of."""
-        sets = (row for row, of in self._told() if of is not row and of.part_id == part.id)
-        model.part_id, model.params = part.id, model.params or next((row.params for row in sets), None)
+        """The part was here before its model: what is printed of the model counts for it."""
+        model.part_id = part.id
         if (key := _key(model.library_name)) not in part_index(self.parts.values()):
             part.aliases = [*(part.aliases or [part.name_key]), key]
 
@@ -886,10 +907,10 @@ class _Kit:
 
     def _take_params(self, part: ProductPart, piece: _Piece) -> None:
         """The print parameters, until a person changes them."""
-        ours, last, theirs = own(part.print_params), own(piece.row.params), own(piece.params)
-        if not ours or ours in (last, theirs):
+        ours, last, theirs = own(part.print_params), self._said_of(part, piece), own(piece.params)
+        if not ours or ours == theirs or ours in last:
             part.print_params = piece.params
-        elif theirs != last:
+        elif theirs not in last:
             differ = sorted(name for name in ours.keys() | theirs.keys() if ours.get(name) != theirs.get(name))
             self._note(
                 "params_kept",
@@ -897,6 +918,17 @@ class _Kit:
                 ours={name: ours.get(name) for name in differ},
                 theirs={name: theirs.get(name) for name in differ},
             )
+
+    def _said_of(self, part: ProductPart, piece: _Piece) -> list[dict[str, Any]]:
+        """What DrukArmy said of the part's parameters last: with this file, or with what the part was until now –
+        the 3MF a model came out of, the files a 3MF came in place of."""
+        told = [(row, of) for row, of in self._told() if of.part_id == part.id and row is not piece.row]
+        if piece.whole:
+            sets = [(row, of) for row, of in told if of is not row] if piece.row.params is None else []
+            before = [row for row, of in sets if self.key in (of.counts or {})] or [row for row, _ in sets]
+        else:
+            before = [row for row, _ in told if row.id in self.gone] if piece.of.part_id is None else []
+        return [own(row.params) for row in before or [piece.row]]
 
     def _note(self, code: str, of: DrukArmyProductFile | _Piece, **more: Any) -> None:
         name = of.library_name if isinstance(of, DrukArmyProductFile) else of.name
@@ -919,16 +951,17 @@ class _ByList(_Kit):
         known = any(self.key in (row.counts or {}) for row in self.rows)
         among = files if among is None else among
         names = {(file.created_at, file.da_name) for file in among}
-        taken = {*part_index(self.parts.values()), *(_key(row.library_name) for row in self.rows)}
+        called, taken = set(part_index(self.parts.values())), {_key(row.library_name) for row in self.rows}
         found = []
         for file in files:
             row = self._row_of(file, among, names)
             part = None
             is_model = file.printable and not _is_3mf(file.da_name)  # a set is known by its objects
             if is_model and (row is None or stands_for(row, self.parts) is None):
-                part = self._part_of_model(file.da_name)
+                here = {one.part_id for other in among if (one := self._row_of(other, among, names)) is not None}
+                part = self._part_of_model(file.da_name, here)
             if row is None:
-                name = self._library_name(file.da_name, taken - (known_by(part) if part else set()))
+                name = self._library_name(file.da_name, taken | (called - (known_by(part) if part else set())))
                 taken.add(_key(name))
                 row = DrukArmyProductFile(da_product_id=self.da.id, da_created_at=file.created_at, library_name=name)
                 self.db.add(row)
@@ -974,18 +1007,21 @@ class _ByList(_Kit):
             stem, lead, lambda made: _key(made) not in taken, lambda text, number: _on_disk(text, f"{number}{tail}")
         )
 
-    def _part_of_model(self, da_name: str) -> ProductPart | None:
+    def _part_of_model(self, da_name: str, here: Collection[int | None]) -> ProductPart | None:
         """The part this very file is of already: an object of a ready 3MF this variant's list has or had – the
         curator gives its model as well, or in its place – or the one a person made of it, under its name or the one
-        the file has when it is saved from DrukArmy's site. A part answers to one file, and of several that fit none
-        is guessed."""
-        key = _key(_on_disk(*_split(da_name)))
+        the file has when it is saved from DrukArmy's site. A part answers to one file of a list (``here`` – the parts
+        that the models of this one are), a person's to one of all the product's; of several that fit none is
+        guessed."""
+        held = {of.part_id for row, of in self._told() if of is not row and self.key in (of.counts or {})}
         answered = {row.part_id for row in self.rows}
-        free = [part for part in self.parts.values() if part.kind == "printed" and part.id not in answered]
-        if not self.da.adopted:
-            held = {of.part_id for row, of in self._told() if of is not row and self.key in (of.counts or {})}
-            free = [part for part in free if part.id in held]
-        return part_called(free, [key])
+        free = [
+            part
+            for part in self.parts.values()
+            if part.kind == "printed"
+            and (part.id not in here if part.id in held else self.da.adopted and part.id not in answered)
+        ]
+        return part_called(free, [_key(_on_disk(*_split(da_name)))])
 
     async def _read_contents(self, listed: list[tuple[DrukArmyProductFile, SpecFile]]) -> None:
         """Which version of each ready 3MF the order is made of – the copy its taker has, else the newest – and
@@ -1014,6 +1050,8 @@ class _ByList(_Kit):
                 if self._is_behind(row, version):
                     self.behind.add(number)
                 if stands is not None:  # an order still has it: ``open_up`` takes it away there
+                    if dict(self._kit([stands])).get(stands):
+                        self.opened.add(number)
                     await self._write(stands, _options(stands), {}, general=0)
             self.versions[number] = {"at": version, "is": became}
 
@@ -1056,6 +1094,7 @@ class _Build(_ByList):
             self.notes.append({"code": "files_closed"})
         else:
             await self._read_contents(listed)
+            self.gone = self._had() - {row.id for row, _ in listed}
             asked = [_Asked(row, file.qty, file.params, in_language(file.title, self.lang)) for row, file in listed]
             self.stands = [(row, of) for row, of in self._told() if row.id in self.behind]
             await self._take_parts(self._pieces(asked))
@@ -1332,14 +1371,20 @@ class _Opening(_Kit):
             self.first = sum(stood.values()) > 0
             if self.group is None:
                 self.theirs = self.da.adopted and not self.first
-            asked = [_Asked(other, qty, other.params) for other in self.rows if (qty := (other.counts or {}).get(key))]
+            self.gone = await self._gone_for(row)
+            there = [other for other in self.rows if other.id not in self.gone]
+            asked = [_Asked(other, qty, other.params) for other in there if (qty := (other.counts or {}).get(key))]
             asked.sort(key=lambda entry: entry.row is row)  # what the others make stands
             if older:
                 await self._make_sure(asked, row)
                 continue
             self.behind = set()
-            self.stands = [(other, of) for other, of in self._told() if other is not row and self._says(other, of)]
+            said = [(other, of) for other, of in self._told() if other is not row and self._says(other, of)]
+            self.stands = [(other, of) for other, of in said if other.id not in self.gone]
             await self._take_parts([piece for piece in self._pieces(asked) if piece.row is row])
+            for other, of in said:
+                if other.id in self.gone:
+                    self._leave(of)
             gone = self._gone_from(row)
             for of in gone:
                 if of.counts[key]:
@@ -1353,6 +1398,21 @@ class _Opening(_Kit):
         objects = self.objects[row.id]
         parts = {one.key: objects[one.key].part_id for one in held if objects[one.key].part_id in self.parts}
         return OpenedUp(self.product_id, None if became or stands is None else stands.id, became, parts, notes=notes)
+
+    async def _gone_for(self, row: DrukArmyProductFile) -> set[int]:
+        """Files that left this variant's list while nobody knew that ``row`` holds the same. The newest order says
+        what the list has, when it is made of ``row``."""
+        newest = await self.db.scalar(
+            select(DrukArmyTake.files)
+            .outerjoin(DrukArmyVariant, DrukArmyVariant.id == DrukArmyTake.da_variant_id)
+            .where(DrukArmyTake.da_product_id == self.da.id, func.coalesce(DrukArmyVariant.set_key, "") == self.key)
+            .order_by(DrukArmyTake.id.desc())
+            .limit(1)
+        )
+        there = {number for number, qty in newest or () if qty}
+        if row.id not in there:
+            there = {other.id for other in self.rows if (other.counts or {}).get(self.key)}
+        return self._had() - there - {row.id}
 
     async def _make_sure(self, asked: Sequence[_Asked], row: DrukArmyProductFile) -> None:
         """The product is of a newer version: what this one holds only has to be a part of it, in no kit."""
@@ -1446,6 +1506,7 @@ class _Following(_ByList):
         still = {n for n, qty in files.items() if qty}
         still |= {row.id for row, file in zip(self.rows, there, strict=True) if file is not None and row not in left}
         self.stands = [(row, of) for row, of in self._told() if row.id in still]
+        self.gone = self._had() - still
 
         await self._take_parts(changed)
         await self._let_go(gone)

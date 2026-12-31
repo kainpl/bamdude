@@ -232,6 +232,34 @@ async def test_models_in_place_of_the_set_are_its_parts(sets):
     assert codes(built) == ["file_new", "file_new", "file_left"]
 
 
+async def test_each_variant_gives_models_in_place_of_its_own_set(sets):
+    """Two 3MFs of one body for two variants share its parts; so do the models that come in their place."""
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    await sets.take(file("Більший.3mf", at=1), variant=BIG)
+    await sets.loaded("Більший.3mf", кришка=8, корпус=1)
+    small = await sets.take(file("кришка.stl", 4, at=2), file("корпус.stl", at=3), variant=SMALL)
+    big = await sets.take(file("кришка.stl", 8, at=4), file("корпус.stl", at=5), variant=BIG)
+    assert await sets.standard(small) == await sets.kit(small) == {"кришка": 4, "корпус": 1}
+    assert await sets.standard(big) == await sets.kit(big) == {"кришка": 8, "корпус": 1}
+    # Two files, so two names in the library; what is printed of either is of the part.
+    names = [row.library_name.lower() for row in await sets.files() if row.da_name == "кришка.stl"]
+    assert len(names) == len(set(names)) == 2
+    assert set(names) <= set((await sets.part(big, "кришка")).aliases)
+
+
+async def test_a_model_uploaded_anew_after_a_set_is_the_part_still(sets):
+    """The file that was the part before has left the list, so it stands in nobody's way."""
+    lid, body = file("кришка.stl", 4, at=1), file("корпус.stl", at=2)
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    await sets.take(lid, body, variant=SMALL)
+    await sets.take(file("Новий.3mf", at=3), variant=SMALL)
+    await sets.loaded("Новий.3mf", кришка=4, корпус=1)
+    built = await sets.take(file("кришка.stl", 4, at=4), file("корпус.stl", at=5), variant=SMALL)
+    assert await sets.standard(built) == await sets.kit(built) == {"кришка": 4, "корпус": 1}
+
+
 async def test_an_object_named_as_the_models_file(sets):
     """Bambu Studio names an object by the file it was made of: the model keeps its own name."""
     await sets.take(file(SET), variant=SMALL)
@@ -299,6 +327,36 @@ async def test_the_sets_parameters_are_no_persons(sets):
     built = await sets.take(file("кришка.stl", 4, at=1, layer_height=0.1), file("корпус.stl", at=2), variant=SMALL)
     assert own((await sets.part(built, "кришка")).print_params)["layer_height"] == 0.1
     assert "params_kept" not in codes(built)
+
+
+@pytest.mark.parametrize("known", [False, True])
+async def test_a_set_in_place_of_another_brings_its_parameters(sets, db_session, known):
+    """What the first 3MF said was PrintArmy's word too. What a person typed since stays, and is told."""
+    await sets.take(file(SET, layer_height=0.2), variant=SMALL)
+    first = await sets.loaded(кришка=4, корпус=1)
+    lid = await db_session.get(ProductPart, first.parts["кришка"])
+    lid.print_params = by_person(lid.print_params, PartPrintParamsIn(layer_height=0.28))
+    await db_session.commit()
+    listed = file("Новий.3mf", at=1, layer_height=0.1)
+    if known:  # another order had it, so its parts are there with the take
+        await sets.take(listed, variant=BIG)
+        await sets.read("Новий.3mf", кришка=4, корпус=1)
+        built = await sets.take(listed, variant=SMALL)
+        notes = built.notes
+    else:
+        built = await sets.take(listed, variant=SMALL)
+        opened = await sets.loaded("Новий.3mf", кришка=4, корпус=1)
+        notes = opened.notes[built.da_variant.set_key]
+        assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+    heights = {key: own((await sets.part(built, key)).print_params)["layer_height"] for key in ("кришка", "корпус")}
+    assert heights == {"кришка": 0.28, "корпус": 0.1}
+    (kept,) = [note for note in notes if note["code"] == "params_kept"]
+    assert (kept["ours"]["layer_height"], kept["theirs"]["layer_height"]) == (0.28, 0.1)
+
+    models = file("кришка.stl", 4, at=2, layer_height=0.3), file("корпус.stl", at=3, layer_height=0.3)
+    built = await sets.take(*models, variant=SMALL)
+    heights = {key: own((await sets.part(built, key)).print_params)["layer_height"] for key in ("кришка", "корпус")}
+    assert heights == {"кришка": 0.28, "корпус": 0.3}
 
 
 async def test_two_sets_of_the_same_and_two_different(sets):
@@ -516,11 +574,12 @@ async def test_opened_twice_is_opened_once(sets):
     assert (await sets.row()).contents == {V1: [["кришка", "кришка", 4], ["корпус", "корпус", 1]]}
 
 
-async def test_a_take_between_the_load_and_the_opening(sets):
+@pytest.mark.parametrize("variant", [SMALL, None])
+async def test_a_take_between_the_load_and_the_opening(sets, variant):
     """The contents are known, and an order still has the placeholder: the next one is made of the parts."""
-    await sets.take(file(SET), variant=SMALL)
+    await sets.take(file(SET), variant=variant)
     await sets.read(кришка=4, корпус=1)
-    built = await sets.take(file(SET), variant=SMALL)
+    built = await sets.take(file(SET), variant=variant)
     assert says(built) == {"at": V1, "is": "parts"}
     assert await sets.kit(built) == await sets.standard(built) == {"кришка": 4, "корпус": 1}
     opened = await sets.open()
