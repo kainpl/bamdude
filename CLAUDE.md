@@ -351,7 +351,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **Commits** Conventional (`feat`, `fix`, `docs`, `test`, `refactor`, `chore`).
 - **Branches** `feature/`, `fix/`, `docs/`, `refactor/`, `test/`.
 - **PRs** target `dev`, not `main`.
-- **CHANGELOG** user-facing only — no `temp/*` or audit MD refs.
+- **CHANGELOG** user-facing only — no `temp/*` or audit MD refs. An outside PR's author is named in it (*Branching & Release*).
 
 ## Branching & Release
 
@@ -361,6 +361,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 - **The CI gate is the run on `dev`, never the one on `main`:** a FF to `main` is the same SHA, so `check-duplicate` skips every job there and reports ✓ having tested nothing. Order: push `dev` → `gh run watch --exit-status` → FF `main` → tag.
 - **Naming:** tag `v<version>`; release title `BamDude v<version>` plus ` (pre-release)` for prereleases, no subtitles. Drift check (must print nothing): `gh release list --limit 100 --json tagName,name,isPrerelease --jq '.[] | select(.name != ("BamDude " + .tagName + (if .isPrerelease then " (pre-release)" else "" end)))'`. Fix a title with `gh release edit <tag> --title`, never by re-releasing.
 - **Tags are immutable** — never force-push; ship `X.Y.ZbN+1` or `X.Y.Z.1`.
+- **The author of an outside PR is thanked twice, by name and for what they brought.** At the merge: its CHANGELOG bullet ends with `Thanks to @login for [PR #N](https://github.com/kainpl/bamdude/pull/N).` (a PR with nothing a user would notice gets a line under the version's heading instead), and once the merge is pushed the PR gets a reply. At the release: the GitHub notes carry a thanks paragraph right above *Downloads* that names every author since the last stable, their PRs and what each one brought. The list comes from GitHub, never from the CHANGELOG text: `gh pr list --state merged --limit 200 --search "merged:>=<last stable's publishedAt> -author:kainpl -author:app/dependabot"`, plus PRs closed unmerged whose code was taken.
 
 ## Adding Features
 

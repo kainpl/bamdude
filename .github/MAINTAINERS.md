@@ -63,9 +63,12 @@ python -m pytest backend/tests/ -n 4 --timeout=300 --timeout-method=thread
 3. On the target branch afterwards: `cd frontend && npm run build`, commit the
    bundle (`build: bundle after #N`). Contributors don't ship `static/`.
 4. CHANGELOG: polish the contributor's bullet under `[Unreleased]` and append
-   `Contributed by @handle in #N`. Real contributors are credited with a bare
+   `Thanks to @handle for [PR #N](https://github.com/kainpl/bamdude/pull/N).`
+   A PR with nothing a user would notice gets that line under the version's
+   heading instead of a bullet. Real contributors are credited with a bare
    `@handle`; anything else that starts with `@` is backticked.
-5. Say thanks in the PR.
+5. Once the merge is pushed, say thanks in the PR: which branch it is in, that
+   it ships with the next release, and what was changed on top.
 
 ## Releasing
 
@@ -90,7 +93,16 @@ operations.
    `main`, where Check Duplicate skips every job and reports green in ten
    seconds having tested nothing.
 4. Stable: fast-forward `main` to `dev`, push. Beta: stay on `dev`.
-5. Tag and release:
+5. Tag and release. The notes thank every outside author since the last stable
+   by name, with their PRs and what each one brought, in a paragraph right
+   above *Downloads*. Take the list from GitHub, not from the CHANGELOG text,
+   and add the PRs closed unmerged whose code was taken:
+   ```bash
+   SINCE=$(gh release view vPREVIOUS --json publishedAt --jq .publishedAt)
+   gh pr list --state merged --limit 200 --json number,title,author \
+     --search "merged:>=$SINCE -author:kainpl -author:app/dependabot"
+   ```
+   Then:
    ```bash
    git tag vX.Y.Z && git push origin vX.Y.Z
    gh release create vX.Y.Z --title "BamDude vX.Y.Z" --notes-file <notes>

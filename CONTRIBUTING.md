@@ -533,8 +533,9 @@ response in days, not hours.
 - PRs are merged with a **merge commit**, so your commits and your authorship
   stay exactly as you pushed them.
 - After the merge the maintainer rebuilds `static/`, polishes the CHANGELOG
-  wording and appends the credit — `Contributed by @you in #N` — which also lands
-  in the GitHub release notes.
+  wording, appends the credit — `Thanks to @you for PR #N` with a link — and
+  answers on your PR.
+- The GitHub release notes thank you by name and say what your PR brought.
 - Your change ships in the next beta (`vX.Y.ZbN`, tagged from `dev`) and then in
   the next stable (`vX.Y.Z`, tagged from `main`).
 
