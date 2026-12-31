@@ -127,7 +127,7 @@ jobs gate the merge. The same commands, locally:
 | Backend Tests (unit) | `python -m pytest backend/tests/unit -n 4 --timeout=60 --timeout-method=thread` (from the repo root) |
 | Backend Tests (integration and other) | `python -m pytest backend/tests/ --ignore=backend/tests/unit -n 4 --timeout=60 --timeout-method=thread` (see [Testing](#testing)) |
 | PostgreSQL Scenarios | `TEST_POSTGRES_URL=postgresql://… pytest backend/tests/integration/test_postgres_scenarios.py -n 4 --dist loadgroup --timeout=300 --timeout-method=thread`, then `pytest backend/tests/integration/test_db_health_postgres.py backend/tests/integration/test_postgres_compose.py --timeout=300 --timeout-method=thread` (see [Testing](#testing)) |
-| Backend Security | `pip-audit -r requirements.lock --no-deps --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-3219 --ignore-vuln PYSEC-2025-183` (what ships, not your venv; the ignores are the advisories CI accepts, with reasons in `ci.yml`) |
+| Backend Security | `pip-audit -r requirements.lock --no-deps --ignore-vuln PYSEC-2025-183 --ignore-vuln CVE-2026-137940` (what ships, not your venv; the ignores are the advisories CI accepts, with reasons in `ci.yml`) |
 | Frontend Lint | `cd frontend && npm run lint && npm run i18n:check && npm run check:knip` |
 | Frontend Type Check | `cd frontend && npm run typecheck` |
 | Frontend Tests | `cd frontend && npm run test:run`, and `cd integrations/mcp-adapter && npm ci --ignore-scripts && npm test` |

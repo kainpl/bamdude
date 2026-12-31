@@ -168,12 +168,6 @@ jobs:
       - name: Run pip-audit
         id: pip-audit
         run: |
-          # CVE-2026-4539: low-severity ReDoS in Pygments AdlLexer (indirect dep via pytest/rich).
-          # No fix available yet. Remove --ignore-vuln once Pygments releases a patched version.
-          # CVE-2026-3219: medium-severity (CVSS 4.6) in pip itself — local-only archive-type
-          # confusion attack (tar+ZIP concat). BamDude doesn't invoke pip at runtime, so the
-          # blast radius is the image-build environment. pip upstream hasn't shipped a fixed
-          # release yet — remove --ignore-vuln once they do.
           # PYSEC-2025-183 (CVE-2025-45768): "weak encryption" in pyjwt — DISPUTED by the
           # maintainer because HS-* key length is the embedding app's responsibility, not
           # pyjwt's. RFC 7518 §3.2 mandates a 256-bit floor for HS256; we enforce it in
@@ -187,8 +181,8 @@ jobs:
           # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): a crash in Pillow's ImageMath on an integer
           # division of INT32_MIN by -1. BamDude never calls ImageMath, and no Pillow release
           # carries the fix yet (13.0.0 is the newest) — remove --ignore-vuln once one does.
-          pip-audit --desc on --format json --output pip-audit-results.json --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-3219 --ignore-vuln PYSEC-2025-183 --ignore-vuln CVE-2026-137940 || echo "vulnerabilities_found=true" >> $GITHUB_OUTPUT
-          pip-audit --desc on --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-3219 --ignore-vuln PYSEC-2025-183 --ignore-vuln CVE-2026-137940 || true
+          pip-audit --desc on --format json --output pip-audit-results.json --ignore-vuln PYSEC-2025-183 --ignore-vuln CVE-2026-137940 || echo "vulnerabilities_found=true" >> $GITHUB_OUTPUT
+          pip-audit --desc on --ignore-vuln PYSEC-2025-183 --ignore-vuln CVE-2026-137940 || true
 
       - name: Upload audit results
         if: always()

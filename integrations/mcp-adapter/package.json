@@ -22,6 +22,9 @@
     "selfsigned": "5.5.0"
   },
   "overrides": {
-    "tmp": "^0.2.6"
+    "tmp": "^0.2.6",
+    "@anthropic-ai/mcpb": {
+      "zod": "^4.6.6"
+    }
   }
 }
