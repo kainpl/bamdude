@@ -617,7 +617,7 @@ class _Kit:
             if part is None:
                 part = await self._make_part(piece)
                 made.add(part.id)
-                if self.theirs:
+                if self.theirs and piece.row.id not in self.opened:
                     self._note("part_new_zero", piece, theirs=piece.qty)
                 elif self.da.adopted and self.standing:
                     self._note("part_new", piece)
@@ -658,15 +658,17 @@ class _Kit:
         """The part's count in the product, where the list may say it. ``piece`` – whose name stands beside a word."""
         others = self._stood(part.id)
         total = min(asks + others, line_config.MAX_COUNT)
-        is_its = self.first or piece.row.id in self.opened
+        opened = piece.row.id in self.opened
         if is_new:
-            if not self.theirs and (self.key or is_its):
+            if opened or (not self.theirs and (self.key or self.first)):
                 await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
         elif self.theirs or (self.da.adopted and not self.key):
             self._compare(part, total, piece)
         elif self.key:
             await self._take_count(part, total, self._last(part.id), piece)
-        elif is_its and (_is_our_zero(part) or self._is_said(part, others) or await self._is_seeded(part)):
+        elif (opened or self.first) and (
+            _is_our_zero(part) or self._is_said(part, others) or await self._is_seeded(part)
+        ):
             await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
 
     def _gone_from(self, row: DrukArmyProductFile) -> list[DrukArmyFilePart]:
@@ -833,9 +835,9 @@ class _Kit:
 
     async def _take_count(self, part: ProductPart, total: int, last: int | None, piece: _Piece) -> None:
         """A part the product already has, in this variant's list. ``last`` – what the list said the
-        last time; None – this variant did not have it."""
+        last time; None – this variant did not have it, and 0 is no more of it: another file answered."""
         bound = part.bound.get(self.group.id, frozenset())  # none – a person put it in every variant
-        joins = last is None and bound and self.option not in bound
+        joins = not last and bound and self.option not in bound
         if _is_our_zero(part) or await self._is_seeded(part):
             await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
         elif (
@@ -920,14 +922,14 @@ class _Kit:
             )
 
     def _said_of(self, part: ProductPart, piece: _Piece) -> list[dict[str, Any]]:
-        """What DrukArmy said of the part's parameters last: with this file, or with what the part was until now –
-        the 3MF a model came out of, the files a 3MF came in place of."""
+        """What DrukArmy said of the part's parameters last: with this file, when the list counted the part by it
+        until now; else with what the part was – files that have left the list, a 3MF a model came beside."""
+        if (piece.of.counts or {}).get(self.key):
+            return [own(piece.row.params)]
         told = [(row, of) for row, of in self._told() if of.part_id == part.id and row is not piece.row]
-        if piece.whole:
-            sets = [(row, of) for row, of in told if of is not row] if piece.row.params is None else []
-            before = [row for row, of in sets if self.key in (of.counts or {})] or [row for row, _ in sets]
-        else:
-            before = [row for row, _ in told if row.id in self.gone] if piece.of.part_id is None else []
+        sets = [(row, of) for row, of in told if of is not row] if piece.whole else []
+        before = [row for row, of in sets if self.key in (of.counts or {})] or [row for row, _ in sets]
+        before += [row for row, _ in told if row.id in self.gone]
         return [own(row.params) for row in before or [piece.row]]
 
     def _note(self, code: str, of: DrukArmyProductFile | _Piece, **more: Any) -> None:
@@ -1371,11 +1373,15 @@ class _Opening(_Kit):
             self.first = sum(stood.values()) > 0
             if self.group is None:
                 self.theirs = self.da.adopted and not self.first
-            self.gone = await self._gone_for(row)
+            newest = await self._newest_list()
+            has_left = newest is not None and row.id not in newest  # what the product is made of is another file
+            if newest is None or has_left:
+                newest = {other.id for other in self.rows if (other.counts or {}).get(key)}
+            self.gone = self._had() - newest
             there = [other for other in self.rows if other.id not in self.gone]
             asked = [_Asked(other, qty, other.params) for other in there if (qty := (other.counts or {}).get(key))]
             asked.sort(key=lambda entry: entry.row is row)  # what the others make stands
-            if older:
+            if older or has_left:
                 await self._make_sure(asked, row)
                 continue
             self.behind = set()
@@ -1399,9 +1405,9 @@ class _Opening(_Kit):
         parts = {one.key: objects[one.key].part_id for one in held if objects[one.key].part_id in self.parts}
         return OpenedUp(self.product_id, None if became or stands is None else stands.id, became, parts, notes=notes)
 
-    async def _gone_for(self, row: DrukArmyProductFile) -> set[int]:
-        """Files that left this variant's list while nobody knew that ``row`` holds the same. The newest order says
-        what the list has, when it is made of ``row``."""
+    async def _newest_list(self) -> set[int] | None:
+        """The files of this variant's newest order: a file may have left the list while nobody knew that a 3MF
+        holds the same. None – no order says."""
         newest = await self.db.scalar(
             select(DrukArmyTake.files)
             .outerjoin(DrukArmyVariant, DrukArmyVariant.id == DrukArmyTake.da_variant_id)
@@ -1409,10 +1415,7 @@ class _Opening(_Kit):
             .order_by(DrukArmyTake.id.desc())
             .limit(1)
         )
-        there = {number for number, qty in newest or () if qty}
-        if row.id not in there:
-            there = {other.id for other in self.rows if (other.counts or {}).get(self.key)}
-        return self._had() - there - {row.id}
+        return {number for number, qty in newest or () if qty} or None
 
     async def _make_sure(self, asked: Sequence[_Asked], row: DrukArmyProductFile) -> None:
         """The product is of a newer version: what this one holds only has to be a part of it, in no kit."""

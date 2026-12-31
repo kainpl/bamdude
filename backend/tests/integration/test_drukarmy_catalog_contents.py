@@ -359,6 +359,55 @@ async def test_a_set_in_place_of_another_brings_its_parameters(sets, db_session,
     assert heights == {"кришка": 0.28, "корпус": 0.3}
 
 
+def models(height: float, at: int = 1) -> tuple:
+    return file("кришка.stl", 4, at=at, layer_height=height), file("корпус.stl", at=at + 1, layer_height=height)
+
+
+def a_set(height: float, name: str = SET, at: int = 9) -> tuple:
+    return (file(name, at=at, layer_height=height),)
+
+
+@pytest.mark.parametrize(
+    "lists",
+    [
+        (a_set(0.1), models(0.2), models(0.3, at=5)),  # the models uploaded anew
+        (models(0.2), a_set(0.1), models(0.2)),  # the very same files are back
+        (a_set(0.2), a_set(0.1, "Новий.3mf", at=8), a_set(0.2)),
+        (models(0.2) + a_set(0.1), a_set(0.1)),  # a model beside the 3MF leaves the list
+        (a_set(0.2), a_set(0.1), models(0.3), a_set(0.1)),  # a word of the same file, then another
+    ],
+)
+async def test_a_part_is_printed_as_its_file_of_now_says(sets, lists):
+    """Whatever file the part was before. Nobody typed anything, so nobody is told that something was kept."""
+    for listed in lists:
+        built = await sets.take(*listed, variant=SMALL)
+        for name in (entry["stl_filename"] for entry in listed if entry["stl_filename"].endswith(".3mf")):
+            await sets.loaded(name, кришка=4, корпус=1)
+        again = await sets.take(*listed, variant=SMALL)
+        assert "params_kept" not in codes(built) + codes(again)
+        kit = await sets.standard(again)
+        assert sorted(kit.values()) == [1, 4]
+        for key in kit:
+            said = own((await sets.part(again, key)).print_params)["layer_height"]
+            assert said == listed[0]["layer_height"], (key, listed)
+
+
+async def test_a_part_this_variant_has_had_by_its_model_alone(sets):
+    """The 3MF's own part stood in the other variant only: that this list counted it by the model is no count of
+    it, so the next 3MF brings it into this variant."""
+    await sets.take(file(SET), variant=BIG)
+    await sets.loaded(SET, корпус=2, вісь=1)
+    await sets.take(file("корпус.stl", 2, at=1), variant=SMALL)
+    await sets.take(file("корпус.stl", 2, at=1), file(SET), variant=SMALL)
+    await sets.take(file("Новий.3mf", at=8), variant=SMALL)
+    await sets.read("Новий.3mf", корпус=6, шайба=1)
+    built = await sets.take(file("Новий.3mf", at=8), variant=SMALL)
+    assert "count_kept" not in codes(built)
+    assert (await sets.standard(built))["корпус"] == 6
+    big = await sets.take(file(SET), variant=BIG)
+    assert await sets.standard(big) == {"корпус": 2, "вісь": 1}
+
+
 async def test_two_sets_of_the_same_and_two_different(sets):
     mini = "набір mini.3mf"
     built = await sets.take(file(SET), file(mini, at=1), variant=SMALL)
@@ -584,6 +633,18 @@ async def test_a_take_between_the_load_and_the_opening(sets, variant):
     assert await sets.kit(built) == await sets.standard(built) == {"кришка": 4, "корпус": 1}
     opened = await sets.open()
     assert opened.placeholder_id == (await sets.part(built, KEY)).id
+    assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+
+
+async def test_a_persons_product_without_parts(sets, db_session):
+    """There was nothing to compare with, so its first kit is the list's, whoever opens the file."""
+    await handmade(db_session)
+    await sets.take(file(SET))
+    await sets.read(кришка=4, корпус=1)
+    built = await sets.take(file(SET))
+    assert "part_new_zero" not in codes(built)
+    assert await sets.kit(built) == await sets.standard(built) == {"кришка": 4, "корпус": 1}
+    await sets.open()
     assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
 
 

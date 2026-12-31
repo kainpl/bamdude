@@ -409,6 +409,17 @@ async def test_an_older_order_opens_a_3mf_the_newest_list_has_not(window):
     assert await window.product() == {"кришка": 4, "корпус": 1}
 
 
+async def test_two_orders_with_a_3mf_of_their_own_each(window):
+    """The curator gave another 3MF before the first one had loaded: the product is of the newest alone."""
+    first = window.ready(["кришка"] * 4, ["корпус"])
+    one = await window.of(first, variant=SMALL)
+    other = project(window.folder / "other.3mf", [["кришка"] * 6, ["корпус"]]).read_bytes()
+    two = await window.of(window.keeps("інший.3mf", other, at=6), request=7, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    assert await window.kit(one) == {"кришка": 4, "корпус": 1}
+    assert await window.kit(two) == {"кришка": 6, "корпус": 1} == await window.product()
+
+
 async def test_an_object_leaves_the_3mf_for_a_model(window):
     out = await window.of(window.ready(["кришка", "корпус"]))
     await drukarmy_unpack.runtime.pass_once()
