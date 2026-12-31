@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +24,7 @@ import { Select } from '../Select';
 import { WorkshopDialog } from '../workshop/WorkshopDialog';
 import { WorkshopField, WorkshopFormGrid } from '../workshop/WorkshopFormGrid';
 import { PartImageSection } from './PartImageSection';
+import { useParamLabel } from './detail/paramWords';
 import { bindingByGroup } from './partBinding';
 import {
   draftFromChoice,
@@ -33,6 +35,8 @@ import {
   type PartImageRequest,
 } from './partImageDraft';
 import { compositionMutationKey, invalidateComposition } from './partMutations';
+import { PrintParamsFields } from './PrintParamsFields';
+import { BOUNDS, draftOf, isWhole, paramFieldId, paramsBody, sameAlready, saysNothing, wrongField } from './printParamsDraft';
 
 const FIELD_CLASS =
   'w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none';
@@ -125,6 +129,9 @@ interface ProductPartDialogProps {
  * general one, its placeholder. They belong to ONE group: a count typed in a group puts the fields of
  * the others away. The map is sent whole as `variant_option_counts`, on an edit only when it moved.
  *
+ * How a printed part is printed is a section of its own (spec drukarmy-files §1): it is sent whole, only when it
+ * moved, with the other parts ticked to take the same.
+ *
  * The kind is chosen at creation only (K2): the server has no `kind` on a PATCH.
  * «Not counted» belongs to a printed part with nothing per unit (K4); a count typed on a
  * marked part takes the mark off in the same request.
@@ -163,6 +170,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     url: useId(),
     remarks: useId(),
     photo: useId(),
+    params: useId(),
   };
   // The cursor starts in the name (C01). The Modal focuses its panel in its own (child)
   // effect; this one runs after it.
@@ -182,6 +190,10 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
   const [url, setUrl] = useState(base?.sourcing_url ?? '');
   const [remarks, setRemarks] = useState(base?.remarks ?? '');
   const [aliases, setAliases] = useState<string[]>(baseAliases);
+  const [params, setParams] = useState(() => draftOf(base?.print_params));
+  const [sameFor, setSameFor] = useState<number[]>([]);
+  const [paramsOpen, setParamsOpen] = useState(false);
+  const paramLabel = useParamLabel();
   const [aliasDraft, setAliasDraft] = useState('');
   const [aliasNote, setAliasNote] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -223,6 +235,12 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
   const variantGone = goneOptions.length > 0;
   // What is sent: the ticked options the product has, in its groups' order.
   const boundIds = [...bindingByGroup(groups, bound).values()].flat();
+
+  // The other printed parts, and those of them that take this one's parameters: one that has them already is not sent.
+  const otherPrinted = product.parts.filter((p) => p.kind === 'printed' && !p.ignored && p.id !== base?.id);
+  const sameIds = saysNothing(params)
+    ? []
+    : otherPrinted.filter((p) => sameFor.includes(p.id) && !sameAlready(params, p.print_params)).map((p) => p.id);
 
   // A part out of the kit has no counts of its own; a count being retyped keeps the fields.
   const takesOwnCounts = qtyNumber !== 0;
@@ -273,6 +291,8 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     setUrl(saved.sourcing_url ?? '');
     setRemarks(saved.remarks ?? '');
     setAliases(ownAliases(saved));
+    setParams(draftOf(saved.print_params));
+    setSameFor([]);
     // the answer is the newest word on the picture too (D15); an untouched draft follows it (D16)
     setFacts(factsOf(saved));
     if (!touched.current) setImageDraft(draftFromChoice(saved.image_choice));
@@ -316,6 +336,11 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
 
   /** What «Save part» sends for the part itself; `null` when an edit changed nothing (C07). */
   function fieldsBody(tokens: string[], optionIds: number[], own: Record<number, number>, unitPrice: number | null) {
+    const printParams = printed ? paramsBody(params, base?.print_params) : undefined;
+    const howPrinted = {
+      ...(printParams ? { print_params: printParams } : {}),
+      ...(printed && sameIds.length > 0 ? { same_params_for: sameIds } : {}),
+    };
     if (!base) {
       const ownCounts = Object.keys(own).length > 0 ? { variant_option_counts: own } : {};
       return printed
@@ -328,6 +353,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
             aliases: tokens,
             variant_option_ids: optionIds,
             ...ownCounts,
+            ...howPrinted,
           }
         : {
             kind,
@@ -342,7 +368,7 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     }
     // An edit sends what differs from the session's base (C07); the aliases only if the list moved,
     // the binding only if the SET moved.
-    const data: ProductPartUpdate = {};
+    const data: ProductPartUpdate = { ...howPrinted };
     if (name.trim() !== base.name) data.name = name.trim();
     if (qtyNumber !== base.qty_per_unit) data.qty_per_unit = qtyNumber;
     if (!sameSet(optionIds, base.variant_option_ids)) data.variant_option_ids = optionIds;
@@ -379,6 +405,13 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
     if (!printed && price.trim() !== '') {
       unitPrice = Number(price);
       if (!Number.isFinite(unitPrice) || unitPrice < 0) return refuse(t('products.partDialog.priceInvalid'), ids.price);
+    }
+    const wrong = printed && paramsBody(params, base?.print_params) ? wrongField(params) : null;
+    if (wrong) {
+      const [min, max] = BOUNDS[wrong];
+      flushSync(() => setParamsOpen(true)); // the field to correct may stand in the closed section
+      const key = isWhole(wrong) ? 'products.partDialog.params.invalidWhole' : 'products.partDialog.params.invalid';
+      return refuse(t(key, { name: paramLabel(wrong), min, max }), paramFieldId(ids.params, wrong));
     }
     // Text left in the alias field becomes a token, not lost (C06); a duplicate stops here.
     let tokens = aliases;
@@ -756,6 +789,23 @@ export function ProductPartDialog({ product, part, onClose }: ProductPartDialogP
             </>
           )}
         </WorkshopFormGrid>
+        {printed && (
+          <PrintParamsFields
+            id={ids.params}
+            open={paramsOpen}
+            onOpen={setParamsOpen}
+            stored={base?.print_params}
+            draft={params}
+            onChange={(next) => {
+              setParams(next);
+              setLocalError(null);
+            }}
+            others={otherPrinted}
+            same={sameIds}
+            onSame={setSameFor}
+            disabled={pending}
+          />
+        )}
         <PartImageSection
           productId={product.id}
           partId={base?.id ?? null}

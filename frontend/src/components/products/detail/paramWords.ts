@@ -39,3 +39,38 @@ export function useParamWords() {
   const name = (key: ParamKey) => t(`products.partParams.${NAMES[key]}`);
   return { name, value, fact: (key: ParamKey, said: unknown) => t('products.partParams.fact', { name: name(key), value: value(key, said) }) };
 }
+
+/** What was read, in the words given; else what nobody could read, under its name. */
+export function useSaid() {
+  const words = useParamWords();
+  const said = <K extends ParamKey>(params: Params, key: K, word: (value: NonNullable<Params[K]>) => string) => {
+    const value = params[key];
+    if (value !== null && value !== undefined) return word(value);
+    return key in params.unread ? words.fact(key, params.unread[key]) : null;
+  };
+  return {
+    said,
+    // A weight of nothing is a weight nobody gave.
+    facts: (params: Params, keys: readonly ParamKey[]) =>
+      keys.map((key) => said(params, key, (value) => (value === 0 && key.endsWith('_g') ? '' : words.fact(key, value)))),
+  };
+}
+
+/** The time and the weight a source gave with the parameters, in words. */
+export function usePrintEstimate() {
+  const { facts } = useSaid();
+  return (params: Params | null | undefined) =>
+    params ? facts(params, ['print_minutes', 'weight_g', 'supports_g']).filter((fact) => fact !== null && fact !== '') : [];
+}
+
+/** The same names over the fields a person types them in, with their units. */
+export function useParamLabel() {
+  const { t } = useTranslation();
+  const words = useParamWords();
+  return (key: ParamKey) => {
+    if (key === 'layer_height') return t('products.partDialog.params.layerHeight');
+    if (key === 'infill_percent') return t('products.partDialog.params.infill');
+    if (key === 'nozzles') return t('products.partDialog.params.nozzles');
+    return words.name(key);
+  };
+}

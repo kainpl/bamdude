@@ -11891,6 +11891,25 @@ export default {
     },
     // WS-13 E10 C01–C07: the part dialog — one form, one request.
     partDialog: {
+      // How the part is printed (spec drukarmy-files §1).
+      params: {
+        title: 'Print parameters',
+        source: { drukarmy: 'from PrintArmy', person: 'typed by hand' },
+        hint: 'An empty field means nothing was said of it; nothing is put in its place.',
+        layerHeight: 'Layer height, mm',
+        infill: 'Infill, %',
+        nozzles: 'Nozzles, mm',
+        notSaid: 'Not said',
+        add: 'Add…',
+        remove: 'Remove {{value}}',
+        unread: 'It says:',
+        invalid: '{{name}}: a number from {{min}} to {{max}}.',
+        invalidWhole: '{{name}}: a whole number from {{min}} to {{max}}.',
+        estimate: '{{said}} – PrintArmy’s estimate',
+        same: 'The same in',
+        sameAlready: 'the same already',
+        sameHint: 'The ticked parts take everything but the note, the weight and the time, and can stand in one project with this one.',
+      },
       extraPercent: 'Additional parts, %',
       extraHint: 'Rounded up once over the whole order line. For example, 100 units × 1 part + 10% need 110 parts. Extras are received and issued separately from complete units. Applies to new orders; existing orders keep their percentage.',
       extraInvalid: 'Enter a percentage from 0 to 1000.',

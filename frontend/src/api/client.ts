@@ -4039,7 +4039,21 @@ export interface PartPrintParams {
   notes: string | null;
   /** What was said and could not be read, by the names above, as it came. */
   unread: Record<string, string>;
-  source: { from: string; updated_at: string | null } | null;
+  /** `infill_number` – the type of infill it named by its number only. */
+  source: { from: string; updated_at: string | null; infill_number?: number | null } | null;
+}
+
+/** The section «Print parameters» as a person saves it, the whole of it; `null` – not said. */
+export interface PartPrintParamsIn
+  extends Pick<
+    PartPrintParams,
+    | 'layer_height' | 'wall_loops' | 'top_layers' | 'bottom_layers' | 'infill_percent' | 'infill_type'
+    | 'supports' | 'materials' | 'color' | 'notes'
+  > {
+  /** Diameters. */
+  nozzles: number[] | null;
+  /** The fields whose unread words stay. */
+  keep_unread: string[];
 }
 
 /** Why a model of a part cannot be assembled now. */
@@ -4481,6 +4495,9 @@ export interface ProductPartCreate {
   variant_option_ids?: number[];
   /** Own counts beside the bound options, `option id → count` (1 to 9999, one group). */
   variant_option_counts?: Record<number, number>;
+  print_params?: PartPrintParamsIn;
+  /** Other printed parts of the product that are printed the same way from now on. */
+  same_params_for?: number[];
 }
 
 export interface ProductPartUpdate {
@@ -4502,6 +4519,10 @@ export interface ProductPartUpdate {
   aliases?: string[] | null;
   /** The list the person edited: what the part got since stays, what it lost since does not come back. */
   aliases_seen?: string[];
+  /** Absent – unchanged. */
+  print_params?: PartPrintParamsIn;
+  /** Other printed parts of the product that are printed the same way from now on. */
+  same_params_for?: number[];
 }
 
 export interface PlateYieldEntry {
