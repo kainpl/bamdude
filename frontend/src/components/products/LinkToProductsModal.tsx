@@ -10,6 +10,7 @@ import { ConfirmModal } from '../ConfirmModal';
 import { Modal } from '../Modal';
 import { Select } from '../Select';
 import { useToast } from '../../contexts/ToastContext';
+import { productMatches, shownSku } from '../../utils/productSearch';
 import { selectableProducts } from '../../utils/projects';
 import { useBoundIds } from '../../hooks/useBoundIds';
 
@@ -42,7 +43,7 @@ interface LinkToProductsModalProps {
   onClose: () => void;
 }
 
-type ProductChoice = ProductRef & Partial<Pick<ProductListItem, 'code' | 'sku' | 'category'>>;
+type ProductChoice = ProductRef & Partial<Pick<ProductListItem, 'code' | 'sku' | 'combination_skus' | 'category'>>;
 
 /**
  * Link one library file or folder to the products it is a design for.
@@ -101,12 +102,10 @@ export function LinkToProductsModal({ kind, item, onClose }: LinkToProductsModal
     if (entry) categories.set(entry.id, entry.name);
     else uncategorized = true;
   }
-  const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const visible = products.filter((product) => {
     if (selectedOnly) return selectedIds.has(product.id);
-    const fields = [product.name, product.code ?? `#${product.id}`, product.sku ?? ''];
-    return (!category || category === String(product.category?.id ?? 'none'))
-      && terms.every((term) => fields.some((field) => field.toLocaleLowerCase().includes(term)));
+    return (!category || category === String(product.category?.id ?? 'none')) && productMatches(product, terms);
   });
   const added = [...selectedIds].filter((id) => !initialIds.has(id)).length;
   const removed = [...initialIds].filter((id) => !selectedIds.has(id)).length;
@@ -256,7 +255,7 @@ export function LinkToProductsModal({ kind, item, onClose }: LinkToProductsModal
         <div className="max-h-80 overflow-y-auto rounded-lg border border-bambu-dark-tertiary bg-bambu-dark divide-y divide-bambu-dark-tertiary">
           {visible.map((product) => {
             const code = product.code ?? `#${product.id}`;
-            const meta = [product.name && code, product.sku, product.category?.name, product.is_active === false && t('pickers.notInCatalog')].filter(Boolean);
+            const meta = [product.name && code, shownSku(product, terms), product.category?.name, product.is_active === false && t('pickers.notInCatalog')].filter(Boolean);
             return (
               <label key={product.id} className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 hover:bg-bambu-dark-tertiary/60">
                 <input

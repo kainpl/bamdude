@@ -762,6 +762,9 @@ class ProductListItem(BaseModel):
     is_active: bool
     # spec workshop-product-catalog, rule 13.
     sku: str | None = None
+    #: The SKUs of its combinations, as texts: a picker that searches the list it holds finds
+    #: the product by any of them (spec workshop-variant-skus, rule 14).
+    combination_skus: list[str] = []
     version: str | None = None
     category: ProductCategoryRef | None = None
     status: Literal["draft", "ready"] = "draft"

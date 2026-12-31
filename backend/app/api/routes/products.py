@@ -1025,11 +1025,12 @@ async def _row_figures(db: AsyncSession, products: Sequence[Product]) -> dict[in
     """What a catalog row and the product's detail both carry beyond the product's own
     columns (WS-13 E1 K1, PC2, PC3), one grouped read per kind over these ids: the
     facets, ready goods (free units, tracked positions, positions below the minimum),
-    lines and DISTINCT active orders, «sliced», the variant groups' names; the part
-    counts off the loaded ``parts``. The detail asks it for one product, so the two
+    lines and DISTINCT active orders, «sliced», the variant groups' names, the SKUs of
+    combinations; the part counts off the loaded ``parts``. The detail asks it for one product, so the two
     cannot disagree."""
     ids = [p.id for p in products]
     facets = await _facets_by_product(db, ids)
+    combination_skus = await product_skus.of_combinations(db, ids)
     finished: dict[int, tuple[int, int, int]] = {}
     lines: dict[int, tuple[int, int]] = {}
     sliced: set[int] = set()
@@ -1091,6 +1092,7 @@ async def _row_figures(db: AsyncSession, products: Sequence[Product]) -> dict[in
             "printed_parts_count": sum(1 for part in p.parts if part.kind == "printed" and not part.ignored),
             "purchased_parts_count": sum(1 for part in p.parts if part.kind == "purchased"),
             "variant_group_names": groups.get(p.id, []),
+            "combination_skus": combination_skus.get(p.id, []),
             "active_orders_count": active,
         }
     return out

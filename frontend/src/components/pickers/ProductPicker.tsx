@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api/client';
 import { invalidateProductCatalog } from '../../utils/queryInvalidation';
+import { productMatches, shownSku } from '../../utils/productSearch';
 import { selectableProducts } from '../../utils/projects';
 import { useBoundIds } from '../../hooks/useBoundIds';
 import { useToast } from '../../contexts/ToastContext';
@@ -53,10 +54,9 @@ export function ProductPicker({ value, onChange, disabled, allowCreate, inputId,
   const keepOffered = useBoundIds(value);
   const bound = selectableProducts(products, keepOffered).filter((p) => p.id !== without);
   const query = filter.trim().toLowerCase();
-  // The picker's own flat list, already loaded — matched by name or by its PR code.
-  const filtered = query
-    ? bound.filter((p) => p.name.toLowerCase().includes(query) || p.code.toLowerCase().includes(query))
-    : bound;
+  // The picker's own flat list, already loaded — matched by name, PR code or any of its SKUs.
+  const terms = query ? [query] : [];
+  const filtered = bound.filter((p) => productMatches(p, terms));
   const offerCreate = Boolean(allowCreate) && !fromStock && filtered.length === 0 && query.length > 0;
 
   const createMutation = useMutation({
@@ -95,6 +95,10 @@ export function ProductPicker({ value, onChange, disabled, allowCreate, inputId,
             >
               {`${p.code} · ${p.name}`}
             </button>
+            {/* At most the smaller half of the row: a long SKU wraps rather than squeeze the name. */}
+            {shownSku(p, terms) && (
+              <span className="max-w-[45%] break-all text-xs text-bambu-gray font-mono">{shownSku(p, terms)}</span>
+            )}
             {p.is_active === false && (
               <span className="text-xs text-bambu-gray">{t('pickers.notInCatalog')}</span>
             )}

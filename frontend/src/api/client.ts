@@ -4697,6 +4697,8 @@ export interface ProductListItem {
   name: string;
   is_active: boolean;
   sku: string | null;
+  /** The SKUs of its combinations; `sku` is the product's own. */
+  combination_skus?: string[];
   version: string | null;
   category: ProductCategoryRef | null;
   status: ProductStatus;
@@ -5323,6 +5325,8 @@ export interface StockCatalogProduct {
   code: string;
   name: string;
   sku: string | null;
+  /** The SKUs of its combinations; `sku` is the product's own. */
+  combination_skus?: string[];
   origin: ProductOrigin;
   is_active: boolean;
   has_cover: boolean;

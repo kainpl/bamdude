@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiogram import BaseMiddleware
-from aiogram.types import CallbackQuery, Message, TelegramObject
+from aiogram.types import CallbackQuery, InaccessibleMessage, Message, TelegramObject
 
 from backend.app.i18n import escape_md, get_language, t
 
@@ -37,7 +37,7 @@ class TelegramAuthMiddleware(BaseMiddleware):
         # WHICH bot this arrived on. A chat belongs to one bot (m180) and the
         # same person is a different chat in each bot they start, so the pair
         # is the identity — never the chat id alone.
-        from backend.app.services.telegram_bot import provider_id_for_bot
+        from backend.app.services.telegram_bot import missed_while_away, provider_id_for_bot
 
         bot_account_id = getattr(getattr(event, "bot", None), "id", None)
         provider_id = provider_id_for_bot(bot_account_id) if bot_account_id is not None else None
@@ -93,9 +93,26 @@ class TelegramAuthMiddleware(BaseMiddleware):
                     await self._reply(event, t(lang, NS, "auth.pending_setup"))
                 return
 
+        # Sent while the bot was away. Below the checks above on purpose: a chat still registers with
+        # the /start it sent before its bot was added here. A reaction does not come this way at all –
+        # it names the print it is about, so it means the same however late it arrives.
+        update = data.get("event_update")
+        missed = missed_while_away(bot_account_id, update.update_id) if update is not None else None
+        if missed is not None:
+            if chat_id not in missed.told:
+                missed.told.add(chat_id)
+                lang = await get_language()
+                # A message, never the button's own answer: Telegram takes none for an old press.
+                await self._reply(self._message_of(event), t(lang, NS, "auth.missed_while_away"))
+            return
+
         # Chat is authorized - attach to handler data and proceed
         data["tg_chat"] = tg_chat
         return await handler(event, data)
+
+    @staticmethod
+    def _message_of(event: TelegramObject) -> TelegramObject:
+        return event.message if isinstance(event, CallbackQuery) else event
 
     @staticmethod
     def _get_chat_id(event: TelegramObject) -> int | None:
@@ -190,7 +207,7 @@ class TelegramAuthMiddleware(BaseMiddleware):
         backslashes to the user.
         """
         try:
-            if isinstance(event, Message):
+            if isinstance(event, (Message, InaccessibleMessage)):
                 await event.answer(escape_md(raw_text))
             elif isinstance(event, CallbackQuery):
                 await event.answer(raw_text, show_alert=True)

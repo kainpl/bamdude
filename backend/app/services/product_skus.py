@@ -108,6 +108,24 @@ async def load(db: AsyncSession, product_ids: Collection[int]) -> dict[int, list
     return out
 
 
+async def of_combinations(db: AsyncSession, product_ids: Collection[int]) -> dict[int, list[str]]:
+    """The SKUs of combinations alone, as texts, in one query. A list a product is picked from
+    carries them beside the product's own: the page searches what it holds, and a search reaches
+    every SKU (``matches`` is the same rule in SQL)."""
+    ids = sorted({int(i) for i in product_ids})
+    out: dict[int, list[str]] = {pid: [] for pid in ids}
+    if not ids:
+        return out
+    rows = await db.execute(
+        select(ProductSku.product_id, ProductSku.sku).where(ProductSku.product_id.in_(ids), ProductSku.set_key != "")
+    )
+    for pid, sku in rows.all():
+        out[pid].append(sku)
+    for skus in out.values():
+        skus.sort(key=str.casefold)
+    return out
+
+
 def base(rows: Sequence[SkuRow]) -> str | None:
     """The product's own SKU — the row with the empty set."""
     return next((r.sku for r in rows if not r.options), None)

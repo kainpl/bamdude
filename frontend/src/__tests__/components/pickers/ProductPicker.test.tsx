@@ -82,4 +82,33 @@ describe('ProductPicker', () => {
     fireEvent.click(createButton);
     expect(create).not.toHaveBeenCalled();
   });
+
+  it.each(['wb-500', 'WB-500', 'bottle', 'pr-0001'])('finds a stock product by SKU, name or code: %s', async (text) => {
+    vi.spyOn(api, 'getStockCatalog').mockResolvedValue([
+      { id: 1, code: 'PR-0001', name: 'Water bottle', sku: 'WB-500-BLU', is_active: true },
+      { id: 2, code: 'PR-0002', name: 'Flask', sku: null, is_active: true },
+    ] as never);
+    render(<ProductPicker value={null} onChange={() => {}} source="stock" />);
+    await screen.findByRole('button', { name: /Flask/ });
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
+    expect(screen.getByRole('button', { name: 'PR-0001 · Water bottle' })).toBeInTheDocument();
+    expect(screen.getByText('WB-500-BLU')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Flask/ })).not.toBeInTheDocument();
+  });
+
+  it('finds a product by the SKU of a combination, and shows the SKU it was found by', async () => {
+    vi.spyOn(api, 'getStockCatalog').mockResolvedValue([
+      { id: 1, code: 'PR-0001', name: 'Lamp', sku: 'LMP', combination_skus: ['LMP-B', 'LMP-BS'], is_active: true },
+      { id: 2, code: 'PR-0002', name: 'Flask', sku: null, combination_skus: [], is_active: true },
+    ] as never);
+    render(<ProductPicker value={null} onChange={() => {}} source="stock" />);
+    await screen.findByRole('button', { name: /Flask/ });
+    const search = screen.getByRole('textbox');
+    fireEvent.change(search, { target: { value: 'lmp-bs' } });
+    expect(screen.getByRole('button', { name: 'PR-0001 · Lamp' })).toBeInTheDocument();
+    expect(screen.getByText('LMP-BS')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Flask/ })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'lmp' } });
+    expect(screen.getByText('LMP')).toBeInTheDocument(); // its own SKU answers, so its own is shown
+  });
 });
