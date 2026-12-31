@@ -13,6 +13,7 @@ from backend.app.migrations import m340_print_pieces_taken_for as m340
 from backend.app.models.archive import PrintArchive
 from backend.app.models.archive_part import PrintArchivePart
 from backend.app.models.product import ProductPart, ProductPlate
+from backend.app.services import part_stock
 from backend.app.services.archive_parts import seed_archive_parts
 from backend.tests.fixtures.order_shop import Shop, shop  # noqa: F401 — pytest fixture
 from backend.tests.integration.test_product_merge import merge
@@ -326,6 +327,62 @@ async def test_a_part_wrongly_called_all_defective(shop: Shop, linked: str):
     await shop.defective(print_id, 0)
     assert await shop.free() == {"body": 4, "lid": 2}
     assert await other.shelf() == 0
+
+
+@pytest.mark.parametrize(
+    ("known", "off"), [("before it lay there", False), ("while it lay there", False), ("while it lay there", True)]
+)
+async def test_each_object_lies_where_it_lies(shop: Shop, known: str, off: bool):
+    """Two products have the plate: the first counts the bodies, the second both. The bodies are the first's
+    though none of them is there for the moment, and its file is gone by then."""
+    other = await shop.second_product()
+    await other.second_part()
+    print_id = await shop.printed(4, lid=2)
+    if known == "before it lay there":
+        await shop.defective(print_id, 4)
+    assert (await shop.leave("editor", print_id)).status_code == 200
+    if known == "while it lay there":
+        assert (await shop.shelf(), await other.free()) == (4, {"body": 0, "lid": 2})
+        if off:
+            await shop.unlink()
+        await shop.defective(print_id, 4)
+    assert (await shop.shelf(), await other.free()) == (0, {"body": 0, "lid": 2})
+    await shop.defective(print_id, 0)
+    assert (await shop.shelf(), await other.free()) == (4, {"body": 0, "lid": 2})
+
+
+async def test_a_print_taken_out_again_whose_lids_are_sold(shop: Shop):
+    other = await shop.second_product()
+    await other.second_part()
+    print_id = await shop.printed(4, lid=2)
+    assert (await shop.leave("editor", print_id)).status_code == 200
+    lid = await shop.db.scalar(select(ProductPart.id).where(ProductPart.name == "lid"))
+    await part_stock.move(shop.db, part_id=lid, delta=-2, reason="manual", note="sold")
+    await shop.db.commit()
+    assert (await shop.file_under(shop.order_id, print_id)).status_code == 200
+    assert await shop.shelf() == 0
+    assert (await shop.leave("editor", print_id)).status_code == 200
+    assert (await shop.shelf(), await other.shelf()) == (4, 0)
+
+
+@pytest.mark.parametrize("filed", [False, True])
+async def test_another_products_line_goes_while_a_part_is_renamed(shop: Shop, filed: bool):
+    """The part does not know the object for a while. Its pieces wait for it."""
+    lamp = await shop.lamp()
+    line, theirs = await shop.line(8), await lamp.line(1)
+    await shop.printed(4, line if filed else None)
+    await shop.fulfil(line, receive=4)
+
+    async def called(name: str) -> None:
+        values = {"name": name, "name_key": name}
+        await shop.db.execute(update(ProductPart).where(ProductPart.id == shop.part_id).values(values))
+        await shop.db.commit()
+
+    await called("pipe")
+    await shop.remove(theirs)
+    await called("body")
+    await shop.printed(4)
+    assert await shop.can_receive(line) == 4
 
 
 # --- two products become one ---------------------------------------------------------------

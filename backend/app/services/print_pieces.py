@@ -120,6 +120,20 @@ def _nobodys(ctx: OrderContext) -> dict[int, int]:
     return {row_id: row.taken for row_id, row in _rows(ctx).items() if row.taken and objects[row_id] is None}
 
 
+def _nobodys_of_line(ctx: OrderContext, line_id: int) -> set[int]:
+    """Of those (:func:`_nobodys`) the ones only this line can have received or given: no other line of the order has
+    a product they may be of. Where that is not known, they wait for the print or the order to go."""
+    line_product = {line.id: line.product_id for line in ctx.lines}
+    stay = {product_id for some_id, product_id in line_product.items() if some_id != line_id}
+    homes = {archive.id: line_product.get(archive.project_line_id) for archive in ctx.archives}
+    rows, only = _rows(ctx), set()
+    for row_id in _nobodys(ctx):
+        products = {*(rows[row_id].taken_for or ()), homes[rows[row_id].archive_id]} - {None}
+        if products and products.isdisjoint(stay):
+            only.add(row_id)
+    return only
+
+
 def _after(ctx: OrderContext, then: OrderContext, archive_ids: Collection[int]) -> dict[int, int] | None:
     """``print_archive_parts.id → taken`` of the rows that say something else once the order is ``then``; None –
     it would be left with goods no print answers for. A print that stays where it is may answer for another
@@ -189,12 +203,13 @@ async def keep_used(db: AsyncSession, project_id: int, line_id: int | None = Non
     ctx = await load_order_context(db, project_id)
     if ctx is None:
         return
-    rows, nobodys = _rows(ctx), _nobodys(ctx)
+    rows = _rows(ctx)
+    goes = set(rows) if line_id is None else _nobodys_of_line(ctx, line_id)
     for row_id, (pieces, taken) in used_of_prints(ctx, line_id).items():
         rows[row_id].used += pieces
         rows[row_id].taken -= taken
     for row_id, row in rows.items():
-        if line_id is None or row_id in nobodys:
+        if row_id in goes:
             row.used += row.taken
             row.taken = 0
         if line_id is None:

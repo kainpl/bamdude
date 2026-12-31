@@ -1500,8 +1500,9 @@ async def _owners(
     db: AsyncSession, archive: PrintArchive, name_keys: Collection[str]
 ) -> tuple[dict[str, ProductPart], list[ProductPart]]:
     """The product part each of the print's objects goes onto the shelf as – one no product counts is
-    left out – and every part of the products its plate belongs to. Pieces of the print that lie on the shelf say
-    whose it is before the plates do: the file may have been taken out of that product since, or given to another."""
+    left out – and every part of the products it was looked for in. While pieces of the print lie on the shelf, the
+    shelf says whose its objects are before the plates do – the file may have been taken out of that product since,
+    or given to another: an object is the part's it went to, though none of it lies there for the moment."""
     if not name_keys:
         return {}, []
     plates = (
@@ -1516,15 +1517,21 @@ async def _owners(
         library_file_id=archive.library_file_id,
         plate_index=archive.plate_index,
     )
-    if lying := [part_id for part_id, net in (await _net_by_part(db, archive.id)).items() if net > 0]:
-        whose = select(ProductPart.product_id).where(ProductPart.id.in_(lying)).distinct()
-        theirs = sorted(await db.scalars(whose))
-        product_ids = [*theirs, *(product_id for product_id in product_ids if product_id not in theirs)]
+    net = await _net_by_part(db, archive.id)
+    moved: dict[int, int] = {}  # the parts it went to → their product
+    if any(pieces > 0 for pieces in net.values()):
+        whose = select(ProductPart.id, ProductPart.product_id).where(ProductPart.id.in_(net))
+        moved = dict((await db.execute(whose)).tuples().all())
+        lying = {product_id for part_id, product_id in moved.items() if net[part_id] > 0}
+        # An object that went nowhere yet is the plates' to say, as it was when the others went – and first the
+        # product's the plate has left since.
+        product_ids = [*sorted(lying.difference(product_ids)), *product_ids]
     if not product_ids:
         logger.debug("part_stock: archive %s prints a plate no product claims; nothing to credit", archive.id)
         return {}, []
 
-    parts = (await db.execute(select(ProductPart).where(ProductPart.product_id.in_(product_ids)))).scalars().all()
+    searched = {*product_ids, *moved.values()}
+    parts = (await db.execute(select(ProductPart).where(ProductPart.product_id.in_(searched)))).scalars().all()
     by_product: dict[int, list[ProductPart]] = defaultdict(list)
     for part in parts:
         by_product[part.product_id].append(part)
@@ -1533,15 +1540,22 @@ async def _owners(
     # — the spec's "a shared file's rows go to the product that owns each part
     # key", made deterministic. Crediting both would double physical parts that
     # only exist once.
-    indexes = [part_index(by_product.get(product_id, [])) for product_id in product_ids]
+    indexes = {product_id: part_index(by_product.get(product_id, [])) for product_id in searched}
 
     owners: dict[str, ProductPart] = {}
     for name_key in name_keys:
-        owner = next((part for index in indexes if (part := index.get(name_key)) and is_counted(part)), None)
-        if owner is None:
-            logger.debug("part_stock: archive %s object %r resolves to no counted part", archive.id, name_key)
-        else:
+        named = {
+            product_id: part
+            for product_id, index in indexes.items()
+            if (part := index.get(name_key)) and is_counted(part)
+        }
+        went = [part for part in named.values() if part.id in moved]
+        went.sort(key=lambda part: (net[part.id] <= 0, part.product_id))
+        by_plate = [named[product_id] for product_id in product_ids if product_id in named]
+        if owner := next(iter([*went, *by_plate]), None):
             owners[name_key] = owner
+        else:
+            logger.debug("part_stock: archive %s object %r resolves to no counted part", archive.id, name_key)
     return owners, list(parts)
 
 
