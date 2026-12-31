@@ -209,7 +209,7 @@ async def test_a_part_whose_files_ask_different_things_stands_twice(shop: Shop):
     left, right = await shop.model("left.stl"), await shop.model("right.stl")
     pair = await shop.part("гак", "left.stl", per=6)
     pair.aliases = ["left.stl", "right.stl"]
-    pair.print_params = FINE
+    pair.print_params = {**FINE, "source": {"from": "drukarmy"}}
     one, two = await shop.theirs("left.stl", pair, ROUGH), await shop.theirs("right.stl", pair, FINE)
     await shop.copy(one, maker, left)
     await shop.copy(two, maker, right)

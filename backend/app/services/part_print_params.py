@@ -44,9 +44,9 @@ def without_estimate(params: Stored) -> Stored:
 
 
 def typed(params: Stored) -> bool:
-    """A person wrote these, and something is left of them."""
-    read = PartPrintParams.read(params)
-    return read is not None and read.source is not None and read.source.from_ == PERSON and bool(own(params))
+    """A person wrote these, and something is left of them: theirs also when the source says the same by now, and when
+    nobody signed them."""
+    return bool(own(params)) and ((params or {}).get("source") or {}).get("from", PERSON) == PERSON
 
 
 def last_said(params: Stored) -> dict[str, Any] | None:
@@ -55,13 +55,8 @@ def last_said(params: Stored) -> dict[str, Any] | None:
     return source.get("said") if source.get("from", PERSON) == PERSON else own(params) or None
 
 
-def is_persons(params: Stored) -> bool:
-    """There is something in them the source did not say, as far as they tell."""
-    return own(params) not in ({}, last_said(params))
-
-
 def when_told(params: dict[str, Any], said: dict[str, Any]) -> dict[str, Any]:
-    """A person's section, once the source has said something else and they were told."""
+    """A person's section, once the source has said something else of the part."""
     return {**params, "source": {"from": PERSON, **(params.get("source") or {}), "said": said}}
 
 

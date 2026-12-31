@@ -440,6 +440,40 @@ async def test_a_person_types_what_was_said_once(sets, db_session, before, now, 
     assert (kept["ours"]["layer_height"], kept["theirs"]["layer_height"]) == (0.2, 0.3)
 
 
+@pytest.mark.parametrize("now", ["listed", "left", "opened again"])
+async def test_a_late_3mf_does_not_talk_over_a_newer_list(sets, now):
+    """The other variant's order was taken after it, and its model asks for something else."""
+    await sets.take(*a_set(0.1), variant=SMALL)
+    if now == "opened again":
+        await sets.loaded(кришка=4, корпус=1)
+    elif now == "left":
+        await sets.take(file("гак.stl", at=5), variant=SMALL)
+    big = await sets.take(file("кришка.stl", 4, at=1, layer_height=0.3), variant=BIG)
+    await sets.loaded(кришка=4, корпус=1)
+    assert set((await heights(sets, big)).values()) == {0.3}
+
+
+async def test_a_newer_3mf_is_heard_when_it_opens(sets):
+    await sets.take(*models(0.2), variant=SMALL)
+    big = await sets.take(*a_set(0.1), variant=BIG)
+    await sets.loaded(кришка=4, корпус=1)
+    assert set((await heights(sets, big)).values()) == {0.1}
+
+
+async def test_of_two_3mfs_of_one_list_the_first_says_how(sets):
+    listed = *a_set(0.1, "а.3mf", at=1), *a_set(0.3, "б.3mf", at=2)
+    built = await sets.take(*listed, variant=SMALL)
+    await sets.read("а.3mf", кришка=4)
+    await sets.read("б.3mf", кришка=2, корпус=1)
+    await sets.open("б.3mf")
+    await sets.open("а.3mf")
+    await sets.open("б.3mf")
+    opened = {part.id: own(part.print_params).get("layer_height") for part in (await sets.parts(built)).values()}
+    again = await sets.take(*listed, variant=SMALL)
+    taken = {part.id: own(part.print_params).get("layer_height") for part in (await sets.parts(again)).values()}
+    assert opened == taken and set((await heights(sets, again)).values()) == {0.1, 0.3}
+
+
 async def test_a_new_version_brings_its_parameters(sets, db_session):
     built = await sets.take(*a_set(0.2), variant=SMALL)
     await sets.loaded(кришка=4, корпус=1)
@@ -467,6 +501,27 @@ async def test_a_file_that_says_none_of_a_part_answers_for_nothing(sets):
     assert (await sets.standard(built))["корпус.stl"] == 3
     built = await sets.take(file("корпус.stl", 2, at=1), variant=SMALL)
     assert (await sets.standard(built))["корпус.stl"] == 2 and "count_kept" not in codes(built)
+
+
+async def test_a_model_came_for_it_and_left_as_well(sets):
+    """The last word of the part is the model's, not that of the 3MF read after both have gone."""
+    await sets.take(*a_set(0.1), variant=SMALL)
+    await sets.take(file("кришка.stl", 4, at=1, layer_height=0.3), variant=SMALL)
+    built = await sets.take(file("гак.stl", at=3), variant=SMALL)
+    await sets.loaded(кришка=2, корпус=1)
+    assert await sets.standard(built) == {"кришка.stl": 4, "гак.stl": 1, "корпус": 1}
+    assert own((await sets.part(built, "кришка.stl")).print_params)["layer_height"] == 0.3
+
+
+async def test_what_a_new_version_dropped_is_counted_no_more(sets):
+    other = file("Інший.3mf", at=2)
+    await sets.take(other, variant=SMALL)
+    await sets.loaded("Інший.3mf", кришка=2, вісь=1)
+    await sets.take(other | NEWER, variant=SMALL)
+    await sets.loaded("Інший.3mf", version=V2, вісь=1)
+    built = await sets.take(other | NEWER, file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    assert await sets.standard(built) == {"кришка": 4, "корпус": 1, "вісь": 1}
 
 
 async def test_a_part_this_variant_has_had_by_its_model_alone(sets):
@@ -723,6 +778,29 @@ async def test_a_persons_product_without_parts(sets, db_session):
     assert await sets.kit(built) == await sets.standard(built) == {"кришка": 4, "корпус": 1}
     await sets.open()
     assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+
+
+async def test_a_persons_product_without_parts_and_one_kind_of_object(sets, db_session):
+    """The part for the file becomes the part itself, with its count."""
+    await handmade(db_session)
+    built = await sets.take(file(SET))
+    await sets.loaded(кришка=4)
+    assert list((await sets.standard(built)).values()) == [4]
+    again = await sets.take(file(SET))
+    assert list((await sets.standard(again)).values()) == [4] and again.part_counts == {}
+
+
+async def test_a_persons_parts_are_theirs_under_a_files_name_too(sets, db_session):
+    """Both were known by the files' names, then a variant came: what the list adds is not in their kit, and it is
+    said so."""
+    await handmade(db_session, "кришка.stl", "корпус.stl")
+    listed = file("кришка.stl", at=1), file("корпус.stl", at=2)
+    await sets.take(*listed)
+    await sets.take(*listed, variant=SMALL)
+    built = await sets.take(*listed, file("гак.stl", 2, at=3))
+    assert [note for note in built.notes if note["code"].startswith("part_new")] == [
+        {"code": "part_new_zero", "file": "гак.stl", "theirs": 2}
+    ]
 
 
 @pytest.mark.parametrize("read", ["before", "after"])

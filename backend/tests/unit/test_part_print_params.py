@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.app.schemas.product import PartPrintParams, PartPrintParamsIn
-from backend.app.services.part_print_params import by_person, is_persons, last_said, own, same_as, typed, when_told
+from backend.app.services.part_print_params import by_person, last_said, own, same_as, typed, when_told
 from backend.app.services.print_groups import asks
 
 THEIRS = {
@@ -70,11 +70,12 @@ def test_a_persons_section_remembers_what_drukarmy_said_last():
 
 
 def test_whose_they_are():
+    """A person's from their save on, also when DrukArmy says the same, until they empty the section."""
     changed = by_person(THEIRS, given(layer_height=0.3))
-    assert is_persons(changed) and not is_persons(by_person(changed, given()))  # typed back is not theirs any more
-    assert not any(is_persons(params) for params in (THEIRS, None, {}, by_person(THEIRS, PartPrintParamsIn())))
+    assert typed(changed) and typed(by_person(changed, given())) and typed(when_told(changed, own(changed)))
+    assert not any(typed(params) for params in (THEIRS, None, {}, by_person(changed, PartPrintParamsIn())))
     bare = {"wall_loops": 6}  # of a part whose parameters nobody signed
-    assert is_persons(bare) and last_said(bare) is None and typed(when_told(bare, {"wall_loops": 3}))
+    assert typed(bare) and last_said(bare) is None and typed(when_told(bare, {"wall_loops": 3}))
 
 
 def test_an_emptied_section_is_not_typed():

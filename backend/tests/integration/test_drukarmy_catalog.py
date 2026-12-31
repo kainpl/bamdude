@@ -535,6 +535,40 @@ async def test_a_new_weight_alone_is_no_difference_with_the_person(shop, db_sess
     assert (await shop.take(file("корпус.stl", wall_lines_count="3", print_weight="40"))).notes == []
 
 
+@pytest.mark.parametrize("variant", [SMALL, None])
+async def test_a_person_settles_two_files_on_what_one_of_them_asks(shop, db_session, variant):
+    """That DrukArmy's second file says the same makes the value no less theirs."""
+    listed = file("гвинт.stl", layer_height=0.2), file("гвинт-м3.stl", at=1, layer_height=0.3)
+    first = await shop.take(*listed, variant=variant)
+    parts = await shop.parts(first)
+    kept, gone = parts["гвинт.stl"], parts["гвинт-м3.stl"]
+    await catalog.repoint_part(db_session, gone.id, kept.id)
+    kept.aliases, kept.auto = [*kept.aliases, gone.name_key], False
+    await db_session.delete(gone)
+    for typed_in in (0.3, 0.12):
+        section = {**own(kept.print_params), "layer_height": typed_in}
+        kept.print_params = by_person(kept.print_params, PartPrintParamsIn(**section))
+        await db_session.commit()
+        # The second file asks for something else now, and later its person types just that.
+        for second in (0.3, 0.3, 0.12, 0.12):
+            again = await shop.take(listed[0], file("гвинт-м3.stl", at=1, layer_height=second), variant=variant)
+            assert own((await shop.parts(again))["гвинт.stl"].print_params)["layer_height"] == typed_in
+
+
+async def test_what_the_other_variant_asks_is_typed_here(shop, db_session):
+    small, big = file("гвинт.stl", layer_height=0.2), file("гвинт.stl", layer_height=0.3)
+    await shop.take(small, variant=SMALL)
+    await shop.take(big, variant=BIG)
+    built = await shop.take(small, variant=SMALL)
+    (screw,) = (await shop.parts(built)).values()
+    section = {**own(screw.print_params), "layer_height": 0.3}
+    screw.print_params = by_person(screw.print_params, PartPrintParamsIn(**section))
+    await db_session.commit()
+    for listed, variant in ((big, BIG), (small, SMALL)):
+        built = await shop.take(listed, variant=variant)
+        assert own((await shop.parts(built))["гвинт.stl"].print_params)["layer_height"] == 0.3
+
+
 async def test_two_files_of_one_part_that_ask_for_different_things(shop, db_session):
     """A person merged their parts and typed one word for both. What a file has said before is no news."""
     listed = file("гвинт.stl", layer_height=0.2), file("гвинт-м3.stl", at=1, layer_height=0.3)

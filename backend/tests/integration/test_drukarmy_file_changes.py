@@ -441,6 +441,18 @@ async def test_a_3mf_ticked_in_the_older_order(window):
     assert await window.kit(two) == await window.product() == kit
 
 
+async def test_an_unticked_removal_brings_nothing_back(window):
+    """The newer order has a 3MF in the lid's place. In the older one its person takes the hooks alone."""
+    one = await window.of(window.lid(qty=4), window.hook(), variant=SMALL)
+    now = window.hook(qty=2), window.ready(["кришка"] * 6, ["корпус"])
+    two = await window.of(*now, request=7, variant=SMALL)
+    window.lists(*now, variant=SMALL)
+    await window.applies(one, HOOK)
+    await drukarmy_unpack.runtime.pass_once()
+    assert await window.kit(one) == {"гак": 2, "кришка": 4}
+    assert await window.kit(two) == await window.product() == {"гак": 2, "кришка": 6, "корпус": 1}
+
+
 @pytest.mark.parametrize("there", ["models", "another 3MF", "nothing"])
 async def test_an_order_made_by_hand_gets_the_parts_of_a_3mf_that_left(window, there):
     """It was made while the 3MF was one part; a newer list came without it before it had loaded."""
