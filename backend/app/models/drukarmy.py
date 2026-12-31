@@ -70,10 +70,10 @@ class DrukArmyProduct(Base):
     adopted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     #: What that SKU stood on when it was seen last: its person may rename it or take it away (m334).
     sku_options: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    #: Each variant's list as it was said last (m341): ``{set_key, or "": {file: when}}``, in the list's order.
-    #: ``when`` – the number of the take or the press that said how the file is printed; with a minus – the list has it
-    #: no more. What has left keeps its count in the product, and only this says that it left; a 3MF read late does not
-    #: talk over what was said after it.
+    #: Each variant's list as it was said last (m341): ``{set_key, or "": {file: [said, left]}}``, in the list's order.
+    #: ``said`` – the number of the take or the press that said last how the file is printed, ``left`` – of the one it
+    #: left the list with, 0 – it is there. What has left keeps its count in the product, and only this says that it
+    #: left; a 3MF read late does not talk over what was said after it.
     lists: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 

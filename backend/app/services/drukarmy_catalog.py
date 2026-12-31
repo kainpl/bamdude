@@ -56,7 +56,16 @@ from backend.app.models.product import Product, ProductPart, ProductPlate, Produ
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, bare_name, variant_key
 from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
 from backend.app.services import line_config, order_part_removal, part_images, product_skus, product_variants
-from backend.app.services.drukarmy_lists import Change, Listed, MadeAs, Was, counted, said_now, version_key
+from backend.app.services.drukarmy_lists import (
+    Change,
+    Listed,
+    MadeAs,
+    Was,
+    counted,
+    is_its_model,
+    said_now,
+    version_key,
+)
 from backend.app.services.drukarmy_reading import (
     SpecFile,
     TakeFacts,
@@ -514,7 +523,8 @@ class _Kit:
         self.theirs = False  # the kit was here before DrukArmy's: it is compared with the list and never written
         self.first = False  # a list without a variant that the product itself is made of
         self.contents: dict[int, tuple[Held, ...]] = {}  # of the ready 3MFs that are taken by their parts
-        #: Of the 3MFs taken by their parts: those of a version older than what the product has of them already.
+        #: What only the line is of: 3MFs of a version older than what the product has of them already, and files its
+        #: list has no more.
         self.behind: set[int] = set()
         #: What is not asked now, and still says how many of a part there are: by what was said of it last.
         self.stands: list[tuple[DrukArmyProductFile, DrukArmyProductFile | DrukArmyFilePart]] = []
@@ -546,16 +556,16 @@ class _Kit:
     def _list(self) -> list[int] | None:
         """The files of this variant's list, as they stand in it. None – of one made before BamDude kept it."""
         listed = (self.da.lists or {}).get(self.key)
-        return None if listed is None else [int(number) for number, at in listed.items() if at > 0]
+        return None if listed is None else [int(number) for number, (_, left) in listed.items() if not left]
 
     def _is_list(self, files: Iterable[int], said: Collection[int]) -> None:
         """What the list has from now on. ``said`` – the files whose printing DrukArmy's word is taken of now."""
         lists = self.da.lists or {}
         was = lists.get(self.key) or {}
-        now = 1 + max((abs(at) for listed in lists.values() for at in listed.values()), default=1)
-        listed = {str(number): now if number in said else abs(was.get(str(number), 1)) for number in files}
-        left = {number: -abs(at) for number, at in was.items() if number not in listed}
-        self.da.lists = {**lists, self.key: listed | left}
+        now = 1 + max((when for listed in lists.values() for known in listed.values() for when in known), default=1)
+        listed = {str(number): [now if number in said else was.get(str(number), (1, 0))[0], 0] for number in files}
+        gone = {number: [at, left or now] for number, (at, left) in was.items() if number not in listed}
+        self.da.lists = {**lists, self.key: listed | gone}
 
     def _gone(self) -> set[int]:
         """The files that list has no more, though the product has as many as was said of them last."""
@@ -658,6 +668,8 @@ class _Kit:
             piece.of.part_id = part.id
             self._learn(part, piece)
             self.answers[part.id].append(piece)
+        by_model = self._left_to_models()
+        self.stands = [(row, of) for row, of in self.stands if of not in by_model]
         for part_id, answers in self.answers.items():
             part, asks = self.parts[part_id], sum(piece.qty for piece in answers)
             if part.ignored:  # a person said it is no part of the product, and no line may want it
@@ -666,7 +678,8 @@ class _Kit:
             self.wanted[part_id] = min(asks, line_config.MAX_COUNT)
             told = self._new(part_id)
             if told:  # else what the product has of the file is of another version
-                await self._settle(part, sum(piece.qty for piece in told), told[0], is_new=part_id in made)
+                asks = sum(piece.qty for piece in told if piece.of not in by_model)
+                await self._settle(part, asks, told[0], is_new=part_id in made)
         for piece in pieces:
             if piece.qty:
                 if piece.row.id not in self.behind:
@@ -677,6 +690,24 @@ class _Kit:
                     if (part := self.parts.get(piece.of.part_id)) is not None:
                         self._learn(part, piece)
                 self._leave(piece.of, said=True)
+        for of in by_model:
+            of.counts = {**(of.counts or {}), self.key: 0}
+
+    def _left_to_models(self) -> list[DrukArmyFilePart]:
+        """The objects a model of the product's list counts, though the order's list has them without it."""
+        told = [(piece.row, piece.of) for pieces in self.answers.values() for piece in pieces]
+        known = [(row, of) for row, of in told if row.id not in self.behind]
+        known += [(row, of) for row, of in self.stands if of.part_id in self.answers and of.counts[self.key]]
+        models = [row for row, of in known if of is row and not is_set(row)]
+        return [
+            of
+            for row, of in known
+            if of is not row
+            and any(
+                model.part_id == of.part_id and is_its_model((model.da_name, model.library_name), of.key)
+                for model in models
+            )
+        ]
 
     def _new(self, part_id: int) -> list[_Piece]:
         """What says anew how many of the part the product has."""
@@ -1432,8 +1463,13 @@ class _Opening(_Kit):
             pieces = [replace(one, told=not self._is_said_since(one)) for one in self._pieces(asked) if one.row is row]
             if row.id in gone:
                 left.add(self.option)
-                at = {int(number): abs(when) for number, when in self.da.lists[key].items()}
-                since = [of for other, of in passed if of.counts[key] and at.get(other.id, 0) >= at.get(row.id, 0)]
+                when = {int(number): (at, out) for number, (at, out) in self.da.lists[key].items()}
+                last = when.get(row.id, (0, 0))[1]
+                since = [  # what was still there when this one left had the count, or has taken it over
+                    of
+                    for other, of in passed
+                    if of.counts[key] and when.get(other.id, (0, 0))[not self._is_dropped(other, of)] >= last
+                ]
                 known = {of.part_id for of in (*(of for _, of in self.stands), *since)}
                 pieces = [self._unless_known(piece, known) for piece in pieces]
             if of_the_first:
@@ -1466,16 +1502,18 @@ class _Opening(_Kit):
 
     def _is_said_since(self, piece: _Piece) -> bool:
         """How the part is printed another file has said after this one, whatever variant's list it is of. Of one
-        list its model says, else the first of its 3MFs."""
+        list its model says, whatever is said of the 3MFs beside it, else the first of them."""
         if (part := self._part_of(piece, {})) is None:
             return False
-        said: dict[int, tuple[int, bool, int]] = {}
-        models = {row.id for row in self.rows if not is_set(row)}
-        for listed in (self.da.lists or {}).values():
-            for place, (number, at) in enumerate(listed.items()):
-                word = abs(at), int(number) in models, -place
-                said[int(number)] = max(said.get(int(number), word), word)
+        models = {str(row.id) for row in self.rows if not is_set(row) and row.part_id == part.id}
         never = 0, False, 0
+        said: dict[int, tuple[int, bool, int]] = {}
+        for listed in (self.da.lists or {}).values():
+            beside = [listed[number] for number in models & listed.keys()]
+            for place, (number, (at, _)) in enumerate(listed.items()):
+                is_model = number in models
+                if is_model or not any(since <= at and (not left or left > at) for since, left in beside):
+                    said[int(number)] = max(said.get(int(number), never), (at, is_model, -place))
         return any(
             of.part_id == part.id and of.counts and said.get(row.id, never) > said.get(piece.row.id, never)
             for row, of in self._told()
@@ -1587,14 +1625,15 @@ class _Following(_ByList):
             replace(piece, told=piece.row.id in told)
             for piece in self._pieces([self._ask(rows[n], qty, told.get(n)) for n, qty in files.items() if qty])
         ]
-        # What the list has only by another file now stands with the count it had when it left, or is not known yet as
-        # the part that file makes.
-        changed = [
-            piece
-            for piece in pieces
-            if (piece.row.id, None if piece.whole else piece.key) in differs
-            or (not piece.qty and ((piece.of.counts or {}).get(key) or piece.of.part_id not in self.parts))
-        ]
+        changed, new = [], set()
+        for piece in pieces:  # what answers for another comes before it
+            is_new = (piece.row.id, None if piece.whole else piece.key) in differs
+            # What this list has by another file may stand in the product with the count it had when it left.
+            if is_new or (not piece.qty and (piece.of.counts or {}).get(key) and id(piece.like) in new):
+                new.add(id(piece.of))
+            elif piece.qty or piece.of.part_id in self.parts:  # else it is not known as the part that file makes
+                continue
+            changed.append(piece)
         gone = [of for row in left for of in (row, *self.objects[row.id].values()) if self._says(row, of)]
         gone += [of for row, _ in reread for of in self._gone_from(row)]
         news = {row.id for row, _ in reread} | told.keys()
@@ -1606,6 +1645,7 @@ class _Following(_ByList):
             still += [n for n, qty in order.files.items() if qty]
         out = {row.id for row in left}  # a newer order's list may be another: only the ticks change it
         still = dict.fromkeys([*(n for n in still if n not in out), *sorted(news)])
+        self.behind |= {n for n, qty in files.items() if qty and n not in still}
         self.stands = [(row, of) for row, of in self._told() if row.id in still and not self._is_dropped(row, of)]
         self._is_list(still, told)
 

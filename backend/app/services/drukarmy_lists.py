@@ -62,7 +62,7 @@ def counted(files: Sequence[Listed]) -> dict[int, Counted]:
     for file in files:
         before = once.get(file.file_id)
         once[file.file_id] = replace(file, qty=before.qty + file.qty) if before else file
-    models = {number: _keys(file.names) for number, file in once.items() if not file.contents and file.names}
+    models = {number: file.names for number, file in once.items() if not file.contents and file.names}
     told: dict[int, Counted] = {}
     sets: dict[frozenset[tuple[str, int]], int] = {}
     for number, file in once.items():
@@ -79,15 +79,16 @@ def counted(files: Sequence[Listed]) -> dict[int, Counted]:
         by_model = {
             key: model
             for key in copies
-            if (model := next((n for n, names in models.items() if one_name({key}, names)), None)) is not None
+            if (model := next((n for n, names in models.items() if is_its_model(names, key)), None)) is not None
         }
         objects = {key: count for key, count in copies.items() if key not in by_model}
         told[number] = Counted(objects=objects, by_model=by_model)
     return told
 
 
-def _keys(names: Iterable[str]) -> set[str]:
-    return {name_key(canonicalize(name)) for name in names}
+def is_its_model(names: Iterable[str], key: str) -> bool:
+    """Whether a model of the list, by all it is called, is this object of a ready 3MF, and counts it."""
+    return one_name({key}, {name_key(canonicalize(name)) for name in names})
 
 
 # --- a list that is another one now --------------------------------------------------------

@@ -68,6 +68,17 @@ class Window(Lists):
     def bush(self, qty: int = 4, **changes) -> dict:
         return self.keeps(BUSH, qty=qty, at=4, **changes)
 
+    def another(self, name: str, *plates, **changes) -> dict:
+        """A second ready 3MF."""
+        path = project(self.folder / "another.3mf", [list(plate) for plate in plates])
+        return self.keeps(name, path.read_bytes(), **changes)
+
+    async def heights(self) -> dict[str, float]:
+        """How every part of the product is printed."""
+        parts = await self.all(ProductPart)
+        await self.db.commit()
+        return {part.name: own(part.print_params).get("layer_height") for part in parts}
+
     async def door(self, out: dict, door: str = "", **choice) -> httpx.Response:
         """The answer, once what a press loads is there: the tests' SQLite is one connection for everybody."""
         self.answered.clear()
@@ -500,8 +511,88 @@ async def test_a_count_alone_says_nothing_of_the_printing(window):
     window.lists(window.lid(qty=5, layer_height=0.3), variant=BIG)
     await window.applies(one)
     await drukarmy_unpack.runtime.pass_once()
-    said = {part.name: own(part.print_params)["layer_height"] for part in await window.all(ProductPart)}
-    assert said == {"кришка": 0.1, "корпус": 0.1}
+    assert await window.heights() == {"кришка": 0.1, "корпус": 0.1}
+
+
+async def test_a_press_leaves_alone_what_it_is_not_about(window):
+    """The product counts the lids by the other of two 3MFs that hold the same: an order that follows a third says
+    nothing of them."""
+    first = window.ready(["кришка"] * 4 + ["корпус"])
+    same = window.another("А1.3mf", ["кришка"] * 4 + ["корпус"], at=0)
+    third = window.another("вісь.3mf", ["кришка"] * 2 + ["вісь"], at=9)
+    out = await window.of(first, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    window.lists(same, first, third, window.hook(), variant=SMALL)
+    await window.applies(out)
+    await drukarmy_unpack.runtime.pass_once()
+    await window.of(same, first, third, window.hook(), request=7, variant=SMALL)
+    window.lists(same, first, third, window.hook(qty=2), variant=SMALL)
+    await window.applies(out)
+    assert await window.product() == {"кришка": 6, "корпус": 1, "вісь": 1, "гак": 2}
+    third = window.another("вісь.3mf", ["кришка"] * 2 + ["вісь"], at=9, qty=2)
+    window.lists(same, first, third, window.hook(qty=2), variant=SMALL)
+    block = await window.applies(out)
+    assert await window.kit(out) == await window.product() == {"кришка": 8, "корпус": 1, "вісь": 2, "гак": 2}
+    assert not block["notes"]
+
+
+@pytest.mark.parametrize("came", ["the model", "the 3MF"])
+async def test_in_the_product_too_a_model_counts_its_part_alone(window, came):
+    """An order follows its list while the product is of a newer one: each has the lid by another file."""
+    listed = {"the model": window.lid(qty=4), "the 3MF": window.ready(["кришка"] * 2 + ["корпус"])}
+    out = await window.of(window.hook(), variant=SMALL)
+    await window.of(window.hook(), *(one for name, one in listed.items() if name != came), request=7, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    window.lists(window.hook(), listed[came], variant=SMALL)
+    await window.applies(out)
+    await drukarmy_unpack.runtime.pass_once()
+    assert (await window.kit(out))["кришка"] == (4 if came == "the model" else 2)
+    assert await window.product() == {"гак": 1, "кришка": 4, "корпус": 1}
+    window.lists(window.hook(qty=2), listed[came], variant=SMALL)
+    block = await window.applies(out)
+    assert await window.product() == {"гак": 2, "кришка": 4, "корпус": 1}
+    assert not block["notes"]
+
+
+async def test_a_press_says_nothing_of_a_file_the_product_let_go(window):
+    """The model leaves an older order, and its lids are the 3MF's there. The product has neither any more."""
+    ready = window.ready(["кришка"] * 2 + ["корпус"])
+    out = await window.of(ready, window.lid(qty=4), window.hook(), variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    await window.of(window.hook(), request=7, variant=SMALL)
+    window.lists(ready, window.hook(), variant=SMALL)
+    await window.applies(out)
+    assert await window.kit(out) == {"кришка": 2, "корпус": 1, "гак": 1}
+    assert await window.product() == {"кришка": 4, "корпус": 1, "гак": 1}
+    three = await window.of(window.lid(qty=5), window.hook(), request=8, variant=SMALL)
+    assert await window.product() == {"кришка": 5, "корпус": 1, "гак": 1}
+    assert "count_kept" not in [one["code"] for one in (await window.come(three))["notes"]]
+
+
+@pytest.mark.parametrize("pressed", ["the 3MF", "its parameters"])
+async def test_a_model_counts_its_part_beside_an_unread_3mf(window, pressed):
+    """Both leave at once, and only then is the 3MF read: what the press said of it is no word on the lid."""
+    model, sets = window.lid(qty=4, layer_height=0.3), ["кришка"] * 2 + ["корпус"]
+    before = [model] if pressed == "the 3MF" else [model, window.ready(sets, layer_height=0.2)]
+    out = await window.of(*before, variant=SMALL)
+    window.lists(model, window.ready(sets, layer_height=0.1), variant=SMALL)
+    await window.applies(out)
+    await window.of(window.hook(), request=7, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    assert await window.product() == {"кришка": 4, "корпус": 1, "гак": 1}
+    assert (await window.heights())["кришка"] == 0.3
+
+
+async def test_a_3mf_says_nothing_of_what_a_model_counts(window):
+    """The other variant's 3MF is the last to say how the lid is printed: the ticked parameters are of the body."""
+    model, sets = window.lid(qty=4, layer_height=0.3), ["кришка"] * 2 + ["корпус"]
+    one = await window.of(model, window.ready(sets, layer_height=0.2), variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    await window.of(window.another("вісь.3mf", ["кришка"], ["вісь"], at=9, layer_height=0.1), request=7, variant=BIG)
+    window.lists(model, window.ready(sets, layer_height=0.25), variant=SMALL)
+    await window.applies(one)
+    await drukarmy_unpack.runtime.pass_once()
+    assert await window.heights() == {"кришка": 0.1, "корпус": 0.25, "вісь": 0.1}
 
 
 async def test_a_3mf_uploaded_anew_is_no_newer_one(window):
