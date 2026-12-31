@@ -31,7 +31,7 @@ from backend.app.utils.printer_models import normalize_model_name
 PURCHASED_KEY_PREFIX = "purchased:"
 #: DrukArmy's site puts a number before the name of a file saved from it. A size is shorter.
 _SAVED_AS = re.compile(r"^\d{5,}_")
-_ENDING = re.compile(r"\.(?:stl|stp|step|3mf|obj|ply|amf)$")
+_ENDING = re.compile(r"\.(?:stl|stp|step|3mf|obj|ply|amf)$", re.IGNORECASE)
 
 
 def purchased_name_key(name: str) -> str:
@@ -163,6 +163,11 @@ def one_name(some: Iterable[str], others: Iterable[str]) -> bool:
     """Two sets of keys call one thing, as :func:`part_called` tells it."""
     some, others = ({_SAVED_AS.sub("", name) for name in names} for names in (some, others))
     return _same_file(some, others)
+
+
+def without_ending(name: str) -> str:
+    """A model file's name without its ending."""
+    return _ENDING.sub("", name) or name
 
 
 def _same_file(some: set[str], others: set[str]) -> bool:

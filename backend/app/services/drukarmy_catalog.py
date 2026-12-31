@@ -1,6 +1,7 @@
 """DrukArmy's product as a product of the Workshop (spec drukarmy-orders, §3).
 
-The one writer of ``drukarmy_products``, ``drukarmy_variants`` and ``drukarmy_files``.
+The one writer of ``drukarmy_products``, ``drukarmy_variants``, ``drukarmy_files`` and
+``drukarmy_file_parts``.
 
 :func:`build` makes the product a take is printed from, or brings the known one up to date. What
 DrukArmy asks for is one kit, and it always comes out whole: what cannot stand in the product goes
@@ -13,6 +14,10 @@ a value that is not that one was changed here and is not written over.
 - A part made by such a later list stands in the product with 0. While nobody edited the part
   (``auto``) that zero is ours, and the first variant with the file replaces it.
 - A file is known by the moment it was made, and by its name when several share it.
+- A ready 3MF is the parts on its plates (spec drukarmy-files, §2). Until somebody has loaded it nobody
+  knows them, and a part for the whole file stands for it: a placeholder. :func:`open_up` puts the parts
+  in its place, and a take that comes later makes them at once. A placeholder its person changed is a part
+  of theirs, and the file stays that one part.
 
 DrukArmy's code may be a SKU here already: that product is the one that was taken, and the take goes into
 it (``DrukArmyProduct.adopted``; a person may ask for a product of its own instead). The options the SKU
@@ -32,15 +37,25 @@ from dataclasses import dataclass
 from itertools import chain, count
 from typing import Any
 
-from sqlalchemy import null, select, update
+from sqlalchemy import delete, exists, null, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.db_dialect import insert_ignoring_conflicts
-from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
-from backend.app.models.product import Product, ProductPart, ProductSku, sku_key
+from backend.app.models.drukarmy import (
+    DrukArmyFileCopy,
+    DrukArmyFilePart,
+    DrukArmyProduct,
+    DrukArmyProductFile,
+    DrukArmyTake,
+    DrukArmyVariant,
+)
+from backend.app.models.library import LibraryFile
+from backend.app.models.part_stock import ProductPartStockMovement
+from backend.app.models.product import Product, ProductPart, ProductPlate, ProductSku, sku_key
 from backend.app.models.product_variant import ProductVariantGroup, ProductVariantOption, bare_name, variant_key
 from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
-from backend.app.services import line_config, part_images, product_skus, product_variants
+from backend.app.services import line_config, order_part_removal, part_images, product_skus, product_variants
+from backend.app.services.drukarmy_lists import Listed, counted, version_key
 from backend.app.services.drukarmy_reading import (
     SpecFile,
     TakeFacts,
@@ -49,10 +64,18 @@ from backend.app.services.drukarmy_reading import (
     value_words,
     variant_name,
 )
+from backend.app.services.library_file_preparation import Held
 from backend.app.services.line_composition import Composition, composition, default_options, standard_per
 from backend.app.services.part_names import canonicalize, name_key
-from backend.app.services.part_print_params import own
-from backend.app.services.product_composition import known_by, part_called, part_index
+from backend.app.services.part_print_params import Stored, own, typed, without_estimate
+from backend.app.services.product_composition import (
+    KEY_MAX,
+    known_by,
+    part_called,
+    part_index,
+    plate_key_counts,
+    without_ending,
+)
 from backend.app.services.product_gate import ProductBusy, lock_configurations, product_gate
 from backend.app.services.product_merge_plan import CodeMove, MergeMap
 from backend.app.utils.filename import MAX_FILENAME_BYTES, safe_path_component
@@ -75,6 +98,8 @@ class Built:
     part_counts: dict[int, int]  # only what differs from the product's standard
     files: list[tuple[DrukArmyProductFile, SpecFile]]
     notes: list[dict[str, Any]]
+    #: Of every ready 3MF: the version the order is made of, and as what (``DrukArmyTake.contents``).
+    contents: dict[int, dict[str, str]]
 
 
 async def build(
@@ -84,17 +109,18 @@ async def build(
     lang: str,
     *,
     separate_product: bool = False,
+    user_id: int | None = None,
 ) -> Built:
     """The product, variant and parts of a take. Flushes, never commits; names are stored in ``lang``.
 
     ``files`` None – DrukArmy does not show the list any more: the product stands as it is.
     ``separate_product`` – a product of its own, though another has the SKU. Asked once: from then on
-    the code is that product.
+    the code is that product. ``user_id`` – who takes it: a ready 3MF is the version of their own copy.
 
     The caller's transaction has read nothing yet. ``ProductBusy`` – somebody is changing the
     product's orders or stock this moment, and the whole transaction is to be tried again.
     """
-    return await _Build(db, facts, lang, separate_product).run(files)
+    return await _Build(db, facts, lang, separate_product, user_id).run(files)
 
 
 @dataclass(frozen=True)
@@ -112,48 +138,514 @@ async def known_product(db: AsyncSession, code: str) -> KnownProduct | None:
     return KnownProduct(found.id, found.name, made is not None) if found else None
 
 
-class _Build:
-    def __init__(self, db: AsyncSession, facts: TakeFacts, lang: str, separate_product: bool) -> None:
-        self.db, self.facts, self.lang = db, facts, lang if lang in _GROUP else "en"
-        self.separate = separate_product  # asked for, though another product has the SKU
-        self.key = set_key(facts.options)  # "" – the request names no variant
-        self.variant = self.key and (variant_name(facts.options, self.lang) or facts.variant_sku or "?")
+# --- What a ready 3MF holds -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OpenedUp:
+    """What the parts of a ready 3MF became in the product, in place of the part that stood for it."""
+
+    product_id: int
+    #: That part, when it is still there: nobody has to print it any more. None – it became the only kind of object.
+    placeholder_id: int | None
+    became: int | None
+    parts: dict[str, int]  # an object's key → its part
+    #: A person made the placeholder their own: nothing was written.
+    changed: bool
+    notes: dict[str, list[dict[str, Any]]]  # by the variant whose list they are of
+
+
+async def keep_contents(db: AsyncSession, file_id: int, version: str, held: list[Held] | None) -> None:
+    """Remember what stands on the plates of a version; ``held`` None – it does not say. It is of the file, not of
+    whose copy was read, and one version is read once."""
+    known = select(DrukArmyProductFile).where(DrukArmyProductFile.id == file_id).with_for_update()
+    row = await db.scalar(known.execution_options(populate_existing=True))
+    if row is None or version in (row.contents or {}):
+        return
+    if held is None or any(len(one.key) > KEY_MAX for one in held):
+        held = []
+    row.contents = {**(row.contents or {}), version: [list(one) for one in held]}
+    await db.flush()
+
+
+async def open_up(db: AsyncSession, file_id: int, version: str) -> OpenedUp | None:
+    """Put the parts of a ready 3MF, as ``version`` has them, where a part for the whole file stood. Flushes, never
+    commits; the orders that hold that part are the caller's.
+
+    None – nothing stands for the file, or that version is not known. ``ProductBusy`` – as :func:`build`."""
+    found = select(DrukArmyProductFile.da_product_id, DrukArmyProduct.product_id).join(
+        DrukArmyProduct, DrukArmyProduct.id == DrukArmyProductFile.da_product_id
+    )
+    known = (await db.execute(found.where(DrukArmyProductFile.id == file_id))).first()
+    if known is None or known.product_id is None:
+        return None
+    await product_gate(db, [known.product_id])
+    mine = select(DrukArmyProduct).where(DrukArmyProduct.id == known.da_product_id).with_for_update()
+    da = await db.scalar(mine.execution_options(populate_existing=True))
+    if da.product_id != known.product_id:
+        raise ProductBusy("products")
+    await lock_configurations(db, da.product_id)
+    return await _Opening(db, "en").run(da, file_id, version)
+
+
+def is_set(row: DrukArmyProductFile) -> bool:
+    """A ready 3MF: a file of parts, not one part."""
+    return bool(row.printable) and _is_3mf(row.da_name)
+
+
+def _is_3mf(name: str) -> bool:
+    return name.lower().endswith(".3mf")
+
+
+def held_in(row: DrukArmyProductFile, version: str) -> tuple[Held, ...] | None:
+    """What that version of a ready 3MF holds; None – nobody has read it, nothing – it does not say."""
+    said = (row.contents or {}).get(version)
+    return None if said is None else tuple(Held(*one) for one in said)
+
+
+def _newest(row: DrukArmyProductFile) -> tuple[Held, ...]:
+    """What the newest version anybody has read holds."""
+    return next((held for version in sorted(row.contents or {}, reverse=True) if (held := held_in(row, version))), ())
+
+
+# --- What a list of files makes of a product ---------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """A file of a list."""
+
+    row: DrukArmyProductFile
+    qty: int
+    params: Stored
+    title: str | None = None
+
+
+@dataclass(frozen=True)
+class _Piece:
+    """What of a file is one part: the file itself, or an object on the plates of a ready 3MF."""
+
+    row: DrukArmyProductFile
+    of: DrukArmyProductFile | DrukArmyFilePart  # it keeps the part, and how many were last said
+    qty: int
+    key: str
+    name: str
+    title: str
+    params: Stored
+    #: Who answers for the same part in this list, when it is not this object.
+    like: DrukArmyProductFile | DrukArmyFilePart | None = None
+
+    @property
+    def whole(self) -> bool:
+        return self.of is self.row
+
+
+class _Kit:
+    """A product as one of DrukArmy's variants takes it, and what a list of files makes of it."""
+
+    da: DrukArmyProduct
+    product_id: int
+    parts: dict[int, ProductPart]
+    rows: list[DrukArmyProductFile]
+    objects: dict[int, dict[str, DrukArmyFilePart]]
+    ours: set[int]
+    standing: set[int]  # the parts that made the product until now
+    chosen: set[int]
+
+    def __init__(self, db: AsyncSession, lang: str) -> None:
+        self.db, self.lang = db, lang if lang in _GROUP else "en"
+        self.key = ""  # "" – the list names no variant
+        self.variant: str | None = None  # and what it is called
         self.group: ProductVariantGroup | None = None
         self.option: int | None = None
         self.shared = False  # the option is a variant of another code as well
         self.base: dict[int, int] = {}  # group → option: what the code's SKU names in a person's product
-        self.by_name: set[int] = set()  # a person's parts that this take was the first to know by a file's name
-        self.loose: set[int] = set()  # parts that could not be bound to «no variant»
-        self.wanted: dict[int, int] = {}  # part → how many the take needs for a unit
+        self.by_name: set[int] = set()  # a person's parts that this list was the first to know by a file's name
+        self.wanted: dict[int, int] = {}  # part → how many the list needs for a unit
         self.notes: list[dict[str, Any]] = []
+        self.theirs = False  # the kit was here before DrukArmy's: it is compared with the list and never written
+        self.first = False  # a list without a variant that the product itself is made of
+        self.contents: dict[int, tuple[Held, ...]] = {}  # of the ready 3MFs that are taken by their parts
+        self.typed: Stored = None  # a person's parameters for every part made here
+        self.on_plates: set[str] | None = None  # what the product's other 3MFs hold
 
-    async def run(self, files: Sequence[SpecFile] | None) -> Built:
-        db = self.db
-        self.da, known = await _claim(db, self.facts.code, self.separate)
-        created = await self._open_product(known)
-        self.parts = {part.id: part for part in await _parts(db, self.product.id)}
-        self.rows = list(
-            await db.scalars(
-                select(DrukArmyProductFile)
-                .where(DrukArmyProductFile.da_product_id == self.da.id)
-                .order_by(DrukArmyProductFile.id)
-                .execution_options(populate_existing=True)
-            )
-        )
-        self.ours = {row.part_id for row in self.rows} & self.parts.keys()
-        # The parts that made the product until now.
+    async def _load(self) -> None:
+        db, now = self.db, {"populate_existing": True}
+        self.parts = {part.id: part for part in await _parts(db, self.product_id)}
+        mine = select(DrukArmyProductFile).where(DrukArmyProductFile.da_product_id == self.da.id)
+        self.rows = list(await db.scalars(mine.order_by(DrukArmyProductFile.id).execution_options(**now)))
+        self.objects = defaultdict(dict)
+        held = select(DrukArmyFilePart).where(DrukArmyFilePart.file_id.in_([row.id for row in self.rows]))
+        for found in await db.scalars(held.order_by(DrukArmyFilePart.id).execution_options(**now)):
+            self.objects[found.file_id][found.key] = found
+        self.ours = {of.part_id for of in self._told()} & self.parts.keys()
         self.standing = {
             part.id
             for part in self.parts.values()
             if part.id in self.ours or (self.da.adopted and part.kind == "printed" and not part.ignored)
         }
-        da_variant = await self._choose()
+
+    def _told(self, beside: DrukArmyProductFile | None = None) -> Iterable[DrukArmyProductFile | DrukArmyFilePart]:
+        """Everything a part and its count are said of; ``beside`` – but this file."""
+        for row in self.rows:
+            if row is not beside:
+                yield row
+                yield from self.objects[row.id].values()
+
+    def _last(self, part_id: int, *, beside: DrukArmyProductFile | None = None) -> int | None:
+        """How many of the part this variant's list had the last time; None – it had none. ``beside`` – only
+        by the other files."""
+        said = [
+            of.counts[self.key] for of in self._told(beside) if of.part_id == part_id and self.key in (of.counts or {})
+        ]
+        return sum(said) if said else None
+
+    def _named_by_sku(self, groups: Iterable[ProductVariantGroup]) -> dict[int, int]:
+        named = self.da.sku_options or () if self.da.adopted else ()
+        return {group.id: option.id for group in groups for option in group.options if option.id in named}
+
+    async def _choices(self) -> dict[int, int]:
+        """The options the line takes, and with them what is in its kit."""
         if self.group is not None:
             self.base.pop(self.group.id, None)  # the request says it itself
         choices = {**self.base, **({self.group.id: self.option} if self.group else {})}
-        defaults = (await default_options(db, [self.product.id]))[self.product.id]
+        defaults = (await default_options(self.db, [self.product_id]))[self.product_id]
         self.chosen = set({**defaults, **choices}.values())
-        # The kit was here before DrukArmy's: it is compared with the list and never written.
+        return choices
+
+    async def _is_shared(self, option_id: int) -> bool:
+        return any(other.da_product_id != self.da.id for other in await self._variants_at(option_id))
+
+    async def _variants_at(self, option_id: int) -> Sequence[DrukArmyVariant]:
+        return (await self.db.scalars(select(DrukArmyVariant).where(DrukArmyVariant.option_id == option_id))).all()
+
+    def _ours_in_full(self) -> list[int]:
+        """The variant with the options its SKU stands on: other combinations of the product are not it."""
+        return [*(option for group, option in self.base.items() if group != self.group.id), self.option]
+
+    def _bound_to(self) -> list[int]:
+        """What a part of this list is written for. An option BamDude has added is in no kit but the code's
+        own. Where another code has it too, or the list is of a person's options alone, their other
+        combinations have kits already, so the part is for the very one the line takes."""
+        if self.shared or (self.option is None and self.da.adopted):
+            return sorted(self.chosen)
+        return self._ours_in_full() if self.option is not None else []
+
+    # --- what its files make of it --------------------------------------------------------
+
+    async def _take_parts(self, asked: Sequence[_Asked], only: DrukArmyProductFile | None = None) -> None:
+        """Every part of the list, its count and its print parameters. ``only`` – what one file of it makes:
+        of the others the last word stands."""
+        pieces = [piece for piece in self._pieces(asked) if only is None or piece.row is only]
+        by_key = part_index(self.parts.values())
+        made: set[int] = set()
+        self.answers: dict[int, list[_Piece]] = defaultdict(list)
+        for piece in pieces:
+            if not piece.qty:
+                continue
+            part = self._part_of(piece, by_key)
+            if part is None:
+                part = await self._make_part(piece)
+                made.add(part.id)
+                if self.theirs:
+                    self._note("part_new_zero", piece, theirs=piece.qty)
+                elif self.da.adopted and self.standing:
+                    self._note("part_new", piece)
+            elif piece.whole or (part.id not in made and part.id not in self.answers):
+                self._take_params(part, piece)
+            piece.of.part_id = part.id
+            self._learn(part, piece)
+            self.answers[part.id].append(piece)
+        for part_id, answers in self.answers.items():
+            part, first = self.parts[part_id], answers[0]
+            others = self._last(part_id, beside=only) or 0 if only is not None else 0
+            total = min(sum(piece.qty for piece in answers) + others, line_config.MAX_COUNT)
+            if part.ignored:  # a person said it is no part of the product, and no line may want it
+                self._note("count_kept", first, ours=0, theirs=total)
+                continue
+            self.wanted[part_id] = total
+            if first.whole and self._is_beside(first.row):
+                continue  # what the product has of the file is of the version before
+            if part_id in made:
+                if not self.theirs and (self.key or self.first):
+                    await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
+            elif self.theirs or (self.da.adopted and not self.key):
+                self._compare(part, total, first)
+            elif self.key:
+                await self._take_count(part, total, self._last(part_id), first)
+            elif self.first and (_is_our_zero(part) or await self._is_seeded(part)):
+                await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
+        for piece in pieces:
+            if piece.qty:
+                piece.of.counts = {**(piece.of.counts or {}), self.key: piece.qty}
+            else:
+                if piece.of.part_id not in self.parts:
+                    piece.of.part_id = piece.like.part_id if piece.like else None
+                    if (part := self.parts.get(piece.of.part_id)) is not None:
+                        self._learn(part, piece)
+                self._leave(piece.of, said=True)
+        for row in {piece.row.id: piece.row for piece in pieces}.values():
+            there = {held.key for held in self.contents.get(row.id, ())}
+            for key, of in self.objects[row.id].items():
+                if key not in there and self.key in (of.counts or {}):
+                    if there and of.counts[self.key]:
+                        self._note("file_left", _Piece(row, of, 0, key, key, key, None))
+                    self._leave(of)
+
+    def _pieces(self, asked: Sequence[_Asked]) -> list[_Piece]:
+        """The files that are one part, then the objects of the others: a model comes before what it stands for."""
+        printed = [entry for entry in asked if entry.row.printable]
+        told = counted(
+            [
+                Listed(
+                    entry.row.id,
+                    entry.qty,
+                    frozenset() if is_set(entry.row) else frozenset({entry.row.da_name, entry.row.library_name}),
+                    self.contents.get(entry.row.id),
+                )
+                for entry in printed
+            ]
+        )
+        files = {entry.row.id: entry for entry in printed}
+        wholes, objects = [], []
+        for number, entry in files.items():
+            row, count, held = entry.row, told[number], self.contents.get(number, ())
+            if not held:
+                title = entry.title or row.library_name.rpartition(".")[0] or row.library_name
+                key = _key(row.library_name)
+                wholes.append(_Piece(row, row, count.whole, key, row.library_name, title, entry.params))
+            alone = sum(one.copies for one in held) == 1
+            params = entry.params if alone else without_estimate(entry.params)
+            for one in held:
+                of = self._object(row, one.key)
+                like = self.objects[count.same_as][one.key] if count.same_as is not None else None
+                if (model := count.by_model.get(one.key)) is not None:
+                    like = files[model].row
+                    if like.part_id not in self.parts and of.part_id in self.parts:
+                        # The model came into the list after the set: its part is there already.
+                        like.part_id, like.params = of.part_id, like.params or row.params
+                title = without_ending(one.name)
+                objects.append(_Piece(row, of, count.objects.get(one.key, 0), one.key, one.name, title, params, like))
+        return wholes + objects
+
+    def _object(self, row: DrukArmyProductFile, key: str) -> DrukArmyFilePart:
+        found = self.objects[row.id].get(key)
+        if found is None:
+            found = self.objects[row.id][key] = DrukArmyFilePart(file_id=row.id, key=key)
+            self.db.add(found)
+        return found
+
+    def _part_of(self, piece: _Piece, by_key: dict[str, ProductPart]) -> ProductPart | None:
+        if piece.of.part_id in self.parts:
+            return self.parts[piece.of.part_id]
+        if piece.whole:  # a part deleted here and made again by hand under the file's name is the file's part
+            return by_key.get(piece.key)
+        standing = {row.part_id for row in self.rows if is_set(row)}
+        part = part_called(
+            [
+                part
+                for part in self.parts.values()
+                if part.kind == "printed" and not (part.auto and part.id in standing)
+            ],
+            [piece.key],
+        )
+        if part is not None and self.da.adopted and part.id not in self.ours:
+            self.by_name.add(part.id)
+        return part
+
+    def _learn(self, part: ProductPart, piece: _Piece) -> None:
+        """What is cut from the 3MF is counted by the names of its objects."""
+        if not piece.whole and piece.key not in part_index(self.parts.values()):
+            part.aliases = [*(part.aliases or [part.name_key]), piece.key]
+
+    def _is_beside(self, row: DrukArmyProductFile) -> bool:
+        """The file stands as one part though the product has its parts: of a version read before."""
+        return bool(self.objects[row.id]) and is_set(row)
+
+    def _leave(self, of: DrukArmyProductFile | DrukArmyFilePart, *, said: bool = False) -> None:
+        """The list has none of it: none in the line. What the product has stays, so it is still what was said
+        last – unless another file answers for the part now. ``said`` – the list does have it, only by another."""
+        if of.part_id in self.parts:
+            self.wanted.setdefault(of.part_id, 0)
+        if of.part_id in self.answers or (said and self.key not in (of.counts or {})):
+            of.counts = {**(of.counts or {}), self.key: 0}
+
+    async def _make_part(self, piece: _Piece) -> ProductPart:
+        """It stands in no kit yet."""
+        part = ProductPart(
+            product_id=self.product_id,
+            kind="printed",
+            name=_apart(
+                piece.title,
+                f"{self.variant} – {piece.title}" if self.variant else piece.title,
+                _is_free({variant_key(other.name) for other in self.parts.values()}),
+                lambda text, number: f"{text[: _NAME_LENGTH - len(number)]}{number}",
+            ),
+            name_key=piece.key,
+            qty_per_unit=0,
+            aliases=[piece.key],
+            auto=True,
+            sort_order=max((other.sort_order for other in self.parts.values()), default=-1) + 1,
+            option_links=[],
+            print_params=self.typed or piece.params,
+        )
+        self.db.add(part)
+        await self.db.flush()
+        self.parts[part.id] = part
+        return part
+
+    async def _is_seeded(self, part: ProductPart) -> bool:
+        """BamDude made it of a 3MF's plates before it could read them for the product (``product_sync``): as many
+        as stand there, in every variant. When a 3MF of a person's holds it too, whose it is nobody can tell."""
+        if self.da.adopted or not part.auto or part.option_links or part.id in self.ours:
+            return False
+        if self.on_plates is None:
+            copies = (
+                select(DrukArmyFileCopy.library_file_id)
+                .join(DrukArmyProductFile, DrukArmyProductFile.id == DrukArmyFileCopy.file_id)
+                .where(DrukArmyProductFile.da_product_id == self.da.id, DrukArmyFileCopy.library_file_id.is_not(None))
+            )
+            plates = await self.db.execute(
+                select(ProductPlate.plate_index, LibraryFile.file_metadata)
+                .join(LibraryFile, LibraryFile.id == ProductPlate.library_file_id)
+                .where(ProductPlate.product_id == self.product_id, ProductPlate.library_file_id.not_in(copies))
+            )
+            self.on_plates = {key for index, meta in plates for key in plate_key_counts(meta, index)[0]}
+        return known_by(part).isdisjoint(self.on_plates)
+
+    async def _is_persons(self, part: ProductPart, row: DrukArmyProductFile) -> bool:
+        """The part for a whole 3MF is no more the one BamDude made: renamed, recounted, merged, on a shelf, or
+        an order printing extras holds its count."""
+        if not part.auto or known_by(part) != {_key(row.library_name)}:
+            return True
+        if any(of is not row and of.part_id == part.id for of in self._told()):
+            return True
+        if await self.db.scalar(select(exists().where(ProductPartStockMovement.product_part_id == part.id))):
+            return True
+        try:
+            await line_config.ensure_no_extra_snapshot(self.db, self.product_id, [part.id])
+        except line_config.LineConfigError:
+            return True
+        return False
+
+    async def _take_count(self, part: ProductPart, total: int, last: int | None, piece: _Piece) -> None:
+        """A part the product already has, in this variant's list. ``last`` – what the list said the
+        last time; None – this variant did not have it."""
+        bound = part.bound.get(self.group.id, frozenset())  # none – a person put it in every variant
+        joins = last is None and bound and self.option not in bound
+        if _is_our_zero(part) or await self._is_seeded(part):
+            await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
+        elif (
+            standard_per(part)
+            and (joins or (self.option in bound and self._stands(part) == last))
+            and self._is_apart(part)
+        ):
+            own = {option: qty for option, qty in part.own_counts.items() if option != self.option}
+            if total != standard_per(part) and not self._counts_elsewhere(part):
+                own[self.option] = total
+            await self._write(part, {*_options(part), self.option}, own)
+            if (
+                joins
+                and part.id in self.by_name
+                and self.group.id != self.da.group_id
+                and self.option in _options(part)
+            ):
+                self._note("part_joined", piece)  # it was a part of other variants only, and may be another model
+        self._compare(part, total, piece)
+
+    def _compare(self, part: ProductPart, total: int, piece: _Piece) -> None:
+        ours = dict(self._kit([part])).get(part, 0)
+        if ours != total:
+            self._note("count_kept", piece, ours=ours, theirs=total)
+
+    def _kit(self, parts: Iterable[ProductPart]) -> Composition:
+        """How many of these the product itself puts into a unit of the line."""
+        return composition(list(parts), "product", self.chosen, {})
+
+    def _stands(self, part: ProductPart) -> int:
+        """How many of the part a unit of this variant takes by the product."""
+        bound = part.bound.get(self.group.id)
+        return standard_per(part, {self.option}) if bound is None or self.option in bound else 0
+
+    def _is_apart(self, part: ProductPart) -> bool:
+        """Written into this option, the part stays out of what another code has under it."""
+        apart = [part.bound.get(group) == {option} for group, option in self.base.items()]
+        return not self.shared or (bool(apart) and all(apart))
+
+    def _counts_elsewhere(self, part: ProductPart) -> bool:
+        """Its own counts live in a group of the person's: one part cannot have them in two."""
+        ours = {option.id for option in self.group.options}
+        return any(option not in ours for option in part.own_counts)
+
+    async def _write(
+        self, part: ProductPart, options: set[int], own: dict[int, int], general: int | None = None
+    ) -> None:
+        """The part's binding and counts in the product, unless it may not be changed now."""
+        ticked = _options(part)
+        moved = general is not None or any(
+            part.own_counts.get(option) != own.get(option) for option in ticked & options
+        )
+        if moved:
+            try:
+                await line_config.ensure_no_extra_snapshot(self.db, self.product_id, [part.id])
+            except line_config.LineConfigError:
+                return
+        if await self._bind(part, options, own) and general is not None:
+            part.qty_per_unit = general
+            await self.db.flush()
+
+    async def _bind(self, part: ProductPart, options: set[int], own: dict[int, int] | None = None) -> bool:
+        try:
+            await product_variants.set_part_options(self.db, part, sorted(options), own)
+        except (product_variants.VariantError, line_config.LineConfigError):
+            return False
+        await self.db.flush()
+        return True
+
+    def _take_params(self, part: ProductPart, piece: _Piece) -> None:
+        """The print parameters, until a person changes them."""
+        ours, last, theirs = own(part.print_params), own(piece.row.params), own(piece.params)
+        if not ours or ours in (last, theirs):
+            part.print_params = piece.params
+        elif theirs != last:
+            differ = sorted(name for name in ours.keys() | theirs.keys() if ours.get(name) != theirs.get(name))
+            self._note(
+                "params_kept",
+                piece,
+                ours={name: ours.get(name) for name in differ},
+                theirs={name: theirs.get(name) for name in differ},
+            )
+
+    def _note(self, code: str, of: DrukArmyProductFile | _Piece, **more: Any) -> None:
+        name = of.library_name if isinstance(of, DrukArmyProductFile) else of.name
+        self.notes.append({"code": code, "file": name, **more})
+
+
+class _Build(_Kit):
+    """A take's product, brought up to date with what its request asks for."""
+
+    product: Product
+
+    def __init__(
+        self, db: AsyncSession, facts: TakeFacts, lang: str, separate_product: bool, user_id: int | None
+    ) -> None:
+        super().__init__(db, lang)
+        self.facts, self.user_id = facts, user_id
+        self.separate = separate_product  # asked for, though another product has the SKU
+        self.key = set_key(facts.options)  # "" – the request names no variant
+        self.variant = self.key and (variant_name(facts.options, self.lang) or facts.variant_sku or "?")
+        self.loose: set[int] = set()  # parts that could not be bound to «no variant»
+        self.versions: dict[int, dict[str, str]] = {}
+
+    async def run(self, files: Sequence[SpecFile] | None) -> Built:
+        db = self.db
+        self.da, known = await _claim(db, self.facts.code, self.separate)
+        created = await self._open_product(known)
+        self.product_id = self.product.id
+        await self._load()
+        self.first = not self.ours
+        da_variant = await self._choose()
+        choices = await self._choices()
         if da_variant is not None:
             self.theirs = bool(self.standing) and da_variant.adopted
         else:
@@ -163,7 +655,13 @@ class _Build:
         if files is None:
             self.notes.append({"code": "files_closed"})
         else:
-            await self._take_parts(listed)
+            await self._read_contents(listed)
+            asked = [_Asked(row, file.qty, file.params, in_language(file.title, self.lang)) for row, file in listed]
+            await self._take_parts(asked)
+            units: dict[int, int] = defaultdict(int)  # one file may be listed twice
+            for row, file in listed:
+                units[row.id] += file.qty
+                row.counts, row.params = {**(row.counts or {}), self.key: units[row.id]}, file.params
             self._leave_out({row.id for row, _ in listed})
             self._leave_out_unlisted([file for _, file in listed])
         for part_id in self.loose - self.wanted.keys():
@@ -179,6 +677,7 @@ class _Build:
             self._for_the_line(),
             listed,
             self.notes,
+            self.versions,
         )
 
     # --- the product and its variant -------------------------------------------------
@@ -198,13 +697,7 @@ class _Build:
                 sku = next((row for row in rows if sku_key(row.sku) == sku_key(facts.code)), None)
                 if sku is not None:
                     self.da.sku_options = sorted(sku.options)
-                named = self.da.sku_options or ()
-                self.base = {
-                    group.id: option.id
-                    for group in await product_variants.groups(db, product.id)
-                    for option in group.options
-                    if option.id in named
-                }
+                self.base = self._named_by_sku(await product_variants.groups(db, product.id))
             return False
         self.product = product = Product(
             name=(in_language(facts.name, self.lang) or facts.code)[:_NAME_LENGTH],
@@ -255,7 +748,7 @@ class _Build:
                     await db.flush()
             if option is not None:
                 self.option = option.id
-                self.shared = any(other.da_product_id != self.da.id for other in await self._variants_at(option.id))
+                self.shared = await self._is_shared(option.id)
                 return row
             name = _option_name(name, self.group.options)
             await product_variants.add_option(db, product.id, self.group.id, name)
@@ -270,18 +763,6 @@ class _Build:
             await self._name_sku(sku, lambda: product_skus.create(db, product.id, sku, self._ours_in_full()))
         return row
 
-    def _ours_in_full(self) -> list[int]:
-        """The variant with the options its SKU stands on: other combinations of the product are not it."""
-        return [*(option for group, option in self.base.items() if group != self.group.id), self.option]
-
-    def _bound_to(self) -> list[int]:
-        """What a part of this list is written for. An option BamDude has added is in no kit but the code's
-        own. Where another code has it too, or the list is of a person's options alone, their other
-        combinations have kits already, so the part is for the very one the line takes."""
-        if self.shared or (self.option is None and self.da.adopted):
-            return sorted(self.chosen)
-        return self._ours_in_full() if self.option is not None else []
-
     async def _called(self, words: set[str]) -> ProductVariantOption | None:
         """The group's option of that name, unless it is another variant of this very code."""
         for option in self.group.options:
@@ -290,9 +771,6 @@ class _Build:
             ):
                 return option
         return None
-
-    async def _variants_at(self, option_id: int) -> Sequence[DrukArmyVariant]:
-        return (await self.db.scalars(select(DrukArmyVariant).where(DrukArmyVariant.option_id == option_id))).all()
 
     async def _group(self, groups: Sequence[ProductVariantGroup]) -> ProductVariantGroup | None:
         """The one the variant is in already, the person's own for its trait, BamDude's – the first there is."""
@@ -373,7 +851,8 @@ class _Build:
         for file in files:
             row = self._row_of(file, files, names)
             part = None
-            if file.printable and self.da.adopted and (row is None or row.part_id not in self.parts):
+            is_model = file.printable and not _is_3mf(file.da_name)  # a set is known by its objects
+            if is_model and self.da.adopted and (row is None or row.part_id not in self.parts):
                 part = self._persons_part(file.da_name)
             if row is None:
                 name = self._library_name(file.da_name, taken - (known_by(part) if part else set()))
@@ -431,193 +910,153 @@ class _Build:
         free = [part for part in self.parts.values() if part.kind == "printed" and part.id not in answered]
         return part_called(free, [key])
 
-    async def _take_parts(self, listed: list[tuple[DrukArmyProductFile, SpecFile]]) -> None:
-        """Every printable file's part, its count and its print parameters."""
-        asked: dict[int, int] = defaultdict(int)  # one file may be listed twice
-        for row, file in listed:
-            asked[row.id] += file.qty
-        first = not self.ours
-        by_key = part_index(self.parts.values())
-        files_of: dict[int, list[DrukArmyProductFile]] = defaultdict(list)
-        made: set[int] = set()
-        for row, file in listed:
-            if file.printable:
-                # A part deleted here and made again by hand under the file's name is the file's part.
-                part = self.parts.get(row.part_id) or by_key.get(_key(row.library_name))
-                if part is None:
-                    qty = 0 if self.theirs or not (self.key or first) else asked[row.id]
-                    part = await self._make_part(row, file, qty)
-                    made.add(part.id)
-                    if self.theirs:
-                        self._note("part_new_zero", row, theirs=asked[row.id])
-                    elif self.da.adopted and self.standing:
-                        self._note("part_new", row)
-                else:
-                    self._take_params(part, row, file)
-                row.part_id = part.id
-                if row not in files_of[part.id]:
-                    files_of[part.id].append(row)
-            row.params = file.params
-        for part_id, rows in files_of.items():
-            part, total = self.parts[part_id], min(sum(asked[row.id] for row in rows), line_config.MAX_COUNT)
-            if part.ignored:  # a person said it is no part of the product, and no line may want it
-                self._note("count_kept", rows[0], ours=0, theirs=total)
-                continue
-            self.wanted[part_id] = total
-            if part_id in made:
-                continue
-            if self.theirs or (self.da.adopted and not self.key):
-                self._compare(part, total, rows[0])
-            elif self.key:
-                said = [
-                    row.counts[self.key]
-                    for row in self.rows
-                    if row.part_id == part_id and self.key in (row.counts or {})
-                ]
-                await self._take_count(part, total, sum(said) if said else None, rows[0])
-        for row, _ in listed:
-            row.counts = {**(row.counts or {}), self.key: asked[row.id]}
-
-    async def _make_part(self, row: DrukArmyProductFile, file: SpecFile, qty: int) -> ProductPart:
-        name = in_language(file.title, self.lang) or row.library_name.rpartition(".")[0] or row.library_name
-        key = _key(row.library_name)
-        part = ProductPart(
-            product_id=self.product.id,
-            kind="printed",
-            name=_apart(
-                name,
-                f"{self.variant} – {name}" if self.variant else name,
-                _is_free({variant_key(other.name) for other in self.parts.values()}),
-                lambda text, number: f"{text[: _NAME_LENGTH - len(number)]}{number}",
-            ),
-            name_key=key,
-            qty_per_unit=min(qty, line_config.MAX_COUNT),
-            aliases=[key],
-            auto=True,
-            sort_order=max((other.sort_order for other in self.parts.values()), default=-1) + 1,
-            option_links=[],
-            print_params=file.params,
+    async def _read_contents(self, listed: list[tuple[DrukArmyProductFile, SpecFile]]) -> None:
+        """Which version of each ready 3MF the order is made of – the copy its taker has, else the newest – and
+        whether anybody has read it."""
+        sets = {row.id: (row, file) for row, file in listed if is_set(row)}
+        copies = select(DrukArmyFileCopy.file_id, DrukArmyFileCopy.da_updated_at).where(
+            DrukArmyFileCopy.file_id.in_(sets),
+            DrukArmyFileCopy.user_id == self.user_id,
+            DrukArmyFileCopy.state == "ready",
+            DrukArmyFileCopy.library_file_id.is_not(None),
+            DrukArmyFileCopy.da_updated_at.is_not(None),
         )
-        if qty and (options := self._bound_to()):
-            await product_variants.set_part_options(self.db, part, options)
-        self.db.add(part)
-        await self.db.flush()
-        self.parts[part.id] = part
-        return part
-
-    async def _take_count(self, part: ProductPart, total: int, last: int | None, row: DrukArmyProductFile) -> None:
-        """A part the product already has, in this variant's list. ``last`` – what the list said the
-        last time; None – this variant did not have it."""
-        bound = part.bound.get(self.group.id, frozenset())  # none – a person put it in every variant
-        joins = last is None and bound and self.option not in bound
-        if _is_our_zero(part):
-            await self._write(part, {*_options(part), *self._bound_to()}, {}, general=total)
-        elif (
-            standard_per(part)
-            and (joins or (self.option in bound and self._stands(part) == last))
-            and self._is_apart(part)
-        ):
-            own = {option: qty for option, qty in part.own_counts.items() if option != self.option}
-            if total != standard_per(part) and not self._counts_elsewhere(part):
-                own[self.option] = total
-            await self._write(part, {*_options(part), self.option}, own)
-            if (
-                joins
-                and part.id in self.by_name
-                and self.group.id != self.da.group_id
-                and self.option in _options(part)
-            ):
-                self._note("part_joined", row)  # it was a part of other variants only, and may be another model
-        self._compare(part, total, row)
-
-    def _compare(self, part: ProductPart, total: int, row: DrukArmyProductFile) -> None:
-        ours = dict(self._kit([part])).get(part, 0)
-        if ours != total:
-            self._note("count_kept", row, ours=ours, theirs=total)
-
-    def _kit(self, parts: Iterable[ProductPart]) -> Composition:
-        """How many of these the product itself puts into a unit of the line."""
-        return composition(list(parts), "product", self.chosen, {})
-
-    def _stands(self, part: ProductPart) -> int:
-        """How many of the part a unit of this variant takes by the product."""
-        bound = part.bound.get(self.group.id)
-        return standard_per(part, {self.option}) if bound is None or self.option in bound else 0
-
-    def _is_apart(self, part: ProductPart) -> bool:
-        """Written into this option, the part stays out of what another code has under it."""
-        apart = [part.bound.get(group) == {option} for group, option in self.base.items()]
-        return not self.shared or (bool(apart) and all(apart))
-
-    def _counts_elsewhere(self, part: ProductPart) -> bool:
-        """Its own counts live in a group of the person's: one part cannot have them in two."""
-        ours = {option.id for option in self.group.options}
-        return any(option not in ours for option in part.own_counts)
-
-    async def _write(
-        self, part: ProductPart, options: set[int], own: dict[int, int], general: int | None = None
-    ) -> None:
-        """The part's binding and counts in the product, unless it may not be changed now."""
-        ticked = _options(part)
-        moved = general is not None or any(
-            part.own_counts.get(option) != own.get(option) for option in ticked & options
-        )
-        if moved:
-            try:
-                await line_config.ensure_no_extra_snapshot(self.db, self.product.id, [part.id])
-            except line_config.LineConfigError:
-                return
-        if await self._bind(part, options, own) and general is not None:
-            part.qty_per_unit = general
-            await self.db.flush()
-
-    async def _bind(self, part: ProductPart, options: set[int], own: dict[int, int] | None = None) -> bool:
-        try:
-            await product_variants.set_part_options(self.db, part, sorted(options), own)
-        except (product_variants.VariantError, line_config.LineConfigError):
-            return False
-        await self.db.flush()
-        return True
-
-    def _take_params(self, part: ProductPart, row: DrukArmyProductFile, file: SpecFile) -> None:
-        """The print parameters, until a person changes them."""
-        ours, last, theirs = own(part.print_params), own(row.params), own(file.params)
-        if not ours or ours in (last, theirs):
-            part.print_params = file.params
-        elif theirs != last:
-            differ = sorted(name for name in ours.keys() | theirs.keys() if ours.get(name) != theirs.get(name))
-            self._note(
-                "params_kept",
-                row,
-                ours={name: ours.get(name) for name in differ},
-                theirs={name: theirs.get(name) for name in differ},
-            )
+        theirs = dict((await self.db.execute(copies)).tuples().all()) if sets else {}
+        for number, (row, file) in sets.items():
+            version = version_key(theirs.get(number) or file.updated_at)
+            held, stands = held_in(row, version), self.parts.get(row.part_id)
+            if stands is not None and await self._is_persons(stands, row):
+                became = "changed"
+            elif held is None:
+                became = "waits"
+            elif not held:
+                became = "unread"
+            else:
+                became = "parts"
+                self.contents[number] = held
+                if stands is not None:  # an order still has it: ``open_up`` takes it away there
+                    await self._write(stands, _options(stands), {}, general=0)
+            self.versions[number] = {"at": version, "is": became}
 
     def _leave_out(self, listed: set[int]) -> None:
         """What this list had before and has no more: none in the line, the product keeps it."""
         for row in self.rows:
-            if row.id in listed or row.part_id not in self.parts or self.key not in (row.counts or {}):
+            of = [row, *self.objects[row.id].values()]
+            if (
+                row.id in listed
+                or self.key not in (row.counts or {})
+                or not {o.part_id for o in of} & self.parts.keys()
+            ):
                 continue
-            self.wanted.setdefault(row.part_id, 0)
+            for one in of:
+                if self.key in (one.counts or {}):
+                    self._leave(one)
+            if row.part_id is None:  # its parts keep what was said of them
+                row.counts = {**row.counts, self.key: 0}
             self._note("file_left", row)
 
     def _leave_out_unlisted(self, files: Sequence[SpecFile]) -> None:
         """A printed part of a person's product that stands in this kit though DrukArmy does not list it: none
-        in the line. Not when DrukArmy lists no model, or an archive that may hold the part."""
+        in the line. Not when DrukArmy lists no model, or an archive that may hold the part. A 3MF nobody has
+        read may hold it too, and its parts come into the line later: until then nothing is said of it."""
         if not self.da.adopted or not files or not all(file.printable for file in files):
             return
+        unread = any(entry["is"] == "waits" for entry in self.versions.values())
         for part, _ in self._kit(self.parts.values()):
             if part.kind == "printed" and not part.ignored and part.id not in self.wanted:
                 self.wanted[part.id] = 0
-                self.notes.append({"code": "part_unlisted", "file": part.name})
+                if not unread:
+                    self.notes.append({"code": "part_unlisted", "file": part.name})
 
     def _for_the_line(self) -> dict[int, int]:
         """The counts the product does not give by itself for the line's choices."""
         standard = {part.id: per for part, per in self._kit(self.parts.values())}
         return {part_id: qty for part_id, qty in sorted(self.wanted.items()) if standard.get(part_id, 0) != qty}
 
-    def _note(self, code: str, row: DrukArmyProductFile, **more: Any) -> None:
-        self.notes.append({"code": code, "file": row.library_name, **more})
+
+class _Opening(_Kit):
+    """The parts of a ready 3MF in place of the part that stood for it, in every variant that has the file."""
+
+    async def run(self, da: DrukArmyProduct, row_id: int, version: str) -> OpenedUp | None:
+        self.da, self.product_id = da, da.product_id
+        await self._load()
+        row = next((row for row in self.rows if row.id == row_id), None)
+        held, stands = held_in(row, version) if row else None, self.parts.get(row.part_id) if row else None
+        if not held or stands is None:
+            return None
+        if await self._is_persons(stands, row):
+            return OpenedUp(self.product_id, stands.id, None, {}, True, {})
+        self.contents = {
+            other.id: latest
+            for other in self.rows
+            if other.part_id is None and self.objects[other.id] and (latest := _newest(other))
+        } | {row.id: held}
+        stood = {
+            key: dict(self._kit([stands])).get(stands, 0) > 0
+            for key, qty in (row.counts or {}).items()
+            if qty and await self._stand_in(key)
+        }
+        if not stood:  # its variants are gone from the product
+            return OpenedUp(self.product_id, stands.id, None, {}, True, {})
+        if typed(stands.print_params):
+            self.typed = without_estimate(stands.print_params)
+        became = len(held) == 1 and await self._becomes(stands, row, held[0], version)
+        await self._write(stands, set() if became else _options(stands), {}, general=0)
+        if became:
+            self._object(row, held[0].key).part_id = stands.id
+            stands.aliases = [*known_by(stands), held[0].key]
+            if held[0].copies > 1:
+                stands.print_params = without_estimate(stands.print_params)
+        row.part_id = None
+        notes = {}
+        for key, there in stood.items():
+            await self._stand_in(key)
+            self.first = there
+            if self.group is None:
+                self.theirs = self.da.adopted and not there
+            asked = [_Asked(other, qty, other.params) for other in self.rows if (qty := (other.counts or {}).get(key))]
+            asked.sort(key=lambda entry: entry.row is row)  # what the others make stands
+            await self._take_parts(asked, only=row)
+            if self.notes:
+                notes[key] = self.notes
+        await self.db.flush()
+        part_images.mark_changed(self.db, [self.product_id])
+        objects = self.objects[row.id]
+        parts = {one.key: objects[one.key].part_id for one in held if objects[one.key].part_id in self.parts}
+        return OpenedUp(
+            self.product_id, None if became else stands.id, stands.id if became else None, parts, False, notes
+        )
+
+    async def _stand_in(self, key: str) -> bool:
+        """Look at the product as the variant ``key`` takes it; False – its option is no more."""
+        self.key, self.variant, self.group, self.option = key, None, None, None
+        self.shared, self.theirs, self.wanted, self.notes, self.by_name = False, False, {}, [], set()
+        groups = await product_variants.groups(self.db, self.product_id)
+        self.base = self._named_by_sku(groups)
+        variant = await self.db.scalar(
+            select(DrukArmyVariant).where(DrukArmyVariant.da_product_id == self.da.id, DrukArmyVariant.set_key == key)
+        )
+        for group in groups:
+            for option in group.options:
+                if variant is not None and option.id == variant.option_id:
+                    self.group, self.option = group, option.id
+                    self.variant = option.name if key else None
+        if self.group is None and key:
+            return False
+        if self.group is not None:
+            self.shared, self.theirs = await self._is_shared(self.option), variant.adopted
+        await self._choices()
+        return True
+
+    async def _becomes(self, part: ProductPart, row: DrukArmyProductFile, one: Held, version: str) -> bool:
+        """The only kind of object is no part yet, and every order that holds the part can be told."""
+        if self._part_of(_Piece(row, self._object(row, one.key), 1, one.key, one.name, one.name, None), {}):
+            return False
+        waiting = await self.db.scalars(select(DrukArmyTake.contents).where(DrukArmyTake.contents.is_not(None)))
+        for entry in (contents.get(str(row.id)) for contents in waiting):
+            if entry and entry["is"] == "waits" and entry["at"] != version:
+                return False
+        return not await order_part_removal.is_held_for_good(self.db, part)
 
 
 async def _with_sku(db: AsyncSession, code: str) -> int | None:
@@ -754,6 +1193,14 @@ async def detach_product(db: AsyncSession, product_id: int) -> None:
         .where(ProductVariantGroup.product_id == product_id)
     )
     await db.execute(update(DrukArmyProductFile).where(DrukArmyProductFile.part_id.in_(parts)).values(part_id=None))
+    await db.execute(update(DrukArmyFilePart).where(DrukArmyFilePart.part_id.in_(parts)).values(part_id=None))
+    await db.execute(
+        delete(DrukArmyFilePart).where(
+            DrukArmyFilePart.file_id.in_(
+                select(DrukArmyProductFile.id).where(DrukArmyProductFile.da_product_id.in_(theirs))
+            )
+        )
+    )
     await db.execute(
         update(DrukArmyProductFile).where(DrukArmyProductFile.da_product_id.in_(theirs)).values(counts=null())
     )
@@ -766,12 +1213,14 @@ async def detach_product(db: AsyncSession, product_id: int) -> None:
 
 
 async def detach_part(db: AsyncSession, part_id: int) -> None:
-    await db.execute(update(DrukArmyProductFile).where(DrukArmyProductFile.part_id == part_id).values(part_id=None))
+    for said in (DrukArmyProductFile, DrukArmyFilePart):
+        await db.execute(update(said).where(said.part_id == part_id).values(part_id=None))
 
 
 async def repoint_part(db: AsyncSession, from_id: int, to_id: int) -> None:
-    """The person says the two parts are one: the files of the merged one are the target's."""
-    await db.execute(update(DrukArmyProductFile).where(DrukArmyProductFile.part_id == from_id).values(part_id=to_id))
+    """The person says the two parts are one: the files and objects of the merged one are the target's."""
+    for said in (DrukArmyProductFile, DrukArmyFilePart):
+        await db.execute(update(said).where(said.part_id == from_id).values(part_id=to_id))
 
 
 async def detach_options(db: AsyncSession, option_ids: Iterable[int]) -> None:

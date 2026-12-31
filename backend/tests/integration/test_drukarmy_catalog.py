@@ -68,6 +68,7 @@ class Shop:
         sku: str | None = None,
         options=None,
         separate=False,
+        user_id=None,
         **more,
     ):
         options = of(variant) if variant else options
@@ -76,7 +77,7 @@ class Shop:
             raw["request"]["product_variant"]["sku"] = sku
         facts = take_facts(raw)
         built = await catalog.build(
-            self.db, facts, spec_files(list(rows), facts, None), "uk", separate_product=separate
+            self.db, facts, spec_files(list(rows), facts, None), "uk", separate_product=separate, user_id=user_id
         )
         await self.db.commit()
         return built

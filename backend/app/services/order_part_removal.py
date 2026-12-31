@@ -112,6 +112,16 @@ async def _lines_holding(db: AsyncSession, part: ProductPart, *, active: bool) -
     return out
 
 
+async def is_held_for_good(db: AsyncSession, part: ProductPart) -> bool:
+    """Does a kit nobody changes any more hold ``part``: of an order that is over, of a line whose stock has
+    moved, of a stock position?"""
+    holding = await _lines_holding(db, part, active=False)
+    open_lines = {w.line.id for w in await lines_wanting(db, part)}
+    if any(w.line.id not in open_lines for w in holding) or await _blocked(db, holding):
+        return True
+    return await line_config.part_on_shelf(db, part)
+
+
 async def _blocked(db: AsyncSession, wanting: list[Wanting]) -> dict[int, Blocked]:
     """Per line that refuses the removal, why."""
     out: dict[int, Blocked] = {w.line.id: "parts_alone" for w in wanting if w.alone}

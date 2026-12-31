@@ -1,0 +1,477 @@
+"""A ready 3MF of PrintArmy's in the Workshop's product: by its parts, not as one (spec drukarmy-files, §2).
+
+Until somebody has loaded the file nobody knows what it holds, so a placeholder stands for it. What a take asks
+for is still one kit, checked as one: the product's own count, the option's and what is left for the line give
+PrintArmy's list together. The same tests run on PostgreSQL (``test_drukarmy_catalog_contents_postgres.py``).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+from sqlalchemy import select
+
+from backend.app.models.drukarmy import DrukArmyFileCopy, DrukArmyFilePart, DrukArmyProductFile
+from backend.app.models.library import LibraryFile
+from backend.app.models.product import Product, ProductPart, ProductPlate
+from backend.app.models.project import Project
+from backend.app.models.project_line import ProjectLine
+from backend.app.models.user import User
+from backend.app.schemas.product import PartPrintParamsIn
+from backend.app.services import drukarmy_catalog as catalog, line_config, part_stock
+from backend.app.services.library_file_preparation import Held
+from backend.app.services.part_print_params import by_person, own
+from backend.app.services.product_composition import add_alias, merge_parts
+from backend.app.services.product_sync import seed_parts_for_product
+from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL, Shop, codes, file
+from backend.tests.integration.test_drukarmy_known_product import handmade
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+SET, KEY = "Набір.3mf", "набір.3mf"
+V1, V2 = "2026-05-02T10:00:00", "2026-06-02T10:00:00"
+NEWER = {"stl_file_updated_at": f"{V2}Z"}
+
+
+class Sets(Shop):
+    async def row(self, name: str = SET) -> DrukArmyProductFile:
+        found = select(DrukArmyProductFile).where(DrukArmyProductFile.da_name == name)
+        return await self.db.scalar(found.execution_options(populate_existing=True))
+
+    async def read(self, name: str = SET, version: str = V1, **copies: int) -> None:
+        """The file was loaded, and this is what stands on its plates; nothing – it does not say."""
+        held = [Held(key, key, count) for key, count in copies.items()] or None
+        await catalog.keep_contents(self.db, (await self.row(name)).id, version, held)
+        await self.db.commit()
+
+    async def open(self, name: str = SET, version: str = V1) -> catalog.OpenedUp | None:
+        opened = await catalog.open_up(self.db, (await self.row(name)).id, version)
+        await self.db.commit()
+        return opened
+
+    async def loaded(self, name: str = SET, version: str = V1, **copies: int) -> catalog.OpenedUp | None:
+        await self.read(name, version, **copies)
+        return await self.open(name, version)
+
+    async def objects(self, name: str = SET) -> dict[str, tuple[str | None, dict]]:
+        """What each object of a file is, and how many were last said of it."""
+        found = select(DrukArmyFilePart).where(DrukArmyFilePart.file_id == (await self.row(name)).id)
+        rows = (await self.db.scalars(found.execution_options(populate_existing=True))).all()
+        keys = {part.id: part.name_key for part in await self.db.scalars(select(ProductPart))}
+        return {row.key: (keys.get(row.part_id), row.counts) for row in rows}
+
+    async def part(self, built, key: str) -> ProductPart:
+        return (await self.parts(built))[key]
+
+    async def order(self, built, status: str = "active", **line) -> ProjectLine:
+        """An order of the product as it was taken."""
+        project = Project(name="Замовлення", status="active")
+        self.db.add(project)
+        await self.db.flush()
+        made = ProjectLine(project_id=project.id, product_id=built.product.id, quantity=1, mode="product", **line)
+        self.db.add(made)
+        await self.db.flush()
+        await line_config.seed_line(self.db, made, choices=built.choices, counts=built.part_counts, unsliced_ok=True)
+        project.status = status
+        await self.db.commit()
+        return made
+
+
+@pytest.fixture
+def sets(db_session):
+    return Sets(db_session)
+
+
+async def options_of(sets, built, key: str) -> set[str]:
+    named = {o.id: o.name for g in await catalog.product_variants.groups(sets.db, built.product.id) for o in g.options}
+    return {named[link.option_id] for link in (await sets.part(built, key)).option_links}
+
+
+def says(built) -> dict:
+    """What became of the only ready 3MF of a take."""
+    ((_, entry),) = built.contents.items()
+    return entry
+
+
+# --- the take ------------------------------------------------------------------------
+
+
+async def test_an_unknown_one_makes_a_placeholder(sets):
+    built = await sets.take(file(SET, 2), file("гак.stl", at=1), variant=SMALL)
+    assert built.contents == {(await sets.row()).id: {"at": V1, "is": "waits"}}
+    assert await sets.standard(built) == {KEY: 2, "гак.stl": 1} and built.part_counts == {}
+    assert await sets.objects() == {}
+
+    await sets.read()  # it holds no plates
+    again = await sets.take(file(SET, 2), file("гак.stl", at=1), variant=SMALL)
+    assert says(again) == {"at": V1, "is": "unread"}
+    assert await sets.standard(again) == {KEY: 2, "гак.stl": 1}
+    assert await sets.open() is None  # there is nothing to put in its place
+
+
+async def test_a_known_3mf_makes_its_parts_at_once(sets, db_session):
+    first = await sets.take(file(SET), variant=SMALL)
+    await sets.read(кришка=4, корпус=1)
+    await catalog.detach_product(db_session, first.product.id)
+    await db_session.delete(await db_session.get(Product, first.product.id))
+    await db_session.commit()
+
+    params = {"layer_height": 0.2, "print_weight": 35, "print_time": 130}
+    built = await sets.take(file(SET, 2, **params), variant=SMALL)
+    assert built.created and says(built) == {"at": V1, "is": "parts"}
+    assert await sets.standard(built) == {"кришка": 8, "корпус": 2}
+    assert (built.part_counts, built.notes) == ({}, [])
+    lid = await sets.part(built, "кришка")
+    assert (lid.name, lid.aliases, lid.auto, lid.kind) == ("кришка", ["кришка"], True, "printed")
+    assert await options_of(sets, built, "кришка") == {"600, чорний"}
+    # The estimate is of the whole file.
+    assert lid.print_params["layer_height"] == 0.2 and not {"weight_g", "print_minutes"} & lid.print_params.keys()
+    assert (await sets.row()).part_id is None
+    assert await sets.objects() == {
+        "кришка": ("кришка", {built.da_variant.set_key: 8}),
+        "корпус": ("корпус", {built.da_variant.set_key: 2}),
+    }
+
+
+async def test_the_taker_has_an_older_copy(sets, db_session):
+    person, other = User(username="one"), User(username="two")
+    library = LibraryFile(filename=SET, file_path="library/x.3mf", file_type="3mf", file_size=1)
+    db_session.add_all([person, other, library])
+    await db_session.commit()
+    built = await sets.take(file(SET), variant=SMALL)
+    db_session.add(
+        DrukArmyFileCopy(
+            file_id=(await sets.row()).id,
+            user_id=person.id,
+            library_file_id=library.id,
+            da_updated_at=datetime.fromisoformat(V1),
+            state="ready",
+        )
+    )
+    await db_session.commit()
+    await sets.loaded(кришка=4)
+    older = await sets.take(file(SET, **NEWER), variant=SMALL, user_id=person.id)
+    assert says(older) == {"at": V1, "is": "parts"} and await sets.kit(older) == {KEY: 4}  # it became the lid
+    newest = await sets.take(file(SET, **NEWER), variant=SMALL, user_id=other.id)
+    assert says(newest) == {"at": V2, "is": "waits"} and newest.product.id == built.product.id
+
+
+async def test_a_newer_unread_version_beside_known_contents(sets):
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    built = await sets.take(file(SET, 2, **NEWER), variant=SMALL)
+    assert says(built) == {"at": V2, "is": "waits"}
+    assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+    assert await sets.kit(built) == {KEY: 2}
+    twice = await sets.take(file(SET, 2, **NEWER), variant=SMALL)  # and the placeholder is not filled by a retake
+    assert (await sets.standard(twice), await sets.kit(twice)) == ({"кришка": 4, "корпус": 1}, {KEY: 2})
+
+    await sets.loaded(version=V2, кришка=6, шайба=2)
+    assert await sets.standard(built) == {"кришка": 12, "корпус": 1, "шайба": 4}  # what left stays in the product
+    after = await sets.take(file(SET, 2, **NEWER), variant=SMALL)
+    assert says(after) == {"at": V2, "is": "parts"}
+    assert await sets.kit(after) == {"кришка": 12, "шайба": 4}
+
+
+async def test_a_model_and_the_object_are_one_part(sets):
+    listed = file("Кришка.stl", 4), file(SET, at=1)
+    built = await sets.take(*listed, variant=SMALL)
+    assert await sets.kit(built) == {"кришка.stl": 4, KEY: 1}
+    await sets.loaded(кришка=4, корпус=1)
+    assert await sets.standard(built) == {"кришка.stl": 4, "корпус": 1}
+    key = built.da_variant.set_key
+    assert await sets.objects() == {"кришка": ("кришка.stl", {key: 0}), "корпус": ("корпус", {key: 1})}
+    assert "кришка" in (await sets.part(built, "кришка.stl")).aliases  # so a plate cut from the 3MF counts for it
+    again = await sets.take(*listed, variant=SMALL)
+    assert await sets.kit(again) == {"кришка.stl": 4, "корпус": 1} and again.notes == []
+
+
+async def test_a_model_of_what_the_set_has_made_already(sets):
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    built = await sets.take(file(SET), file("кришка.stl", 6, at=1), variant=SMALL)
+    assert await sets.kit(built) == await sets.standard(built) == {"кришка": 6, "корпус": 1}
+    assert (await sets.row("кришка.stl")).part_id == (await sets.part(built, "кришка")).id
+
+
+async def test_two_sets_of_the_same_and_two_different(sets):
+    mini = "набір mini.3mf"
+    built = await sets.take(file(SET), file(mini, at=1), variant=SMALL)
+    await sets.read(кришка=4, корпус=1)
+    await sets.read(mini, кришка=4, корпус=1)
+    await sets.open(mini)
+    assert await sets.standard(built) == {KEY: 1, "кришка": 4, "корпус": 1}
+    await sets.open()
+    assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+    assert await sets.kit(await sets.take(file(SET), file(mini, at=1), variant=SMALL)) == {"кришка": 4, "корпус": 1}
+
+    more = file("додаток.3mf", at=2)
+    await sets.take(file(SET), file(mini, at=1), more, variant=SMALL)
+    await sets.loaded("додаток.3mf", кришка=1, гак=2)
+    assert await sets.standard(built) == {"кришка": 5, "корпус": 1, "гак": 2}
+
+
+async def test_a_part_of_a_file_and_of_an_object_adds_up(sets, db_session):
+    listed = file("покришка.stl", 2), file(SET, at=1)
+    built = await sets.take(*listed, variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    target, source = await sets.part(built, "покришка.stl"), await sets.part(built, "кришка")
+    merge_parts(target, source)  # their person says the two are one
+    await catalog.repoint_part(db_session, source.id, target.id)
+    target.qty_per_unit = 6
+    await db_session.delete(source)
+    await db_session.commit()
+
+    again = await sets.take(*listed, variant=SMALL)
+    assert again.part_counts == {} and await sets.standard(again) == {"покришка.stl": 6, "корпус": 1}
+    more = await sets.take(file("покришка.stl", 3), file(SET, at=1), variant=SMALL)
+    assert await sets.standard(more) == {"покришка.stl": 7, "корпус": 1}
+
+
+async def test_a_persons_product_gets_no_new_part(sets, db_session):
+    """What it has is theirs, with its counts; what it lacks stands in it with 0."""
+    product = await handmade(db_session, "Кришка", "корпус.stl", "прокладка")
+    built = await sets.take(file(SET))
+    assert built.product.id == product.id and await sets.kit(built) == {KEY: 1}
+    assert codes(built) == ["product_joined", "part_new_zero"]
+    opened = await sets.loaded(кришка=4, корпус=1, гак=2)
+    assert [(note["code"], note["file"]) for note in opened.notes[""]] == [
+        ("part_new_zero", "гак"),
+        ("count_kept", "кришка"),
+    ]
+    assert await sets.standard(built) == {"кришка": 1, "корпус.stl": 1, "прокладка": 1}
+
+    known = await sets.take(file(SET))
+    assert await sets.kit(known) == {"кришка": 4, "корпус.stl": 1, "гак": 2}
+    assert known.notes == [
+        {"code": "count_kept", "file": "кришка", "ours": 1, "theirs": 4},
+        {"code": "count_kept", "file": "гак", "ours": 0, "theirs": 2},
+        {"code": "part_unlisted", "file": "прокладка"},
+    ]
+    assert await sets.standard(known) == {"кришка": 1, "корпус.stl": 1, "прокладка": 1}
+
+
+async def test_two_variants_share_an_object(sets):
+    small = await sets.take(file(SET), variant=SMALL)
+    big = await sets.take(file(SET, 2), variant=BIG)
+    await sets.loaded(кришка=4, корпус=1)
+    lid = await sets.part(big, "кришка")
+    assert lid.qty_per_unit == 4 and list(lid.own_counts.values()) == [8]
+    assert await sets.standard(small) == {"кришка": 4, "корпус": 1}
+    assert await sets.standard(big) == {"кришка": 8, "корпус": 2}
+    third = await sets.take(file(SET, 3), variant=("900", "чорний"))
+    assert await sets.standard(third) == {"кришка": 12, "корпус": 3} and third.part_counts == {}
+
+
+async def test_a_part_its_own_3mf_had_seeded(sets, db_session):
+    """Parts BamDude itself made of the plates before it could read them: one each, in every variant."""
+    built = await sets.take(file(SET), variant=SMALL)
+    of_a_person = LibraryFile(filename="моє.3mf", file_path="library/m.3mf", file_type="3mf", file_size=1)
+    of_a_person.file_metadata = {"plates": [{"index": 1, "objects": ["гак", "корпус"]}]}
+    db_session.add(of_a_person)
+    await db_session.flush()
+    db_session.add(ProductPlate(product_id=built.product.id, library_file_id=of_a_person.id, plate_index=0))
+    for names in (["кришка", "корпус"], ["гак"]):
+        meta = {"plates": [{"index": 1, "objects": names}]}
+        await seed_parts_for_product(db_session, product_id=built.product.id, meta=meta, plate_indices=[0])
+    await db_session.commit()
+
+    await sets.loaded(кришка=4, корпус=3)
+    assert (await sets.part(built, "кришка")).qty_per_unit == 4
+    assert await options_of(sets, built, "кришка") == {"600, чорний"}
+    for key in ("корпус", "гак"):  # their own 3MF has it, so whose it is nobody can tell
+        assert ((await sets.part(built, key)).qty_per_unit, await options_of(sets, built, key)) == (1, set())
+
+
+# --- what stood for the file ---------------------------------------------------------
+
+
+async def test_opening_up_makes_the_parts_in_its_place(sets):
+    small = await sets.take(file(SET, print_weight=35), variant=SMALL)
+    big = await sets.take(file(SET, 2, print_weight=35), variant=BIG)
+    placeholder = await sets.part(big, KEY)
+    assert "weight_g" in placeholder.print_params
+    opened = await sets.loaded(кришка=4, корпус=1)
+    lid, body = await sets.part(big, "кришка"), await sets.part(big, "корпус")
+    assert opened == catalog.OpenedUp(
+        product_id=big.product.id,
+        placeholder_id=placeholder.id,
+        became=None,
+        parts={"кришка": lid.id, "корпус": body.id},
+        changed=False,
+        notes={},
+    )
+    assert await options_of(sets, big, "кришка") == {"600, чорний", "1200, чорний"}
+    assert "weight_g" not in lid.print_params and lid.print_params["source"]["from"] == "drukarmy"
+    assert (await sets.part(big, KEY)).qty_per_unit == 0 and (await sets.row()).part_id is None
+    assert await sets.standard(small) == {"кришка": 4, "корпус": 1}
+
+
+async def test_a_list_without_a_variant_is_opened_as_it_stood(sets):
+    built = await sets.take(file(SET), file("гак.stl", at=1))
+    later = await sets.take(file(SET), file("гак.stl", at=1), file("додаток.3mf", at=2))  # not surely the whole
+    assert await sets.standard(later) == {KEY: 1, "гак.stl": 1}
+    await sets.loaded(кришка=4)
+    await sets.loaded("додаток.3mf", шайба=2, болт=1)
+    assert await sets.standard(built) == {KEY: 4, "гак.stl": 1}
+    assert (await sets.part(built, "шайба")).qty_per_unit == 0
+
+
+async def test_one_kind_becomes_the_part(sets):
+    built = await sets.take(file(SET, title="Верхня кришка", print_weight=35), variant=SMALL)
+    big = await sets.take(file(SET, 2, title="Верхня кришка", print_weight=35), variant=BIG)
+    placeholder = await sets.part(built, KEY)
+    opened = await sets.loaded(кришка=4)
+    assert (opened.placeholder_id, opened.became) == (None, placeholder.id)
+    assert opened.parts == {"кришка": placeholder.id}
+    part = await sets.part(built, KEY)
+    assert (part.id, part.name, part.aliases, part.qty_per_unit) == (
+        placeholder.id,
+        "Верхня кришка",
+        [KEY, "кришка"],
+        4,
+    )
+    assert "weight_g" not in part.print_params
+    assert await sets.standard(built) == {KEY: 4} and await sets.standard(big) == {KEY: 8}
+    assert len(await sets.parts(built)) == 1
+
+
+@pytest.mark.parametrize("status", ["completed", "cancelled"])
+async def test_one_kind_held_by_a_closed_order_does_not(sets, status):
+    built = await sets.take(file(SET), variant=SMALL)
+    await sets.order(built, status)
+    placeholder = await sets.part(built, KEY)
+    opened = await sets.loaded(кришка=4)
+    assert (opened.placeholder_id, opened.became) == (placeholder.id, None)
+    assert await sets.standard(built) == {"кришка": 4}
+    assert (await sets.part(built, KEY)).qty_per_unit == 0
+
+
+async def test_one_kind_of_an_order_that_can_change_does(sets):
+    built = await sets.take(file(SET), variant=SMALL)
+    await sets.order(built)
+    assert (await sets.loaded(кришка=4)).became is not None
+
+
+async def test_an_order_with_goods_on_the_move_keeps_it(sets):
+    built = await sets.take(file(SET), variant=SMALL)
+    await sets.order(built, assembled=1)
+    assert (await sets.loaded(кришка=4)).became is None
+
+
+async def test_a_typed_parameter_goes_to_the_new_parts(sets, db_session):
+    built = await sets.take(file(SET, layer_height=0.2, print_weight=35), variant=SMALL)
+    placeholder = await sets.part(built, KEY)
+    typed = PartPrintParamsIn(layer_height=0.3)
+    placeholder.print_params = by_person(placeholder.print_params, typed)
+    await db_session.commit()
+    opened = await sets.loaded(кришка=4, корпус=1)
+    assert not opened.changed
+    for key in ("кришка", "корпус"):
+        assert own((await sets.part(built, key)).print_params) == {"layer_height": 0.3}
+    # And they stay when PrintArmy says its own again.
+    await sets.take(file(SET, layer_height=0.2, print_weight=35), variant=SMALL)
+    assert own((await sets.part(built, "кришка")).print_params) == {"layer_height": 0.3}
+
+
+@pytest.mark.parametrize("change", ["renamed", "aliased", "recounted", "stocked"])
+async def test_a_changed_placeholder_is_the_persons(sets, db_session, change):
+    built = await sets.take(file(SET), variant=SMALL)
+    part = await sets.part(built, KEY)
+    if change == "stocked":
+        await part_stock.move(db_session, part_id=part.id, delta=2, reason="manual", created_by=None)
+    elif change == "aliased":
+        add_alias([part], part, "мій набір")
+    else:
+        part.name, part.qty_per_unit = ("Мій", 1) if change == "renamed" else (part.name, 3)
+        part.auto = False
+    await db_session.commit()
+    before = await sets.rows()
+
+    opened = await sets.loaded(кришка=4, корпус=1)
+    assert (opened.changed, opened.placeholder_id, opened.parts) == (True, part.id, {})
+    assert await sets.rows() == before and await sets.objects() == {}
+    assert await sets.standard(built) == {KEY: 3 if change == "recounted" else 1}
+    again = await sets.take(file(SET), variant=SMALL)
+    assert says(again) == {"at": V1, "is": "changed"} and await sets.kit(again) == {KEY: 1}
+
+
+async def test_opened_twice_is_opened_once(sets):
+    built = await sets.take(file(SET), variant=SMALL)
+    assert await sets.loaded(кришка=4, корпус=1)
+    before, kit = await sets.rows(), await sets.standard(built)
+    assert await sets.open() is None
+    assert await sets.rows() == before and await sets.standard(built) == kit
+    await sets.read(кришка=9)  # a version is read once
+    assert (await sets.row()).contents == {V1: [["кришка", "кришка", 4], ["корпус", "корпус", 1]]}
+
+
+async def test_a_take_between_the_load_and_the_opening(sets):
+    """The contents are known, and an order still has the placeholder: the next one is made of the parts."""
+    await sets.take(file(SET), variant=SMALL)
+    await sets.read(кришка=4, корпус=1)
+    built = await sets.take(file(SET), variant=SMALL)
+    assert says(built) == {"at": V1, "is": "parts"}
+    assert await sets.kit(built) == await sets.standard(built) == {"кришка": 4, "корпус": 1}
+    opened = await sets.open()
+    assert opened.placeholder_id == (await sets.part(built, KEY)).id
+    assert await sets.standard(built) == {"кришка": 4, "корпус": 1}
+
+
+# --- what is said later --------------------------------------------------------------
+
+
+async def test_a_file_that_left_is_said_no_more(sets, db_session):
+    listed = file("гак.stl"), file("гачок.stl", at=1)
+    built = await sets.take(*listed, variant=SMALL)
+    target, source = await sets.part(built, "гак.stl"), await sets.part(built, "гачок.stl")
+    merge_parts(target, source)
+    await catalog.repoint_part(db_session, source.id, target.id)
+    target.qty_per_unit = 2
+    await db_session.delete(source)
+    await db_session.commit()
+
+    left = await sets.take(listed[1], variant=SMALL)
+    assert codes(left) == ["file_left"] and await sets.standard(left) == {"гак.stl": 1}
+    more = await sets.take(file("гачок.stl", 2, at=1), variant=SMALL)
+    assert await sets.standard(more) == await sets.kit(more) == {"гак.stl": 2}
+
+
+async def test_a_file_that_left_and_came_back_is_still_ours(sets):
+    await sets.take(file("гак.stl", 2), file("корпус.stl", at=1), variant=SMALL)
+    await sets.take(file("корпус.stl", at=1), variant=SMALL)
+    built = await sets.take(file("гак.stl", 3), file("корпус.stl", at=1), variant=SMALL)
+    assert await sets.standard(built) == {"гак.stl": 3, "корпус.stl": 1} and codes(built) == []
+
+
+async def test_a_deleted_part_comes_back_and_a_merged_one_is_the_target(sets, db_session):
+    built = await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    lid, body = await sets.part(built, "кришка"), await sets.part(built, "корпус")
+    await catalog.detach_part(db_session, lid.id)
+    await db_session.delete(lid)
+    await db_session.commit()
+    again = await sets.take(file(SET), variant=SMALL)
+    assert await sets.standard(again) == {"кришка": 4, "корпус": 1}
+    assert (await sets.objects())["корпус"][0] == "корпус" and (await sets.part(again, "корпус")).id == body.id
+
+    lid = await sets.part(again, "кришка")
+    merge_parts(body, lid)
+    await catalog.repoint_part(db_session, lid.id, body.id)
+    await db_session.delete(lid)
+    await db_session.commit()
+    assert (await sets.objects())["кришка"][0] == "корпус"
+    merged = await sets.take(file(SET), variant=SMALL)
+    assert await sets.kit(merged) == {"корпус": 5} and list(await sets.parts(merged)) == [KEY, "корпус"]
+
+
+async def test_a_deleted_product_is_made_of_the_parts_again(sets, db_session):
+    first = await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    await catalog.detach_product(db_session, first.product.id)
+    await db_session.delete(await db_session.get(Product, first.product.id))
+    await db_session.commit()
+    assert await sets.objects() == {} and (await sets.row()).contents
+    built = await sets.take(file(SET), variant=SMALL)
+    assert built.created and await sets.standard(built) == {"кришка": 4, "корпус": 1}

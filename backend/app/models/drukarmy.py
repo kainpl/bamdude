@@ -134,7 +134,7 @@ class DrukArmyFilePart(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     file_id: Mapped[int] = mapped_column(ForeignKey("drukarmy_files.id", ondelete="CASCADE"), nullable=False)
     #: The object by the name a print counts it by (``part_names.name_key``).
-    key: Mapped[str] = mapped_column(String(255), nullable=False)
+    key: Mapped[str] = mapped_column(String(512), nullable=False)
     part_id: Mapped[int | None] = mapped_column(
         ForeignKey("product_parts.id", ondelete="SET NULL"), nullable=True, index=True
     )

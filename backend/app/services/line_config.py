@@ -1396,6 +1396,12 @@ async def part_saved(db: AsyncSession, part: ProductPart) -> bool:
     return any(_names(revisions[-1]["parts"], part) for revisions in saved if revisions)
 
 
+async def part_on_shelf(db: AsyncSession, part: ProductPart) -> bool:
+    """Is this part in the kit a stock position was made with?"""
+    saved = await db.scalars(select(StockItem.composition_parts).where(StockItem.product_id == part.product_id))
+    return any(_names(parts, part) for parts in saved)
+
+
 async def part_in_use(db: AsyncSession, part_id: int) -> bool:
     """Does an order line or a stock position want this part — a stored count above zero?
     (spec workshop-order-issue-followups, rule 34: such a part cannot be marked «не рахувати».)"""

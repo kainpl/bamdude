@@ -635,7 +635,18 @@ def _agreement(old: DrukArmyTake, facts: TakeFacts, seen: Defects, now: datetime
 
 # What an order made of a take begins without, whatever an older order of it left.
 _ANEW = dict.fromkeys(
-    ("sent_reserved", "sent_at", "sent_printed", "reserved_before", "told", "trouble", "files_checked_at", "closing")
+    (
+        "sent_reserved",
+        "sent_at",
+        "sent_printed",
+        "reserved_before",
+        "told",
+        "trouble",
+        "files_checked_at",
+        "contents",
+        "file_changes",
+        "closing",
+    )
 )
 
 
@@ -789,7 +800,9 @@ async def _make(
     from_stock: bool,
 ) -> tuple[int, Job]:
     lang = current_language()
-    built = await drukarmy_catalog.build(db, facts, files, lang, separate_product=wish.separate_product)
+    built = await drukarmy_catalog.build(
+        db, facts, files, lang, separate_product=wish.separate_product, user_id=actor.user.id
+    )
     notes, material = built.notes, wish.material
     job = Job(user_id=actor.user.id, authority=authority)
     if built.files:
@@ -853,6 +866,7 @@ async def _make(
         for file, asked in built.files:
             units[file.id] += asked.qty
         row.files = [list(entry) for entry in units.items()]
+        row.contents = {str(number): entry for number, entry in built.contents.items()}
     await db.flush()
     return project.id, job
 

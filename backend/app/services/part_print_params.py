@@ -30,6 +30,19 @@ def own(params: Stored) -> dict[str, Any]:
     return {**said, "unread": unread} if unread else said
 
 
+#: Of the piece it was said of, not of how one is printed.
+_ESTIMATE = ("print_minutes", "weight_g", "supports_g")
+
+
+def without_estimate(params: Stored) -> Stored:
+    """The same with nothing said of one piece's weight and time."""
+    if params is None:
+        return None
+    kept = {name: value for name, value in params.items() if name not in (*_ESTIMATE, "unread")}
+    unread = {name: words for name, words in (params.get("unread") or {}).items() if name not in _ESTIMATE}
+    return {**kept, "unread": unread} if unread else kept
+
+
 def typed(params: Stored) -> bool:
     """A person wrote these, and something is left of them."""
     read = PartPrintParams.read(params)

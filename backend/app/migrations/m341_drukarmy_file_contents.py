@@ -44,7 +44,7 @@ async def upgrade(conn):
             CREATE TABLE drukarmy_file_parts (
                 id {pk},
                 file_id INTEGER NOT NULL REFERENCES drukarmy_files(id) ON DELETE CASCADE,
-                key VARCHAR(255) NOT NULL,
+                key VARCHAR(512) NOT NULL,
                 part_id INTEGER REFERENCES product_parts(id) ON DELETE SET NULL,
                 counts {json},
                 CONSTRAINT uq_drukarmy_file_parts_key UNIQUE (file_id, key)

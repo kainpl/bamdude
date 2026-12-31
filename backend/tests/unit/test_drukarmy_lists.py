@@ -26,13 +26,13 @@ def test_the_file_count_multiplies():
 
 def test_a_model_outweighs_the_object():
     told = counted([ready(1, lid=4, body=1), model(2, "lid.stl", 4)])
-    assert told == {1: Counted(objects={"body": 1}, by_model=frozenset({"lid"})), 2: whole(4)}
+    assert told == {1: Counted(objects={"body": 1}, by_model={"lid": 2}), 2: whole(4)}
 
 
 def test_with_and_without_the_ending():
     for name, key in (("Кришка.STL", "кришка"), ("кришка.stl", "кришка.stl"), ("кришка", "кришка.stl")):
         held = Listed(1, 1, frozenset(), (Held(key, key, 4),))
-        assert counted([held, model(2, name)])[1].by_model == {key}, (name, key)
+        assert counted([held, model(2, name)])[1].by_model == {key: 2}, (name, key)
     # Two files that differ by the ending alone are two files.
     other = Listed(1, 1, frozenset(), (Held("кришка.step", "кришка.step", 4),))
     assert counted([other, model(2, "кришка.stl")])[1] == Counted(objects={"кришка.step": 4})
@@ -40,7 +40,7 @@ def test_with_and_without_the_ending():
 
 def test_a_name_that_was_changed_there_covers_too():
     named = Listed(2, 4, frozenset({"кришка_v2.stl", "кришка.stl"}), None)
-    assert counted([ready(1, кришка=4), named])[1] == Counted(by_model=frozenset({"кришка"}))
+    assert counted([ready(1, кришка=4), named])[1] == Counted(by_model={"кришка": 2})
 
 
 def test_equal_contents_count_once():

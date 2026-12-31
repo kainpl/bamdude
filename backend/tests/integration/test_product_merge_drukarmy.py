@@ -10,9 +10,10 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
+from backend.app.models.drukarmy import DrukArmyFilePart, DrukArmyProduct, DrukArmyProductFile, DrukArmyVariant
 from backend.app.models.product import ProductPart
-from backend.app.services import product_skus, product_variants
+from backend.app.services import drukarmy_catalog, product_skus, product_variants
+from backend.app.services.library_file_preparation import Held
 from backend.tests.integration.test_drukarmy_catalog import codes, file, shop  # noqa: F401
 from backend.tests.integration.test_drukarmy_known_product import (  # noqa: F401
     BOTTOM,
@@ -182,3 +183,36 @@ async def test_the_codes_of_the_first_stand_on_what_it_became(shop, db_session):
     theirs = await shop.take(file("lid.stl", at=1), options=weight("600"))
     assert (theirs.product.id, theirs.part_counts, theirs.notes) == (first.product.id, {}, [])
     assert await shop.kit(theirs) == {"lid.stl": 1}
+
+
+async def test_two_products_merged_carry_the_objects(shop, db_session):  # noqa: F811
+    """What stands on the plates of a ready 3MF is said of the first's parts from then on."""
+    db, ready = db_session, file("набір.3mf", at=1)
+    first = await handmade(db, "кришка", "case.stl")
+    kinds = await product_variants.create_group(db, first.id, "Вага", ["600"])
+    await db.commit()
+    built = await shop.take(ready, options=weight("600"), separate=True)
+    row = (await db.scalars(select(DrukArmyProductFile))).one()
+    held = [Held("кришка", "Кришка", 4), Held("корпус", "Корпус", 1)]
+    await drukarmy_catalog.keep_contents(db, row.id, "2026-05-02T10:00:00", held)
+    await drukarmy_catalog.open_up(db, row.id, "2026-05-02T10:00:00")
+    await db.commit()
+    theirs = await shop.parts(built)
+    ours = {
+        part.name_key: part.id
+        for part in await db.scalars(select(ProductPart).where(ProductPart.product_id == first.id))
+    }
+    (group,) = await product_variants.groups(db, built.product.id)
+    await merge(
+        db,
+        first.id,
+        built.product.id,
+        groups={group.id: {"to": kinds.id}},
+        parts={theirs["кришка"].id: ours["кришка"], theirs["корпус"].id: None, theirs["набір.3mf"].id: None},
+    )
+    assert await broken(db) == []
+    objects = await db.scalars(select(DrukArmyFilePart).execution_options(populate_existing=True))
+    assert {one.key: one.part_id for one in objects} == {"кришка": ours["кришка"], "корпус": theirs["корпус"].id}
+    again = await shop.take(ready, options=weight("600"))
+    assert again.product.id == first.id
+    assert {key: qty for key, qty in (await shop.kit(again)).items() if key != "case.stl"} == {"кришка": 4, "корпус": 1}

@@ -18,7 +18,7 @@ from sqlalchemy import func, select, update
 
 from backend.app.i18n import set_language_cache
 from backend.app.models.customer import Customer
-from backend.app.models.drukarmy import DrukArmySettings, DrukArmyTake
+from backend.app.models.drukarmy import DrukArmyProductFile, DrukArmySettings, DrukArmyTake
 from backend.app.models.library import LibraryFolder
 from backend.app.models.product import Product
 from backend.app.models.project import Project, ProjectEvent
@@ -273,6 +273,21 @@ async def test_files_that_need_different_materials_leave_the_line_without_one(fa
     _, line, row = await farm.made(await farm.take(material="PETG", material_name="PETG"))
     assert line.material is None
     assert row.notes == [{"code": "materials_differ", "ours": "PETG"}]
+
+
+async def test_a_ready_3mf_is_remembered_as_the_order_has_it(farm):
+    """The order is made before its files are here, so what the 3MF holds may be read later: at that version."""
+    farm.shows(card(), file("набір.3mf"), file("кришка.stl", at=1))
+    out = await farm.take()
+    _, line, row = await farm.made(out)
+    (ready,) = await farm.all(DrukArmyProductFile, DrukArmyProductFile.da_name == "набір.3mf")
+    assert row.contents == {str(ready.id): {"at": "2026-05-02T10:00:00", "is": "waits"}}
+    row.file_changes = {"seen": "of the order that was"}
+    await farm.db.commit()
+    assert (await farm.client.delete(f"/api/v1/projects/{line.project_id}")).status_code == 200
+    farm.shows(card(), file("кришка.stl", at=1))
+    _, _, row = await farm.made(await farm.order(out["take_id"]))
+    assert (row.contents, row.file_changes) == ({}, None)
 
 
 async def test_the_same_product_again_is_the_same_product(farm):

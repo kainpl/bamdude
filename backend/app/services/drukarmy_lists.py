@@ -40,8 +40,8 @@ class Counted:
     #: Copies of the file itself: a model, or a 3MF that is not known by its parts.
     whole: int = 0
     objects: dict[str, int] = field(default_factory=dict)
-    #: The objects a model of the list stands for: its count is the curator's own.
-    by_model: frozenset[str] = frozenset()
+    #: The objects a model of the list stands for, and which one: its count is the curator's own.
+    by_model: dict[str, int] = field(default_factory=dict)
     #: The file before it that holds the same: nothing more is made of this one.
     same_as: int | None = None
 
@@ -51,7 +51,7 @@ def counted(files: Sequence[Listed]) -> dict[int, Counted]:
     for file in files:
         before = once.get(file.file_id)
         once[file.file_id] = replace(file, qty=before.qty + file.qty) if before else file
-    models = [_keys(file.names) for file in once.values() if not file.contents and file.names]
+    models = {number: _keys(file.names) for number, file in once.items() if not file.contents and file.names}
     told: dict[int, Counted] = {}
     sets: dict[frozenset[tuple[str, int]], int] = {}
     for number, file in once.items():
@@ -65,7 +65,11 @@ def counted(files: Sequence[Listed]) -> dict[int, Counted]:
         if first != number:
             told[number] = Counted(same_as=first)
             continue
-        by_model = frozenset(key for key in copies if any(one_name({key}, names) for names in models))
+        by_model = {
+            key: model
+            for key in copies
+            if (model := next((n for n, names in models.items() if one_name({key}, names)), None)) is not None
+        }
         objects = {key: count for key, count in copies.items() if key not in by_model}
         told[number] = Counted(objects=objects, by_model=by_model)
     return told
