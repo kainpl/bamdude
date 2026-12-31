@@ -210,6 +210,24 @@ async def test_a_second_variant_taken_while_the_first_loads_shares_its_file(depo
     assert await depot.files() == [("гвинт.stl", "W02453 Корпус")]
 
 
+async def test_a_file_that_has_just_come_is_no_new_version(depot, monkeypatch):
+    depot.shows(card(), depot.keeps("гвинт.stl"))
+    go, here, bring = asyncio.Event(), asyncio.Event(), file_runtime._bring
+
+    async def and_its_picture(job, wanted):
+        await bring(job, wanted)
+        here.set()
+        await go.wait()
+
+    monkeypatch.setattr(file_runtime, "_bring", and_its_picture)
+    out = await depot.take()
+    await asyncio.wait_for(here.wait(), 20)
+    (file,) = (await depot.block(out))["files"]
+    assert (file["state"], file["updating"]) == ("ready", False)
+    go.set()
+    await depot.come(out)
+
+
 async def test_two_people_with_different_folders_get_a_copy_each_under_one_name(depot):
     first = await depot.take()
     await depot.come(first)

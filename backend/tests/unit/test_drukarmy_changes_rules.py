@@ -122,6 +122,14 @@ def test_new_contents_only_once_the_version_is_loaded():
     assert [kind for kind, *_ in told(before, listed, {1: SET[:1]})] == ["contents"]
 
 
+def test_an_object_is_called_as_the_part_made_of_it():
+    # A slicer names an object by its file; the block and the product say «Кришка».
+    before, holds = (Held("кришка.stl", "Кришка.stl", 4),), (Held("кришка.stl", "Кришка.stl", 6),)
+    listed = [now(1, "набір.3mf")]
+    said = told([was(1, "набір.3mf", contents=before)], listed, {1: holds})
+    assert said == [("contents", "набір.3mf", [["Кришка", 4]], [["Кришка", 6]])]
+
+
 def test_contents_that_cannot_be_read_are_no_change():
     assert told([was(1, "набір.3mf", contents=SET)], [now(1, "набір.3mf")], {1: ()}) == []
     # And of a file the order has as one part nobody compares any.

@@ -239,7 +239,7 @@ class CopyState:
     file: LibraryFile | None = None
     #: DrukArmy has another version than the library.
     newer: bool = False
-    #: That one is on its way, and the file here is still the old one.
+    #: That one is on its way.
     updating: bool = False
     #: DrukArmy's version of the file here; None – it is not theirs, or nobody knows of which moment.
     updated_at: datetime | None = None
@@ -250,14 +250,13 @@ class CopyState:
 
 
 def _copy(copy: DrukArmyFileCopy, file: LibraryFile | None) -> CopyState:
-    held = file_runtime.holds(copy.id)
     if copy.state == "ready":
         if file is None:
             return CopyState("failed", "deleted")
         theirs, newest = copy.da_updated_at, copy.newest_at
         newer = newest is not None and (theirs is None or theirs < newest)
-        return CopyState("ready", copy.error, file, newer, held, theirs)
-    if copy.state in ("waiting", "loading") and not held:
+        return CopyState("ready", copy.error, file, newer, file_runtime.renews(copy.id), theirs)
+    if copy.state in ("waiting", "loading") and not file_runtime.holds(copy.id):
         return CopyState("failed", "interrupted", file)
     return CopyState(copy.state, copy.error, file)
 
@@ -435,6 +434,7 @@ class FileRuntime:
         self.admitting = False
         self._jobs: deque[Job] = deque()
         self._folders: dict[int, int] = {}  # what is held: copy → where it goes
+        self._renewed: set[int] = set()  # of these copies, those whose file is here already
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -442,6 +442,10 @@ class FileRuntime:
 
     def holds(self, copy_id: int) -> bool:
         return copy_id in self._folders
+
+    def renews(self, copy_id: int) -> bool:
+        """Whether a new version is on its way. One is till its orders are compared with it, too."""
+        return copy_id in self._renewed
 
     def submit(self, job: Job) -> None:
         """Take a job whose order is committed. A closed runtime takes none: its files read as cut off."""
@@ -452,6 +456,7 @@ class FileRuntime:
         if not self.admitting or not (job.files or job.pictures):
             return
         self._folders.update((wanted.copy_id, job.folders[wanted.copy_id]) for wanted in job.files)
+        self._renewed.update(wanted.copy_id for wanted in job.files if wanted.replaces is not None)
         self._jobs.append(job)
         if self._task is None:
             self._task = asyncio.create_task(self._run(), name="drukarmy-files")
@@ -489,6 +494,7 @@ class FileRuntime:
     def _forget(self) -> None:
         self._jobs.clear()
         self._folders.clear()
+        self._renewed.clear()
         self._task = None
 
     async def _load(self, job: Job) -> None:
@@ -501,6 +507,7 @@ class FileRuntime:
                 logger.exception("DrukArmy: how file copy %s ended was not written", wanted.copy_id)
             finally:
                 self._folders.pop(wanted.copy_id, None)
+                self._renewed.discard(wanted.copy_id)
             _tell_of_loaded()
         if self.admitting and job.da_product_id is not None:
             await _add_pictures(job.da_product_id, job.pictures)

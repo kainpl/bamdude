@@ -24,7 +24,7 @@ from backend.app.services.drukarmy_reading import SpecFile
 from backend.app.services.library_file_preparation import Held
 from backend.app.services.part_names import canonicalize, name_key
 from backend.app.services.part_print_params import Stored, own
-from backend.app.services.product_composition import one_name
+from backend.app.services.product_composition import one_name, without_ending
 
 
 def version_key(moment: datetime) -> str:
@@ -180,7 +180,7 @@ def holds_other(was: Was, holds: Sequence[Held] | None, made_as: MadeAs | None =
     knows the file by, when there is one to ask."""
     if not was.contents or not holds or _copies(was.contents) == _copies(holds):
         return None
-    sides = [[held.name, held.copies] for held in was.contents], [[held.name, held.copies] for held in holds]
+    sides = [[[without_ending(held.name), held.copies] for held in side] for side in (was.contents, holds)]
     key = made_as or (was.created_at, was.da_name)
     return _change("contents", key, was, *sides, said=(_copies(was.contents), _copies(holds)))
 
