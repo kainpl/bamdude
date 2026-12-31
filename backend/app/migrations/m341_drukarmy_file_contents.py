@@ -5,7 +5,8 @@
   ``withdrawn`` -- DrukArmy took the file off. BamDude keeps every copy and only marks it.
 - ``drukarmy_file_parts`` -- which part an object of a 3MF is, and how many DrukArmy last meant by it, per variant:
   ``drukarmy_files.part_id`` and ``counts`` say it of a file that is one part.
-- ``drukarmy_products.lists`` -- each variant's list the product was last made by: its files, and when each was said.
+- ``drukarmy_products.lists`` -- each variant's list as it was said last: its files, when each was said, and what has
+  left it.
 - ``drukarmy_takes.contents`` -- the version of each 3MF an order was made of, and what became of its parts there.
   ``file_changes`` -- how the list differs from the order's now, which changes its person was told of and which ones
   they left as they are.

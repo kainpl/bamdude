@@ -29,8 +29,9 @@ from backend.app.services import drukarmy_changes, drukarmy_unpack, finished_sto
 from backend.app.services.drukarmy_files import file_runtime
 from backend.app.services.line_composition import standard_per
 from backend.app.services.order_metrics import attribute, load_order_context
+from backend.app.services.part_print_params import own
 from backend.tests.integration.test_drukarmy_calls import takes  # noqa: F401
-from backend.tests.integration.test_drukarmy_catalog import SMALL
+from backend.tests.integration.test_drukarmy_catalog import BIG, SMALL
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_file_versions import (  # noqa: F401
     CASE,
@@ -451,6 +452,68 @@ async def test_an_unticked_removal_brings_nothing_back(window):
     await drukarmy_unpack.runtime.pass_once()
     assert await window.kit(one) == {"гак": 2, "кришка": 4}
     assert await window.kit(two) == await window.product() == {"гак": 2, "кришка": 6, "корпус": 1}
+
+
+async def test_a_lid_leaves_the_3mf_and_comes_back_as_a_model(window):
+    out = await window.of(window.ready(["кришка"] * 2 + ["корпус"]), variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    newer = window.ready(["корпус"], stl_file_updated_at=NEW)
+    window.lists(newer, variant=SMALL)
+    await window.renewed(out)
+    await window.applies(out)
+    for qty in (4, 5):
+        window.lists(newer, window.lid(qty=qty), variant=SMALL)
+        block = await window.applies(out)
+        assert await window.kit(out) == await window.product() == {"корпус": 1, "кришка": qty}
+    assert not block["notes"]
+
+
+async def test_a_3mf_comes_back_beside_a_model_of_its_lid(window):
+    listed = window.ready(["кришка"] * 3 + ["корпус"]), window.hook()
+    out = await window.of(*listed, variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    window.lists(window.hook(), variant=SMALL)
+    await window.applies(out)
+    window.lists(*listed, window.lid(qty=4), variant=SMALL)
+    await window.applies(out)
+    assert await window.kit(out) == await window.product() == {"гак": 1, "кришка": 4, "корпус": 1}
+
+
+async def test_the_model_goes_where_the_3mf_has_its_part_now(window):
+    """The 3MF got the lid while the model counted it, so the model is not the last thing to print."""
+    out = await window.of(window.lid(), window.ready(["корпус"]), variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    newer = window.ready(["кришка"] * 3, stl_file_updated_at=NEW)
+    window.lists(window.lid(), newer, variant=SMALL)
+    await window.renewed(out)
+    await window.applies(out)
+    window.lists(newer, variant=SMALL)
+    assert [(one["name"], one["ticked"]) for one in (await window.opens(out))["changes"]] == [(LID, True)]
+    await window.applies(out)
+    assert await window.kit(out) == {"кришка": 3}
+
+
+async def test_a_count_alone_says_nothing_of_the_printing(window):
+    """The other variant's 3MF was listed after the lid, and what it says of the lid's printing is the last word."""
+    one = await window.of(window.lid(qty=4, layer_height=0.3), variant=BIG)
+    await window.of(window.ready(["кришка"], ["корпус"], layer_height=0.1), request=7, variant=SMALL)
+    window.lists(window.lid(qty=5, layer_height=0.3), variant=BIG)
+    await window.applies(one)
+    await drukarmy_unpack.runtime.pass_once()
+    said = {part.name: own(part.print_params)["layer_height"] for part in await window.all(ProductPart)}
+    assert said == {"кришка": 0.1, "корпус": 0.1}
+
+
+async def test_a_3mf_uploaded_anew_is_no_newer_one(window):
+    """It holds the same, so the order is of the version the product has, and its changes are the product's."""
+    out = await window.of(window.ready(["кришка"] * 4, ["корпус"]), variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    window.lists(window.ready(["кришка"] * 4, ["корпус"], stl_file_updated_at=NEW), variant=SMALL)
+    await window.renewed(out)
+    await drukarmy_unpack.runtime.pass_once()
+    window.lists(window.ready(["кришка"] * 4, ["корпус"], qty=2, stl_file_updated_at=NEW), variant=SMALL)
+    await window.applies(out)
+    assert await window.kit(out) == await window.product() == {"кришка": 8, "корпус": 2}
 
 
 @pytest.mark.parametrize("there", ["models", "another 3MF", "nothing"])

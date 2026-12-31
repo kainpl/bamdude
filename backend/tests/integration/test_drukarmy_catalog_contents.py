@@ -503,14 +503,89 @@ async def test_a_file_that_says_none_of_a_part_answers_for_nothing(sets):
     assert (await sets.standard(built))["корпус.stl"] == 2 and "count_kept" not in codes(built)
 
 
-async def test_a_model_came_for_it_and_left_as_well(sets):
-    """The last word of the part is the model's, not that of the 3MF read after both have gone."""
-    await sets.take(*a_set(0.1), variant=SMALL)
-    await sets.take(file("кришка.stl", 4, at=1, layer_height=0.3), variant=SMALL)
+@pytest.mark.parametrize("last", ["the model", "the 3MF"])
+async def test_a_model_and_a_3mf_have_both_left(sets, last):
+    """The part is as the one listed later said, though the 3MF is read when neither is in the list."""
+    listed = [a_set(0.1), (file("кришка.stl", 4, at=1, layer_height=0.3),)]
+    for rows in listed if last == "the model" else reversed(listed):
+        await sets.take(*rows, variant=SMALL)
     built = await sets.take(file("гак.stl", at=3), variant=SMALL)
     await sets.loaded(кришка=2, корпус=1)
-    assert await sets.standard(built) == {"кришка.stl": 4, "гак.stl": 1, "корпус": 1}
-    assert own((await sets.part(built, "кришка.stl")).print_params)["layer_height"] == 0.3
+    count, height = (4, 0.3) if last == "the model" else (2, 0.1)
+    assert await sets.standard(built) == {"кришка.stl": count, "гак.stl": 1, "корпус": 1}
+    assert own((await sets.part(built, "кришка.stl")).print_params)["layer_height"] == height
+
+
+async def test_the_first_of_a_list_is_not_the_first_ever_seen(sets):
+    await sets.take(*a_set(0.3, "б.3mf", at=2), variant=SMALL)
+    listed = *a_set(0.1, "а.3mf", at=1), *a_set(0.3, "б.3mf", at=2)
+    built = await sets.take(*listed, variant=SMALL)
+    await sets.loaded("а.3mf", кришка=4, вісь=1)
+    await sets.loaded("б.3mf", кришка=2, корпус=1)
+    asked = {"кришка": 0.1, "вісь": 0.1, "корпус": 0.3}
+    assert await heights(sets, built) == asked
+    assert await heights(sets, await sets.take(*listed, variant=SMALL)) == asked
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        (file("кришка.stl", 3, at=1), file(SET)),
+        (file("кришка.stl", 3, at=1), file("корпус.stl", 3, at=2)),
+        (file(SET, 5),),
+    ],
+)
+async def test_a_later_list_is_not_the_products_kit(sets, later):
+    """Of a product without variants the first list says what it is made of, also when its 3MF is read after the
+    next one has come."""
+    await sets.take(file("вісь.stl", 2, at=4), file(SET, 2))
+    await sets.take(file("вісь.stl", 7, at=4), *later)
+    await sets.loaded(кришка=4, корпус=1)
+    built = await sets.take(file("вісь.stl", 2, at=4), file(SET, 2))
+    assert {key.removesuffix(".stl"): n for key, n in (await sets.standard(built)).items()} == {
+        "вісь": 2,
+        "кришка": 8,
+        "корпус": 2,
+    }
+
+
+@pytest.mark.parametrize("at", [0, 9])
+@pytest.mark.parametrize("left", [False, True])
+async def test_the_model_of_a_list_says_how_its_part_is_printed(sets, at, left):
+    """Wherever the 3MF stands in it."""
+    await sets.take(*a_set(0.1, at=at))
+    built = await sets.take(file("кришка.stl", 3, at=1, layer_height=0.3), *a_set(0.1, at=at))
+    if left:
+        await sets.take(file("вісь.stl", at=4))
+    await sets.loaded(кришка=4, корпус=1)
+    assert await heights(sets, built) == {"кришка.stl": 0.3, "корпус": 0.1}
+    assert await sets.standard(built) == {"кришка.stl": 4, "корпус": 1}
+
+
+async def test_a_later_word_stands_however_often_the_3mf_opens(sets):
+    """Every copy that is loaded opens it, and by then the product counts the lid by it, not by the model."""
+    built = await sets.take(*a_set(0.1))
+    await sets.take(file("кришка.stl", 3, at=1, layer_height=0.3))
+    await sets.take(file("вісь.stl", at=4))
+    for _ in range(2):
+        await sets.loaded(кришка=4, корпус=1)
+        assert own((await sets.part(built, "кришка.stl")).print_params)["layer_height"] == 0.3
+    assert await sets.standard(built) == {"кришка.stl": 4, "корпус": 1}
+
+
+@pytest.mark.parametrize("whose", ["theirs", "DrukArmy's"])
+async def test_a_part_a_person_priced_is_no_kit_of_theirs(sets, db_session, whose):
+    """A variant came before the first list's 3MF was read: the kit of no variant is still made of that list."""
+    if whose == "theirs":
+        await handmade(db_session)
+    listed = file("гак.stl", at=5), file(SET)
+    built = await sets.take(*listed)
+    (await sets.part(built, "гак.stl")).auto = False  # as an edit in the part's window leaves it
+    await db_session.commit()
+    await sets.take(*listed, variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    again = await sets.take(*listed)
+    assert await sets.standard(again) == {"гак.stl": 1, "кришка": 4, "корпус": 1} and "count_kept" not in codes(again)
 
 
 async def test_what_a_new_version_dropped_is_counted_no_more(sets):
