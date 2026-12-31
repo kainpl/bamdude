@@ -52,6 +52,15 @@ beforeEach(() => {
 });
 
 describe('the parcels', () => {
+  it('name the note without a link for a reader who may not open it', async () => {
+    auth.granted = new Set();
+    serve(parcels({}));
+    show({}, false);
+    const shown = await row();
+    expect(within(shown).getByText('DN-0041')).toBeInTheDocument();
+    expect(within(shown).queryByRole('link')).toBeNull();
+  });
+
   it('stand with their notes, what became of them and what to do', async () => {
     serve(
       parcels(
