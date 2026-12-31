@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
 import { Loader2 } from 'lucide-react';
 
 import { api, type DrukArmyOrder, type DrukArmyShipment } from '../../api/client';
@@ -11,6 +10,7 @@ import { Button } from '../Button';
 import { ConfirmModal } from '../ConfirmModal';
 import { CopyButton } from '../CopyButton';
 import { WaybillEditor } from '../stock/WaybillEditor';
+import { SectionLink } from '../workshop/SectionLink';
 import { BatchPhotoList } from './BatchPhotoList';
 import { goesNow } from './parcels';
 import { ReportDialog } from './ReportDialog';
@@ -123,7 +123,7 @@ function Parcel({ parcel, of, onEdit }: { parcel: DrukArmyShipment; of?: Of; onE
     <li data-testid="parcel" className="space-y-2 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-bambu-gray-light">
         {issueId !== null ? (
-          <Link to={`/stock/dispatch-notes/${issueId}`} className="text-bambu-green hover:underline">{parcel.issue_code}</Link>
+          <SectionLink to={`/stock/dispatch-notes/${issueId}`} className="text-bambu-green hover:underline">{parcel.issue_code}</SectionLink>
         ) : (
           <span className="text-white">{t('drukarmyShip.onSite')}</span>
         )}
