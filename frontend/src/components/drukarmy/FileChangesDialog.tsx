@@ -136,6 +136,8 @@ export function FileChangesDialog({ order, requestId, onClose }: {
   const chosen = picked !== null && picked.of === said ? picked.ids : offered;
   const ticked = (said?.changes ?? []).filter(({ id }) => chosen.includes(id)).map(({ id }) => id);
   const isOffered = same(ticked, offered);
+  // What the offered ticks do came with the list, unless the line refuses them: then the preview says why.
+  const isTold = isOffered && said?.result != null;
 
   /** `of` – the list that turned out to be old. Another one may be here by now. */
   const readAnew = (error: Error, of: DrukArmyFileChanges) => {
@@ -154,8 +156,7 @@ export function FileChangesDialog({ order, requestId, onClose }: {
         throw error;
       }
     },
-    // What the offered ticks do came with the list.
-    enabled: !!said && !said.moved && !isOffered,
+    enabled: !!said && !said.moved && said.changes.length > 0 && !isTold,
     placeholderData: (previous) => keepPreviousData(previous) ?? said?.result ?? undefined,
     gcTime: 0,
     staleTime: Infinity,
@@ -172,9 +173,10 @@ export function FileChangesDialog({ order, requestId, onClose }: {
     onError: readAnew,
   });
 
-  const isAsking = !isOffered && preview.isFetching;
-  const result = isOffered ? said?.result : preview.data;
-  const refusal = [apply.error, isOffered ? null : preview.error].find((error) => error && !isOutdated(error));
+  const isAsking = !isTold && preview.isFetching;
+  const result = isTold ? said?.result : preview.data;
+  const refused = isTold ? null : preview.error;
+  const refusal = [apply.error, refused].find((error) => error && !isOutdated(error));
   const isNothing = said?.changes.length === 0;
   const toggle = (id: string) => {
     apply.reset();
@@ -194,7 +196,7 @@ export function FileChangesDialog({ order, requestId, onClose }: {
         {!said.moved && (
           <Button variant="secondary" onClick={onClose} disabled={apply.isPending}>{t('common.cancel')}</Button>
         )}
-        <Button onClick={() => apply.mutate(said)} disabled={apply.isPending || isAsking || (!isOffered && !!preview.error)}>
+        <Button onClick={() => apply.mutate(said)} disabled={apply.isPending || isAsking || !!refused}>
           {apply.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           {t(`drukarmyChanges.${word}`)}
         </Button>

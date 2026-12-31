@@ -215,7 +215,90 @@ async def test_a_model_of_what_the_set_has_made_already(sets):
     await sets.loaded(кришка=4, корпус=1)
     built = await sets.take(file(SET), file("кришка.stl", 6, at=1), variant=SMALL)
     assert await sets.kit(built) == await sets.standard(built) == {"кришка": 6, "корпус": 1}
-    assert (await sets.row("кришка.stl")).part_id == (await sets.part(built, "кришка")).id
+    lid = await sets.part(built, "кришка")
+    assert (await sets.row("кришка.stl")).part_id == lid.id and "кришка.stl" in lid.aliases
+
+
+async def test_models_in_place_of_the_set_are_its_parts(sets):
+    """The curator takes the 3MF off and gives the models of what it held."""
+    before = await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    ids = {key: (await sets.part(before, key)).id for key in ("кришка", "корпус")}
+    built = await sets.take(file("кришка.stl", 6, at=1), file("Корпус.STL", at=2), variant=SMALL)
+    assert await sets.standard(built) == await sets.kit(built) == {"кришка": 6, "корпус": 1}
+    assert {(await sets.row(name)).part_id for name in ("кришка.stl", "Корпус.STL")} == set(ids.values())
+    # What is printed of the model counts for the part, as what was printed of the 3MF does.
+    assert {"кришка", "кришка.stl"} <= set((await sets.part(built, "кришка")).aliases)
+    assert codes(built) == ["file_new", "file_new", "file_left"]
+
+
+async def test_an_object_named_as_the_models_file(sets):
+    """Bambu Studio names an object by the file it was made of: the model keeps its own name."""
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(**{"кришка.stl": 4, "корпус.stl": 1})
+    built = await sets.take(file("кришка.stl", 4, at=1), file("корпус.stl", at=2), variant=SMALL)
+    assert await sets.standard(built) == {"кришка.stl": 4, "корпус.stl": 1}
+    assert {(await sets.row(name)).library_name for name in ("кришка.stl", "корпус.stl")} == {
+        "кришка.stl",
+        "корпус.stl",
+    }
+
+
+async def test_a_model_of_another_variant_is_a_part_of_its_own(sets):
+    """A body of another variant may be another body: what is printed of it must not count for this one."""
+    small = await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    big = await sets.take(file("кришка.stl", 2, at=1), variant=BIG)
+    assert await sets.standard(small) == {"кришка": 4, "корпус": 1}
+    assert await sets.standard(big) == {"кришка.stl": 2}
+
+
+async def test_two_models_are_two_parts(sets):
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4)
+    built = await sets.take(file("кришка.stl", 4, at=1), file("кришка.step", 2, at=2), variant=SMALL)
+    assert sorted((await sets.standard(built)).values()) == [2, 4]
+
+
+async def test_a_part_made_again_by_hand_is_the_models(sets, db_session):
+    """Under the model's own name it is nearer than what a 3MF calls so."""
+    listed = file("кришка.stl", 4, at=1), file("корпус.stl", at=2)
+    built = await sets.take(*listed, variant=SMALL)
+    lid = await sets.part(built, "кришка.stl")
+    await catalog.detach_part(db_session, lid.id)
+    await db_session.delete(lid)
+    await db_session.commit()
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    made = ProductPart(product_id=built.product.id, kind="printed", name="кришка.stl", name_key="кришка.stl")
+    made.qty_per_unit = 1
+    db_session.add(made)
+    await db_session.commit()
+    again = await sets.take(*listed, variant=SMALL)
+    assert (await sets.row("кришка.stl")).part_id == made.id
+    assert "кришка.stl" not in (await sets.part(again, "кришка")).aliases
+
+
+async def test_a_model_that_left_after_its_part_counts_nothing(sets, db_session):
+    """Its person deleted the part, then the curator put a 3MF in the models' place."""
+    listed = file("кришка.stl", 4, at=1), file("корпус.stl", at=2)
+    built = await sets.take(*listed, variant=SMALL)
+    lid = await sets.part(built, "кришка.stl")
+    await catalog.detach_part(db_session, lid.id)
+    await db_session.delete(lid)
+    await db_session.commit()
+    await sets.take(file(SET), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    assert (await sets.standard(built))["кришка"] == 4
+
+
+async def test_the_sets_parameters_are_no_persons(sets):
+    """What the 3MF said of the part was PrintArmy's word, so the model's takes its place."""
+    await sets.take(file(SET, layer_height=0.2), variant=SMALL)
+    await sets.loaded(кришка=4, корпус=1)
+    built = await sets.take(file("кришка.stl", 4, at=1, layer_height=0.1), file("корпус.stl", at=2), variant=SMALL)
+    assert own((await sets.part(built, "кришка")).print_params)["layer_height"] == 0.1
+    assert "params_kept" not in codes(built)
 
 
 async def test_two_sets_of_the_same_and_two_different(sets):

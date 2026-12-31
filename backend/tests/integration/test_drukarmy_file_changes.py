@@ -47,6 +47,7 @@ from backend.tests.integration.test_drukarmy_list_changes import (  # noqa: F401
 )
 from backend.tests.integration.test_drukarmy_numbers import one_clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_takes import API, REQUEST, refused
+from backend.tests.integration.test_drukarmy_unpack import recounts
 from backend.tests.integration.test_library_folder_ownership import _make_user
 from backend.tests.integration.test_product_merge_orders import line_kit
 from backend.tests.unit.test_plate_objects import project
@@ -369,6 +370,40 @@ async def test_a_model_that_a_3mf_holds_already(window):
     assert await window.kit(out) == {"кришка": 4, "корпус": 1} == await window.product()
 
 
+async def test_models_come_in_place_of_a_3mf(window):
+    """The order keeps what is printed: the models are the parts the 3MF had."""
+    out = await window.of(window.ready(["кришка", "корпус"]), variant=SMALL)
+    await drukarmy_unpack.runtime.pass_once()
+    await window.prints(out, кришка=20, корпус=20)
+    window.lists(window.lid(), window.body(qty=1), variant=SMALL)
+    shown = await window.opens(out)
+    assert (shown["result"]["before"], shown["result"]["after"], shown["result"]["surplus"]) == (20, 20, [])
+    await window.applies(out)
+    assert await window.kit(out) == {"кришка": 1, "корпус": 1} == await window.product()
+    assert await window.figures(out) == (20, {})
+
+
+async def test_an_object_leaves_the_3mf_for_a_model(window):
+    out = await window.of(window.ready(["кришка", "корпус"]))
+    await drukarmy_unpack.runtime.pass_once()
+    window.lists(window.ready(["кришка", "вісь"], stl_file_updated_at=NEW), window.body(qty=1))
+    await window.renewed(out)
+    await window.applies(out)
+    assert await window.kit(out) == {"кришка": 1, "корпус": 1, "вісь": 1}
+    assert len(await window.all(ProductPart)) == 3
+
+
+async def test_a_part_taken_out_by_hand_stays_out(window):
+    """Its person has another lid in the line: PrintArmy's new version brings the first one back to nobody."""
+    out = await window.of(window.ready(["кришка", "корпус"]))
+    await drukarmy_unpack.runtime.pass_once()
+    await window.edits(out, кришка=0)
+    window.lists(window.ready(["кришка", "кришка", "корпус", "вісь"], stl_file_updated_at=NEW))
+    await window.renewed(out)
+    await window.applies(out)
+    assert await window.kit(out) == {"корпус": 1, "вісь": 1}
+
+
 async def test_a_part_deleted_here_is_not_made_again_by_its_parameters(window):
     out = await window.of(window.body(), window.lid(), variant=SMALL)
     await window.edits(out, кришка=0)
@@ -565,6 +600,25 @@ async def test_what_is_ready_goes_out_first(window):
     window.fake.requests_by_id[REQUEST]["state"] = "in_progress"
     window.there(out["take_id"], request=window.fake.requests_by_id[REQUEST])
     assert (await window.opens(out))["moved"] == {"issued": 3, "ready": 2, "left": 5, "open": False}
+
+
+async def test_a_line_that_refuses_opens_the_window_all_the_same(window):
+    """Its person sees what changed there and why it cannot be made now, and may leave the order as it is."""
+    out = await window.of(window.body(), window.lid())
+    await window.prints(out, корпус=10, кришка=5)
+    await recounts(window.client, await window.line(out), корпус=8)
+    window.lists(window.body(), window.lid(), window.hook())
+    shown = await window.opens(out)
+    assert [(one["kind"], one["name"], one["ticked"]) for one in shown["changes"]] == [("added", HOOK, True)]
+    assert (shown["result"], shown["moved"]) == (None, None)
+    choice = window.choice(shown)
+    for door in ("/preview", ""):
+        answer = await window.door(out, door, **choice)
+        assert (answer.status_code, "коригування перерахунку" in answer.text) == (409, True)
+    none = window.none(shown)
+    assert window.said(await window.door(out, "/preview", **none))["after"] == 4
+    assert window.said(await window.door(out, **none))["changes"]["settled"] is True
+    assert await window.kit(out) == {"корпус": 2, "кришка": 1}
 
 
 async def test_an_empty_choice_settles(window):

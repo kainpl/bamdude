@@ -7057,7 +7057,7 @@ export interface DrukArmyOrderFile {
    * Of a ready 3MF, how the order is made of it: `waits` for the file, by its `parts`, or as the one part it was taken
    * for – a person `changed` that part, units of the line have `moved` already, or it was `unread`.
    */
-  parts: 'waits' | 'parts' | 'changed' | 'moved' | 'unread' | null;
+  parts: 'waits' | 'held' | 'parts' | 'changed' | 'moved' | 'unread' | null;
   /** What one unit takes of it; `by_model` – the list has its model too, and that one says how many are needed. */
   contents: { name: string; count: number; by_model: boolean }[] | null;
   /** The file before it that holds the same: this one adds nothing. */

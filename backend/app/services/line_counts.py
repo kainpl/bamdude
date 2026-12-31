@@ -68,12 +68,13 @@ def by_list(
     kit: Mapping[int, int], was: Mapping[int, int], now: Mapping[int, int], exact: Collection[int] = ()
 ) -> dict[int, int]:
     """The counts of a line made of a list that asked ``was`` and asks ``now``: one its person changed moves by the
-    difference, and what the list asks none of goes. ``exact`` – the parts whose count is the list's own again."""
+    difference, one they took out stays out, and what the list asks none of goes. ``exact`` – the parts whose count is
+    the list's own again."""
     edits = {}
     for part_id in was.keys() | now.keys():
         old, new, has = was.get(part_id, 0), now.get(part_id, 0), kit.get(part_id, 0)
         if old != new:
-            asks = new if not old or not new or part_id in exact else max(0, has + new - old)
+            asks = new if not old or not new or part_id in exact else has and max(0, has + new - old)
             edits[part_id] = min(asks, line_config.MAX_COUNT)
     return edits
 

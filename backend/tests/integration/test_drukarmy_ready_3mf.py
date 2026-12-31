@@ -28,6 +28,8 @@ from backend.tests.integration.test_drukarmy_unpack import (  # noqa: F401
     SET,
     Bench as Loaded,
     bench_of,
+    printed,
+    recounts,
     runtime,
 )
 from backend.tests.integration.test_library_folder_ownership import _make_user
@@ -301,6 +303,39 @@ async def test_a_line_with_issued_units_says_so(orders):
     await orders.db.commit()
     await orders.opens()
     assert await orders.says(out) == ("moved", [(LID, 4, False), (BODY, 1, False)], None)
+
+
+async def test_a_line_that_cannot_change_now_says_so(orders):
+    """The file is here, and still its parts do not come: not because of the file."""
+    out = await orders.taken(orders.keeps("гак.stl"), orders.ready(*FOUR, at=1))
+    line = await orders.line(out)
+    await printed(orders, out, **{"гак.stl": 10})
+    await recounts(orders.client, line, гак=8)
+    for _ in range(2):
+        assert await orders.opens() == 0
+        assert await orders.says(out) == ("held", [(LID, 4, False), (BODY, 1, False)], None)
+    assert await orders.kit(out) == {"гак": 1, "набір": 1}
+    await recounts(orders.client, line, гак=10)
+    assert await orders.opens() == 1
+    assert await orders.says(out) == ("parts", [(LID, 4, False), (BODY, 1, False)], None)
+
+
+async def test_a_new_version_nobody_can_read_says_so(orders):
+    """The order stays as it was made, and what the old version held is not said of the new one."""
+    out = await orders.opened(orders.ready(*FOUR))
+    await orders.renews(out, {**orders.unread(), **NEWER})
+    await orders.opens()
+    assert await orders.says(out) == ("unread", None, None) and await orders.kit(out) == KIT
+
+
+async def test_a_new_version_nobody_can_read_of_a_moved_line(orders):
+    out = await orders.taken(orders.ready(*FOUR))
+    line = await orders.line(out)
+    line.assembled = 1
+    await orders.db.commit()
+    await orders.opens()
+    await orders.renews(out, {**orders.unread(), **NEWER})
+    assert await orders.says(out) == ("moved", None, None)
 
 
 @pytest.mark.parametrize("why", ["no plates", "no link", "a person's own"])

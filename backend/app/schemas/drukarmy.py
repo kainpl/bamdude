@@ -411,9 +411,11 @@ class DrukArmyOrderFile(BaseModel):
     #: None too when the reader may not see it.
     library_file_id: int | None = None
     params: PartPrintParams | None = None
-    #: Of a ready 3MF, how the order is made of it: ``waits`` for the file, by its ``parts``, or as the one part it was
-    #: taken for – a person ``changed`` that part, units of the line have ``moved`` already, or it was ``unread``.
-    parts: Literal["waits", "parts", "changed", "moved", "unread"] | None = None
+    #: Of a ready 3MF, how the order is made of it: ``waits`` for the file, ``held`` – the file is here, and the line
+    #: takes no other kit now; by its ``parts``; or as the one part it was taken for – a person ``changed`` that part,
+    #: units of the line have ``moved`` already, or it was ``unread``. ``unread`` too when it is the version that is
+    #: here now: the order has the parts of the one before.
+    parts: Literal["waits", "held", "parts", "changed", "moved", "unread"] | None = None
     contents: list[DrukArmyHeld] | None = None
     #: The file before it that holds the same: this one adds nothing.
     same_as: str | None = None
@@ -599,7 +601,8 @@ class DrukArmyFileChanges(BaseModel):
     base: str
     changes: list[DrukArmyFileChange]
     moved: DrukArmyMovedLine | None = None
-    #: None – there is nothing to apply, or the order is ``moved``.
+    #: None – there is nothing to apply, the order is ``moved``, or the line refuses the offered ticks: a preview of
+    #: them says why.
     result: DrukArmyFileResult | None = None
 
 

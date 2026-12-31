@@ -235,6 +235,25 @@ describe('the window', () => {
       await waitFor(() => expect(apply).toHaveBeenLastCalledWith(12, { digest: 'd2', base: 'b1', ticked: ['a9'] }));
     });
 
+  it('a line that takes nothing now is said, and the order can be left as it is', async () => {
+    const why = 'Reverse this product’s recount corrections first';
+    read.mockResolvedValue(said([LID], { result: null }));
+    preview.mockImplementation(async (_, { ticked }) => {
+      if (ticked.length > 0) throw new ApiError(why, 409);
+      return result();
+    });
+    const shown = await open();
+    expect(await within(shown).findByText(why)).toBeInTheDocument();
+    expect(preview).toHaveBeenLastCalledWith(12, { digest: 'd1', base: 'b1', ticked: ['a1'] });
+    expect(within(shown).getByRole('button', { name: 'Apply' })).toBeDisabled();
+    fireEvent.click(tick(shown, /lid_v2/));
+    const leave = within(shown).getByRole('button', { name: 'Leave as it is' });
+    await waitFor(() => expect(leave).toBeEnabled());
+    expect(within(shown).queryByText(why)).toBeNull();
+    fireEvent.click(leave);
+    await waitFor(() => expect(apply).toHaveBeenCalledWith(12, { digest: 'd1', base: 'b1', ticked: [] }));
+  });
+
   it('a preview that came too late reads the list anew too', async () => {
     preview.mockRejectedValueOnce(refusal('drukarmy_files_changed', 'no'));
     const shown = await open();

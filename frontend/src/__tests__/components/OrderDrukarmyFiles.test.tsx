@@ -311,6 +311,15 @@ describe('what no project is assembled of', () => {
     expect(screen.queryByRole('button', { name: /Correct the kit/ })).toBeNull();
   });
 
+  it('a file that is here says why its parts are not', async () => {
+    show([{ ...PROJECT, parts: 'held' }], lineGroups([]));
+    const shown = await row('set.3mf');
+    expect(shown).toHaveTextContent('The file is here, but the order’s line cannot be changed now');
+    expect(shown).toHaveTextContent('lid ×4');
+    expect(shown).not.toHaveTextContent('once the file is loaded');
+    expect(screen.queryByRole('button', { name: /Correct the kit/ })).toBeNull();
+  });
+
   it('a line that has moved keeps its one part, and nothing is offered', async () => {
     show([{ ...PROJECT, parts: 'moved' }], lineGroups([]));
     const shown = await row('set.3mf');

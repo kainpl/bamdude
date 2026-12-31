@@ -237,6 +237,11 @@ def _is_3mf(name: str) -> bool:
     return name.lower().endswith(".3mf")
 
 
+#: How an order says of a ready 3MF that it is one part of it for now (``DrukArmyTake.contents``): nobody has read the
+#: file, or the line could not take its parts just then.
+WAITING = ("waits", "held")
+
+
 def held_in(row: DrukArmyProductFile, version: str) -> tuple[Held, ...] | None:
     """What that version of a ready 3MF holds; None – nobody has read it, nothing – it does not say."""
     said = (row.contents or {}).get(version)
@@ -682,8 +687,7 @@ class _Kit:
                 if (model := count.by_model.get(one.key)) is not None:
                     like = files[model].row
                     if like.part_id not in self.parts and of.part_id in self.parts:
-                        # The model came into the list after the set: its part is there already.
-                        like.part_id, like.params = of.part_id, like.params or row.params
+                        self._is_of(like, self.parts[of.part_id])  # the model came into the list after the set
                 title = without_ending(one.name)
                 objects.append(_Piece(row, of, count.objects.get(one.key, 0), one.key, one.name, title, params, like))
         return wholes + objects
@@ -712,6 +716,14 @@ class _Kit:
         if part is not None and self.da.adopted and part.id not in self.ours:
             self.by_name.add(part.id)
         return part
+
+    def _is_of(self, model: DrukArmyProductFile, part: ProductPart) -> None:
+        """The part was here before its model: what is printed of the model counts for it, and what DrukArmy said of
+        it until now was said of the 3MF it was an object of."""
+        sets = (row for row, of in self._told() if of is not row and of.part_id == part.id)
+        model.part_id, model.params = part.id, model.params or next((row.params for row in sets), None)
+        if (key := _key(model.library_name)) not in part_index(self.parts.values()):
+            part.aliases = [*(part.aliases or [part.name_key]), key]
 
     def _learn(self, part: ProductPart, piece: _Piece) -> None:
         """What is cut from the 3MF is counted by the names of its objects."""
@@ -913,8 +925,8 @@ class _ByList(_Kit):
             row = self._row_of(file, among, names)
             part = None
             is_model = file.printable and not _is_3mf(file.da_name)  # a set is known by its objects
-            if is_model and self.da.adopted and (row is None or row.part_id not in self.parts):
-                part = self._persons_part(file.da_name)
+            if is_model and (row is None or stands_for(row, self.parts) is None):
+                part = self._part_of_model(file.da_name)
             if row is None:
                 name = self._library_name(file.da_name, taken - (known_by(part) if part else set()))
                 taken.add(_key(name))
@@ -922,10 +934,9 @@ class _ByList(_Kit):
                 self.db.add(row)
                 self.rows.append(row)
             if part is not None:
-                row.part_id = part.id
-                self.by_name.add(part.id)
-                if (key := _key(row.library_name)) not in known_by(part):
-                    part.aliases = [*(part.aliases or [part.name_key]), key]
+                self._is_of(row, part)
+                if self.da.adopted:
+                    self.by_name.add(part.id)
             row.da_name, row.printable = file.da_name, file.printable
             if not file.printable:
                 self._note("file_not_printable", row)
@@ -963,12 +974,17 @@ class _ByList(_Kit):
             stem, lead, lambda made: _key(made) not in taken, lambda text, number: _on_disk(text, f"{number}{tail}")
         )
 
-    def _persons_part(self, da_name: str) -> ProductPart | None:
-        """The part a person made of this very file: under its name, or the one the file has when it is
-        saved from DrukArmy's site. A part answers to one file, and of several that fit none is guessed."""
+    def _part_of_model(self, da_name: str) -> ProductPart | None:
+        """The part this very file is of already: an object of a ready 3MF this variant's list has or had – the
+        curator gives its model as well, or in its place – or the one a person made of it, under its name or the one
+        the file has when it is saved from DrukArmy's site. A part answers to one file, and of several that fit none
+        is guessed."""
         key = _key(_on_disk(*_split(da_name)))
         answered = {row.part_id for row in self.rows}
         free = [part for part in self.parts.values() if part.kind == "printed" and part.id not in answered]
+        if not self.da.adopted:
+            held = {of.part_id for row, of in self._told() if of is not row and self.key in (of.counts or {})}
+            free = [part for part in free if part.id in held]
         return part_called(free, [key])
 
     async def _read_contents(self, listed: list[tuple[DrukArmyProductFile, SpecFile]]) -> None:
@@ -1239,19 +1255,16 @@ class _Build(_ByList):
     def _leave_out(self, listed: set[int]) -> None:
         """What this list had before and has no more: none in the line, the product keeps it."""
         for row in self.rows:
-            of = [row, *self.objects[row.id].values()]
-            if (
-                row.id in listed
-                or self.key not in (row.counts or {})
-                or not {o.part_id for o in of} & self.parts.keys()
-            ):
+            if row.id in listed or self.key not in (row.counts or {}):
                 continue
-            for one in of:
-                if self.key in (one.counts or {}):
-                    self._leave(one)
+            of = [row, *self.objects[row.id].values()]
+            if {one.part_id for one in of} & self.parts.keys():
+                for one in of:
+                    if self.key in (one.counts or {}):
+                        self._leave(one)
+                self._note("file_left", row)
             if row.part_id is None:  # its parts keep what was said of them
                 row.counts = {**row.counts, self.key: 0}
-            self._note("file_left", row)
 
     def _leave_out_unlisted(self, files: Sequence[SpecFile]) -> None:
         """A printed part of a person's product that stands in this kit though DrukArmy does not list it: none
@@ -1369,7 +1382,7 @@ class _Opening(_Kit):
             return False
         waiting = await self.db.scalars(select(DrukArmyTake.contents).where(DrukArmyTake.contents.is_not(None)))
         for entry in (contents.get(str(row.id)) for contents in waiting):
-            if entry and entry["is"] == "waits" and entry["at"] != version:
+            if entry and entry["is"] in WAITING and entry["at"] != version:
                 return False
         return not await order_part_removal.is_held_for_good(self.db, part)
 

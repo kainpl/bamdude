@@ -262,7 +262,8 @@ class DrukArmyTake(Base):
     #: What a unit was made of when the order was: ``[[drukarmy_files.id, count], …]``.
     files: Mapped[list | None] = mapped_column(JSON, nullable=True)
     #: Which version of each ready 3MF its order is made of, and what became of its parts there (m341):
-    #: ``{"<drukarmy_files.id>": {"at": "<version>", "is": "waits" | "parts" | "changed" | "moved" | "unread"}}``.
+    #: ``{"<drukarmy_files.id>": {"at": "<version>", "is": …}}`` – ``waits``, ``held``, ``parts``, ``changed``, ``moved``
+    #: or ``unread``, as ``DrukArmyOrderFile.parts`` tells them.
     contents: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     #: How the list differs from ``files`` (m341): ``{"now": [[mark, kind, drukarmy_files.id or null], …], "told",
     #: "settled"}``, the last two – the marks (``drukarmy_lists.Change.id``) of the changes its person was told of and

@@ -409,15 +409,21 @@ async def _try(project_id: int, read: Read, user: User, choice: DrukArmyFileChoi
                 window = await _open(db, project_id, read)
                 ticked = window.offered() if choice is None else window.chosen(choice)
                 shown = window.told(ticked)  # before anything is written
-                if choice is None and (window.moved or not window.found):
-                    return shown
-                after = before
-                if ticked:
-                    await _carry_out(db, window, ticked, user, may_move_stock=True)
-                    await db.flush()
-                    db.expunge_all()
-                    after = await _stand(db, project_id)
-                return shown.model_copy(update={"result": _result(before, after)})
+            if choice is None and (window.moved or not window.found):
+                return shown
+            after = before
+            try:
+                with _refusals():
+                    if ticked:
+                        await _carry_out(db, window, ticked, user, may_move_stock=True)
+                        await db.flush()
+                        db.expunge_all()
+                        after = await _stand(db, project_id)
+            except HTTPException:
+                if choice is None:
+                    return shown  # the changes are there to be seen, and to be left as they are
+                raise
+            return shown.model_copy(update={"result": _result(before, after)})
         finally:
             await db.rollback()
 

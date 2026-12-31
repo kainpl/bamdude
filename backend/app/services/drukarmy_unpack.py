@@ -166,7 +166,11 @@ def _due(lists: Iterable[Listing], here: Mapping[tuple[int, int], Here]) -> list
             if not qty or (copy := here.get((number, listing.user_id))) is None:
                 continue
             version, said = version_key(copy.updated_at), listing.contents.get(number)
-            if said is None or said["is"] == "waits" or (said["is"] == "unread" and said["at"] != version):
+            if (
+                said is None
+                or said["is"] in drukarmy_catalog.WAITING
+                or (said["is"] == "unread" and said["at"] != version)
+            ):
                 found[version, number].append((listing, copy))
     return [Due(number, version, found[version, number]) for version, number in sorted(found, reverse=True)]
 
@@ -275,15 +279,14 @@ async def _open(db: AsyncSession, file_id: int, version: str) -> bool:
     refused = await _write(db, {lines[line_id]: counts for line_id, counts in edits.items()}, kits, opened, known, row)
     for listing in takes:
         if became[listing.take_id] == "parts" and listing.project_id in refused:
-            del became[listing.take_id]  # it waits
-            continue
+            became[listing.take_id] = "held"  # the next pass asks again
         notes = opened.notes.get(listing.set_key, ())
         await drukarmy_takes.opened(
             db, listing.take_id, file_id, version, became[listing.take_id], name=row.library_name, notes=notes
         )
     if opened.placeholder_id is not None:
         await _drop(db, known.parts[opened.placeholder_id])
-    return bool(became)
+    return any(now != "held" for now in became.values())
 
 
 def _by_product(kit: Mapping[int, int], was: Mapping[int, int], now: Mapping[int, int]) -> dict[int, int]:

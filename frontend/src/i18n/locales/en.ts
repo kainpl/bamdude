@@ -5216,6 +5216,7 @@ export default {
       byModel: '{{part}} (counted by its model)',
       sameAs: 'the same contents as in "{{file}}" – not added',
       waits: 'Its parts appear once the file is loaded.',
+      held: 'The file is here, but the order’s line cannot be changed now – because of a recount correction, for example. Once that is undone, the parts of the file appear by themselves.',
       changed: 'The part this file was counted by has been changed by hand, so BamDude left it as it is.',
       moved: 'Some of the line is issued, assembled or received already, so in this order the file still counts as one part.',
       unread: 'The contents were not read. What is sliced of it becomes parts of the product.',

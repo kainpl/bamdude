@@ -52,6 +52,17 @@ NEWER = {"stl_file_updated_at": f"{V2}Z"}
 KIT = {LID: 4, BODY: 1}
 
 
+async def recounts(client, line: ProjectLine, **actual: int) -> None:
+    """A person counted what lies ready by hand and found other numbers: from then on the kit of the line stays,
+    until the count is taken back."""
+    path = f"/api/v1/projects/{line.project_id}/lines/{line.id}/recount"
+    shown = (await client.get(path)).json()
+    ids = {part["name"]: part["part_id"] for part in shown["parts"]}
+    parts = [{"part_id": ids[name], "actual": count} for name, count in actual.items()]
+    answer = await client.post(path, json={"expected_token": shown["token"], "reason": "полічено", "parts": parts})
+    assert answer.status_code == 200, answer.text
+
+
 class Bench(Depot):
     """The maker's farm whose requests have ready 3MFs."""
 
@@ -409,8 +420,9 @@ async def test_a_line_that_cannot_change_now_holds_nobody(depot, monkeypatch):
         counted.setattr(order_recount, "ensure_attribution_can_change", corrected)
         assert await depot.opens() == 1
     assert await depot.kit(first) == {"набір": 1} and await depot.kit(second) == KIT
-    assert (await depot.entry(first))["is"] == "waits"
+    assert await depot.entry(first) == {"at": V1, "is": "held"}
     assert await depot.opens() == 1 and await depot.kit(first) == KIT
+    assert await depot.entry(first) == {"at": V1, "is": "parts"}
 
 
 # --- what a person changed ------------------------------------------------------------------

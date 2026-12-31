@@ -1027,7 +1027,8 @@ async def block(
     stand = [copies.get(file.id, none) for file in made]
     project = await db.get(Project, row.project_id)
     told = {file.id: _told_apart(row, file, copy, project) for file, copy in zip(made, stand, strict=True)}
-    inside = await _inside(db, row, made, {file_id for file_id, how in told.items() if how in _READ})
+    silent = {file.id for file, copy in zip(made, stand, strict=True) if _is_silent(file, copy)}
+    inside = await _inside(db, row, made, {file_id for file_id, how in told.items() if how in _READ} - silent)
     names = {file.id: file.library_name for file in made}
     files = [
         DrukArmyOrderFile(
@@ -1084,7 +1085,14 @@ def _follows(row: DrukArmyTake, status: str | None) -> bool:
 
 
 #: What was read of a ready 3MF, whether the order is made of its parts or not.
-_READ = ("parts", "changed", "moved")
+_READ = ("parts", "held", "changed", "moved")
+
+
+def _is_silent(file: DrukArmyProductFile, copy: CopyState) -> bool:
+    """The version in the library does not say what it holds, whatever the one before it did."""
+    if copy.state != "ready" or copy.updated_at is None:
+        return False
+    return drukarmy_catalog.held_in(file, version_key(copy.updated_at)) == ()
 
 
 def _told_apart(row: DrukArmyTake, file: DrukArmyProductFile, copy: CopyState, project: Project | None) -> str | None:
@@ -1092,11 +1100,11 @@ def _told_apart(row: DrukArmyTake, file: DrukArmyProductFile, copy: CopyState, p
     if not drukarmy_catalog.is_set(file) or not dict(row.files)[file.id]:
         return None
     became = (row.contents or {}).get(str(file.id), {}).get("is", "waits")
-    if became != "waits":
-        return became
+    if became not in drukarmy_catalog.WAITING:
+        return "unread" if became == "parts" and _is_silent(file, copy) else became
     if copy.state == "withheld" or (copy.state == "ready" and copy.updated_at is None):
         return "unread"  # there is no file to read, or it is a person's own now
-    return "waits" if project is not None and project.status == "active" else None
+    return became if project is not None and project.status == "active" else None
 
 
 async def _inside(
