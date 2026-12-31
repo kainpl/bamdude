@@ -51,6 +51,7 @@ from backend.app.services.drukarmy_reading import (
 )
 from backend.app.services.line_composition import Composition, composition, default_options, standard_per
 from backend.app.services.part_names import canonicalize, name_key
+from backend.app.services.part_print_params import own
 from backend.app.services.product_composition import known_by, part_called, part_index
 from backend.app.services.product_gate import ProductBusy, lock_configurations, product_gate
 from backend.app.services.product_merge_plan import CodeMove, MergeMap
@@ -580,8 +581,8 @@ class _Build:
 
     def _take_params(self, part: ProductPart, row: DrukArmyProductFile, file: SpecFile) -> None:
         """The print parameters, until a person changes them."""
-        ours, last, theirs = _said(part.print_params), _said(row.params), _said(file.params)
-        if part.print_params is None or ours in (last, theirs):
+        ours, last, theirs = own(part.print_params), own(row.params), own(file.params)
+        if not ours or ours in (last, theirs):
             part.print_params = file.params
         elif theirs != last:
             differ = sorted(name for name in ours.keys() | theirs.keys() if ours.get(name) != theirs.get(name))
@@ -684,11 +685,6 @@ def _options(part: ProductPart) -> set[int]:
 
 def _is_our_zero(part: ProductPart) -> bool:
     return bool(part.auto) and standard_per(part) == 0
-
-
-def _said(params: dict[str, Any] | None) -> dict[str, Any]:
-    """The parameters without where they came from: DrukArmy's row changes with every edit there."""
-    return {name: value for name, value in (params or {}).items() if name != "source"}
 
 
 def _is_free(taken: set[str]) -> Callable[[str], bool]:

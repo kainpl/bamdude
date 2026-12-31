@@ -49,6 +49,7 @@ from backend.app.services.order_metrics import (
     load_order_context,
 )
 from backend.app.services.part_names import canonicalize, name_key
+from backend.app.services.part_print_params import typed
 from backend.app.services.plan_engine import Candidate, counted_parts_by_line, lacking, queued_yield_by_line
 from backend.app.services.preview_artifacts import disk
 from backend.app.services.preview_protocol import STEP_PRINT_INPUT_BYTES
@@ -294,8 +295,9 @@ def _of_the_take(
     left: int,
     wanted: int,
 ) -> list[_Entry]:
-    # Files of one part that ask different things are printed apart, each as it asks.
-    apart = len({asks(row.params, with_materials=True) for row, _count in theirs}) > 1
+    # Files of one part that ask different things are printed apart, each as it asks, until a person says
+    # how the part is printed.
+    apart = not typed(part.print_params) and len({asks(row.params, with_materials=True) for row, _ in theirs}) > 1
     entries: dict[tuple, _Entry] = {}
     for (row, _count), count in zip(theirs, share(wanted, [count for _row, count in theirs]), strict=True):
         said = row.params if apart or part.print_params is None else part.print_params

@@ -19,9 +19,11 @@ from backend.app.models.library import LibraryFile
 from backend.app.models.library_file_version import LibraryFileVersion
 from backend.app.models.product_variant import ProductPartOption, ProductVariantGroup, ProductVariantOption
 from backend.app.models.project_line import ProjectLine
+from backend.app.schemas.product import PartPrintParamsIn
 from backend.app.services import line_config, order_print_groups
 from backend.app.services.assembly import job as assembly_job
 from backend.app.services.order_print_groups import Reader, print_groups
+from backend.app.services.part_print_params import by_person
 from backend.app.services.preview_protocol import STEP_PRINT_INPUT_BYTES
 from backend.tests.integration.order_shop import Shop, shop, storage  # noqa: F401
 from backend.tests.unit.services.test_product_composition import counting_statements
@@ -183,6 +185,23 @@ async def test_what_the_request_asks_otherwise_is_said(shop: Shop):  # noqa: F81
     assert (group.params.layer_height, file.asked.layer_height, file.asked.weight_g) == (0.3, 0.24, None)
     await shop.db.refresh(shop.body)
     assert shop.body.print_params == ROUGH
+
+
+async def test_parameters_a_person_typed_are_of_the_whole_part(shop: Shop):  # noqa: F811
+    maker = await shop.person("maker")
+    left, right = await shop.model("left.stl"), await shop.model("right.stl")
+    pair = await shop.part("гак", "left.stl", per=6)
+    pair.aliases = ["left.stl", "right.stl"]
+    pair.print_params = by_person(FINE, PartPrintParamsIn(layer_height=0.16, materials=["PETG"]))
+    one, two = await shop.theirs("left.stl", pair, ROUGH), await shop.theirs("right.stl", pair, FINE)
+    await shop.copy(one, maker, left)
+    await shop.copy(two, maker, right)
+    _order, line = await shop.order_of(shop.product, 10)
+    await shop.taken(maker, [(one, 4), (two, 2)], line)
+    (group,) = [entry for entry in (await of_line(shop, line=line)).groups if "гак" in parts(entry)]
+    assert (group.params.layer_height, parts(group)["гак"]) == (0.16, (6, 60, [("left.stl", 4), ("right.stl", 2)]))
+    asked = [entry.asked.layer_height for part in group.parts for entry in part.files if part.name == "гак"]
+    assert asked == [0.3, 0.2]  # what PrintArmy wants of each is still said
 
 
 async def test_a_part_whose_files_ask_different_things_stands_twice(shop: Shop):  # noqa: F811

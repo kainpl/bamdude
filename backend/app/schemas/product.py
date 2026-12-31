@@ -185,6 +185,10 @@ class ProductPartCreate(BaseModel):
     #: ``option id → the part's own count`` beside it (spec drukarmy-orders, §3); an option
     #: without one takes ``qty_per_unit``.
     variant_option_counts: dict[int, int] = Field(default_factory=dict)
+    #: How it is printed (spec drukarmy-files, §1); a printed part's only.
+    print_params: "PartPrintParamsIn | None" = None
+    #: Other printed parts of the product that take what divides parts into groups from this one.
+    same_params_for: list[int] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -228,6 +232,10 @@ class ProductPartUpdate(BaseModel):
     #: «Не рахувати» (spec workshop-order-issue-followups, rule 34). The route refuses it on
     #: a part in the kit (422) and on one that holds stock or is ordered (409).
     ignored: bool | None = None
+    #: The whole section «Print parameters»; absent – unchanged, ``null`` – nothing is said.
+    print_params: "PartPrintParamsIn | None" = None
+    #: Other printed parts of the product that take what divides parts into groups from this one.
+    same_params_for: list[int] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -289,6 +297,15 @@ PrintCount = Annotated[int, Field(strict=True, ge=0)]
 class PartPrintParamsSource(BaseModel):
     from_: str = Field(alias="from")
     updated_at: str | None = None
+    #: The type of infill the source named by its number only; there is no word for it.
+    infill_number: int | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _numbered(cls, v: Any) -> Any:
+        raw = v.get("raw") if isinstance(v, dict) else None
+        number = raw.get("product_infill_type_id") if isinstance(raw, dict) else None
+        return {**v, "infill_number": number} if isinstance(number, int) and not isinstance(number, bool) else v
 
 
 class PartPrintParams(BaseModel):
@@ -320,6 +337,48 @@ class PartPrintParams(BaseModel):
             return cls.model_validate(stored) if stored else None
         except ValidationError:
             return None
+
+
+def _said_words(v: Any) -> Any:
+    """Words with nothing in them are not said."""
+    return (v.strip() or None) if isinstance(v, str) else v
+
+
+class PartPrintParamsIn(BaseModel):
+    """The section «Print parameters» as a person saves it (spec drukarmy-files, §1): the whole of it. A field
+    that is ``None`` is «not said». Only sense is checked; what a nozzle takes, «Assemble project» says."""
+
+    layer_height: float | None = Field(default=None, gt=0, le=2, allow_inf_nan=False)
+    wall_loops: int | None = Field(default=None, ge=0, le=99)
+    top_layers: int | None = Field(default=None, ge=0, le=99)
+    bottom_layers: int | None = Field(default=None, ge=0, le=99)
+    infill_percent: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    infill_type: str | None = Field(default=None, max_length=64)
+    supports: StrictBool | None = None
+    materials: list[Annotated[str, Field(max_length=32)]] | None = Field(default=None, max_length=10)
+    #: Diameters; kept as the words the source has for them.
+    nozzles: list[Annotated[float, Field(ge=0.1, le=2, allow_inf_nan=False)]] | None = Field(
+        default=None, max_length=10
+    )
+    color: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=2000)
+    #: The fields whose unread words stay beside them; the others were dismissed.
+    keep_unread: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=20)
+
+    @field_validator("infill_type", "color", "notes", mode="before")
+    @classmethod
+    def _words(cls, v: Any) -> Any:
+        return _said_words(v)
+
+    @field_validator("materials", mode="before")
+    @classmethod
+    def _materials(cls, v: Any) -> Any:
+        return [said for entry in v if (said := _said_words(entry)) is not None] or None if isinstance(v, list) else v
+
+    @field_validator("nozzles", mode="after")
+    @classmethod
+    def _nozzles(cls, v: list[float] | None) -> Any:
+        return [f"{diameter:g}" for diameter in v] if v else None
 
 
 class ProductPartResponse(BaseModel):

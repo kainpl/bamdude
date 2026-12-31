@@ -26,12 +26,9 @@ _STATES: tuple[GroupState, ...] = ("no_plate", "assembled", "sliced")
 Said = Mapping[str, Any] | None
 
 
-def _infill_number(stored: Said) -> int | None:
+def _infill_number(params: PartPrintParams) -> int | None:
     """The type of infill DrukArmy named by its number only."""
-    source = stored.get("source") if isinstance(stored, Mapping) else None
-    raw = source.get("raw") if isinstance(source, Mapping) else None
-    number = raw.get("product_infill_type_id") if isinstance(raw, Mapping) else None
-    return number if isinstance(number, int) and not isinstance(number, bool) else None
+    return params.source.infill_number if params.source is not None else None
 
 
 def _words(values: Iterable[str]) -> tuple[str, ...]:
@@ -49,7 +46,7 @@ def asks(stored: Said, *, with_materials: bool) -> tuple:
         if name in params.unread:
             out.append((name, ("unread", *_words([params.unread[name]]))))
         elif value is None:
-            if name == "infill_type" and (number := _infill_number(stored)) is not None:
+            if name == "infill_type" and (number := _infill_number(params)) is not None:
                 out.append((name, ("number", number)))
         elif name in _LISTS:
             out.append((name, _words(value)))
@@ -71,7 +68,7 @@ def params_of(stored: Sequence[Said]) -> tuple[PartPrintParams | None, bool]:
     }
     unread = {name: text for name, text in first.unread.items() if name in DIVIDING}
     params = PartPrintParams(**shared, unread=unread)
-    by_number = first.infill_type is None and "infill_type" not in unread and _infill_number(stored[0]) is not None
+    by_number = first.infill_type is None and "infill_type" not in unread and _infill_number(first) is not None
     return (params if params != PartPrintParams() else None), by_number
 
 

@@ -94,6 +94,7 @@ from backend.app.schemas.product import (
     ListVariantGroup,
     ListVariantOption,
     PartOrdersOut,
+    PartPrintParamsIn,
     PartSourceOut,
     PartSourcesOut,
     PartWantingOrderOut,
@@ -146,6 +147,7 @@ from backend.app.services import (
     line_config,
     order_part_removal,
     part_images,
+    part_print_params,
     part_stock,
     plan_engine,
     product_delete,
@@ -1604,6 +1606,7 @@ _NO_OWN_COUNTS = "A part out of the kit has no counts of its own"
 _CANNOT_IGNORE = "This part holds stock or is ordered; it cannot be marked as not counted"
 # A bought part is never on a plate, so «not a part of it» never applies (final review I3).
 _PRINTED_ONLY = "Only a printed part can be marked as not counted"
+_PARAMS_PRINTED_ONLY = "Print parameters apply to printed parts only"
 _NAME_TOO_LONG = "The part name is too long"
 
 
@@ -1645,6 +1648,18 @@ def _edited_aliases(part: ProductPart, wanted: list[str], seen: list[str] | None
     ]
 
 
+def _print_the_same(product: Product, part: ProductPart, part_ids: list[int]) -> None:
+    """The other parts a person ticked are printed as this one (spec drukarmy-files, §1): all of them or none."""
+    by_id = {p.id: p for p in product.parts}
+    if any(part_id not in by_id for part_id in part_ids):
+        raise HTTPException(status_code=404, detail="Part not found")
+    others = [by_id[part_id] for part_id in part_ids if by_id[part_id] is not part]
+    if any(other.kind != "printed" for other in others):
+        raise HTTPException(status_code=422, detail=_PARAMS_PRINTED_ONLY)
+    for other in others:
+        other.print_params = part_print_params.same_as(other.print_params, part.print_params)
+
+
 async def _part(db: AsyncSession, product: Product, part_id: int) -> ProductPart:
     part = next((p for p in product.parts if p.id == part_id), None)
     if part is None:
@@ -1670,6 +1685,8 @@ async def create_part(
         raise HTTPException(status_code=422, detail=_NOT_IN_KIT)
     if data.aliases is not None and data.kind != "printed":
         raise HTTPException(status_code=400, detail="Purchased parts have no aliases")
+    if (data.print_params is not None or data.same_params_for) and data.kind != "printed":
+        raise HTTPException(status_code=422, detail=_PARAMS_PRINTED_ONLY)
     key = _part_key(data.kind, data.name)
     part = ProductPart(
         product_id=product.id,
@@ -1686,7 +1703,9 @@ async def create_part(
         remarks=data.remarks,
         sort_order=max((p.sort_order for p in product.parts), default=-1) + 1,
         option_links=[],
+        print_params=part_print_params.by_person(None, data.print_params) if data.print_params else None,
     )
+    _print_the_same(product, part, data.same_params_for)
     # The new part and its bindings enter the catalog in one transaction.
     try:
         await product_variants.set_part_options(db, part, data.variant_option_ids, data.variant_option_counts)
@@ -1790,7 +1809,14 @@ async def update_part(
             or await line_config.part_in_use(db, part.id)
         ):
             raise HTTPException(status_code=409, detail=_CANNOT_IGNORE)
-    apart = {"aliases", "aliases_seen", "variant_option_ids", "variant_option_counts"}
+    params = {"print_params", "same_params_for"}
+    if data.model_fields_set & params:
+        if part.kind != "printed":
+            raise HTTPException(status_code=422, detail=_PARAMS_PRINTED_ONLY)
+        if "print_params" in data.model_fields_set:
+            part.print_params = part_print_params.by_person(part.print_params, data.print_params or PartPrintParamsIn())
+        _print_the_same(product, part, data.same_params_for)
+    apart = {"aliases", "aliases_seen", "variant_option_ids", "variant_option_counts", *params}
     for field_name in data.model_fields_set - apart:
         setattr(part, field_name, getattr(data, field_name))
     if data.aliases is not None:
@@ -1800,10 +1826,11 @@ async def update_part(
         # The procurement rows reference the part ID, so nothing of the order
         # moves with the key — there is no migration here, only a stale value.
         part.name_key = new_key
-    if data.model_fields_set:
+    if data.model_fields_set - params:
         # An operator edit is what ``auto`` exists to record: the seeded default
         # is no longer the answer, so the next sync must not touch this row's
-        # figures. An empty body edited nothing and must not clear the flag.
+        # figures. An empty body edited nothing and must not clear the flag, and
+        # how the part is printed is no figure of it.
         part.auto = False
     await db.flush()
     await db.refresh(part)

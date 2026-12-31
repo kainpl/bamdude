@@ -20,8 +20,10 @@ from backend.app.models.product_variant import ProductPartOption, ProductVariant
 from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.schemas.drukarmy import DrukArmyText
+from backend.app.schemas.product import PartPrintParamsIn
 from backend.app.services import drukarmy_catalog as catalog, line_composition, product_skus, product_variants
 from backend.app.services.drukarmy_reading import spec_files, take_facts
+from backend.app.services.part_print_params import by_person
 from backend.tests.unit.test_drukarmy_reading import raw_option, row, take
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -506,6 +508,30 @@ async def test_print_parameters_follow_drukarmy_until_a_person_changes_them(shop
     assert kept.notes == [
         {"code": "params_kept", "file": "корпус.stl", "ours": {"wall_loops": 6}, "theirs": {"wall_loops": 5}}
     ]
+
+
+async def test_emptied_parameters_are_filled_by_the_next_take(shop, db_session):
+    first = await shop.take(file("корпус.stl", wall_lines_count="3", print_weight="35"))
+    part = (await shop.parts(first))["корпус.stl"]
+    part.print_params = by_person(part.print_params, PartPrintParamsIn(wall_loops=6))
+    await db_session.commit()
+    kept = await shop.take(file("корпус.stl", wall_lines_count="4", print_weight="36"))
+    part = (await shop.parts(kept))["корпус.stl"]
+    assert part.print_params["wall_loops"] == 6 and [note["code"] for note in kept.notes] == ["params_kept"]
+
+    part.print_params = by_person(part.print_params, PartPrintParamsIn())
+    await db_session.commit()
+    filled = await shop.take(file("корпус.stl", wall_lines_count="4", print_weight="36"))
+    params = (await shop.parts(filled))["корпус.stl"].print_params
+    assert (params["wall_loops"], params["source"]["from"], filled.notes) == (4, "drukarmy", [])
+
+
+async def test_a_new_weight_alone_is_no_difference_with_the_person(shop, db_session):
+    first = await shop.take(file("корпус.stl", wall_lines_count="3", print_weight="35"))
+    part = (await shop.parts(first))["корпус.stl"]
+    part.print_params = by_person(part.print_params, PartPrintParamsIn(wall_loops=6))
+    await db_session.commit()
+    assert (await shop.take(file("корпус.stl", wall_lines_count="3", print_weight="40"))).notes == []
 
 
 # --- names -----------------------------------------------------------------------------

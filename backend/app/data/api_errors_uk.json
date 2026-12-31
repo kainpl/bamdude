@@ -1194,6 +1194,7 @@
   "preset_type must be filament, printer, or process": "preset_type має бути filament, printer або process",
   "Prices are available for 5 filament kinds a week. A kind frees its place 7 days after it was last opened.": "Ціни доступні для 5 видів філаменту на тиждень. Вид звільняє місце через 7 днів після останнього відкриття.",
   "Print not found in this order": "Друк не знайдено в цьому замовленні",
+  "Print parameters apply to printed parts only": "Параметри друку мають лише друковані деталі",
   "Print superseded": "Друк замінено новішим",
   "PrintArmy already has this waybill in another report of the same print request.": "ДрукАрмія вже має цю ТТН в іншому звіті того самого запиту на друк.",
   "PrintArmy did not accept this change.": "ДрукАрмія не прийняла цю зміну.",
