@@ -65,6 +65,7 @@ from backend.app.services.drukarmy_lists import Change
 from backend.app.services.drukarmy_takes import Read
 from backend.app.services.finished_stock import FinishedStockError
 from backend.app.services.library_folder_access import FolderActor
+from backend.app.services.line_composition import standard_per
 from backend.app.services.line_config import LineConfigError
 from backend.app.services.order_metrics import LineFigures, attribute, load_order_context
 from backend.app.services.part_stock import PartStockError
@@ -194,7 +195,7 @@ class _Window:
     def base(self) -> str:
         """The order and the product, as far as what the ticks do depends on them."""
         parts = [
-            (part.id, part.qty_per_unit, part.ignored, sorted((of.option_id, of.qty) for of in part.option_links))
+            (part.id, standard_per(part), part.ignored, sorted((of.option_id, of.qty) for of in part.option_links))
             for _, part in sorted(self.known.parts.items())
         ]
         line = (self.line.id, self.line.quantity, len(self.line.composition_revisions or []), sorted(self.kit.items()))
