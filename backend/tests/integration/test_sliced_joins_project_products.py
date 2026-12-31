@@ -36,6 +36,10 @@ def sliced_bytes(names: list[str], plate: int = 1) -> bytes:
 
 @pytest.fixture
 def slices(shop: Shop, monkeypatch):  # noqa: F811
+    return slicing(shop.db, monkeypatch)
+
+
+def slicing(session: AsyncSession, monkeypatch):
     """Slice a library file; the slicer answers with these objects on the plate."""
     answer = {}
 
@@ -58,8 +62,8 @@ def slices(shop: Shop, monkeypatch):  # noqa: F811
         proof = LibraryIdentity.capture(file)
         if before is not None:
             await before()
-        await shop.db.commit()
-        async with AsyncSession(shop.db.bind, expire_on_commit=False) as db:
+        await session.commit()
+        async with AsyncSession(session.bind, expire_on_commit=False) as db:
             return await library_routes.slice_and_persist(
                 db,
                 model_bytes=b"model",

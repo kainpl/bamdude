@@ -238,6 +238,8 @@ class CopyState:
     newer: bool = False
     #: That one is on its way, and the file here is still the old one.
     updating: bool = False
+    #: DrukArmy's version of the file here; None – it is not theirs, or nobody knows of which moment.
+    updated_at: datetime | None = None
 
     @property
     def can_update(self) -> bool:
@@ -251,7 +253,7 @@ def _copy(copy: DrukArmyFileCopy, file: LibraryFile | None) -> CopyState:
             return CopyState("failed", "deleted")
         theirs, newest = copy.da_updated_at, copy.newest_at
         newer = newest is not None and (theirs is None or theirs < newest)
-        return CopyState("ready", copy.error, file, newer, held)
+        return CopyState("ready", copy.error, file, newer, held, theirs)
     if copy.state in ("waiting", "loading") and not held:
         return CopyState("failed", "interrupted", file)
     return CopyState(copy.state, copy.error, file)

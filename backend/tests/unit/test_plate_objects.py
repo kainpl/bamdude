@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import zipfile
 from pathlib import Path
 
@@ -14,9 +15,16 @@ from backend.tests.fixtures.part_render_3mf import write_3mf
 PLAIN = b"G1 X1 Y1\n"  # no object marks: a plate holds what its settings name
 
 
-def project(path: Path, plates: list[list[str]], *, beside: tuple[str, ...] = (), off: tuple[str, ...] = ()) -> Path:
+def project(
+    path: Path,
+    plates: list[list[str]],
+    *,
+    beside: tuple[str, ...] = (),
+    off: tuple[str, ...] = (),
+    settings: dict | None = None,
+) -> Path:
     """An unsliced project as Bambu Studio writes it. ``plates`` – object names, one per instance; ``beside`` stands
-    on no plate; ``off`` – names whose every instance is switched off."""
+    on no plate; ``off`` – names whose every instance is switched off; ``settings`` – the project's own."""
     names = [*dict.fromkeys(name for plate in plates for name in plate), *beside]
     number = {name: place + 1 for place, name in enumerate(names)}
     seen: dict[str, int] = {}
@@ -40,7 +48,7 @@ def project(path: Path, plates: list[list[str]], *, beside: tuple[str, ...] = ()
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("3D/3dmodel.model", f"<model><resources/><build p:UUID='1'>{items}</build></model>")
         archive.writestr("Metadata/model_settings.config", f"<config>{objects}{''.join(listed)}</config>")
-        archive.writestr("Metadata/project_settings.config", "{}")
+        archive.writestr("Metadata/project_settings.config", json.dumps(settings or {}))
         for place in range(1, len(plates) + 1):
             archive.writestr(f"Metadata/plate_{place}.png", b"")
     return path

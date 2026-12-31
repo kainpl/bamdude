@@ -384,6 +384,16 @@ class DrukArmyRecipient(BaseModel):
     rest: str | None = None
 
 
+class DrukArmyHeld(BaseModel):
+    """A part that stands in a ready 3MF."""
+
+    name: str
+    #: For one unit.
+    count: int
+    #: The list has its model too, and that one says how many are needed.
+    by_model: bool = False
+
+
 class DrukArmyOrderFile(BaseModel):
     """A file one unit is printed from, as it stands in its taker's library."""
 
@@ -401,6 +411,14 @@ class DrukArmyOrderFile(BaseModel):
     #: None too when the reader may not see it.
     library_file_id: int | None = None
     params: PartPrintParams | None = None
+    #: Of a ready 3MF, how the order is made of it: ``waits`` for the file, by its ``parts``, or as the one part it was
+    #: taken for – a person ``changed`` that part, units of the line have ``moved`` already, or it was ``unread``.
+    parts: Literal["waits", "parts", "changed", "moved", "unread"] | None = None
+    contents: list[DrukArmyHeld] | None = None
+    #: The file before it that holds the same: this one adds nothing.
+    same_as: str | None = None
+    #: The list has none of it any more.
+    left: bool = False
 
 
 class DrukArmyAsk(BaseModel):

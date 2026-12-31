@@ -58,10 +58,20 @@ class Bench(Depot):
     folder: Path
     people: dict[str, str]
 
-    def ready(self, *plates, name: str = SET, qty: int = 1, at: int = 0, **changes) -> dict:
+    def ready(self, *plates, name: str = SET, qty: int = 1, at: int = 0, settings=None, **changes) -> dict:
         """A ready 3MF in a request's list, with these objects on its plates."""
-        path = project(self.folder / "made.3mf", [list(plate) for plate in plates])
+        path = project(self.folder / "made.3mf", [list(plate) for plate in plates], settings=settings)
         return self.keeps(name, path.read_bytes(), qty=qty, at=at, **changes)
+
+    def project_bytes(self, *plates) -> bytes:
+        return project(self.folder / "made.3mf", [list(plate) for plate in plates]).read_bytes()
+
+    def unread(self) -> dict:
+        """A 3MF that has no plates: no slicer of ours saved it."""
+        plain = self.folder / "plain.3mf"
+        with zipfile.ZipFile(plain, "w") as archive:
+            archive.writestr("3D/3dmodel.model", '<model><build><item objectid="1"/></build></model>')
+        return self.keeps(SET, plain.read_bytes())
 
     async def taken(self, *files: dict, request: int = REQUEST, variant=None, quantity: int = 20) -> dict:
         """An order with its files loaded."""
@@ -82,6 +92,13 @@ class Bench(Depot):
         """The storage is back, and the order's person asks again."""
         self.shows(card(request), self.ready(*FOUR))
         assert states(await self.again(out)) == {SET: ("ready", None)}
+
+    async def renews(self, out: dict, *files: dict) -> None:
+        """PrintArmy has changed the files, and the order's person takes them."""
+        self.shows(card(), *files)
+        answer = await self.client.post(f"{API}/orders/{out['project_id']}/files", params={"newer": True})
+        assert answer.status_code == 200, answer.text
+        await self.come(out)
 
     async def two(self) -> tuple[dict, dict]:
         """Two orders of one product, both with a part for the file that has just come."""
@@ -152,9 +169,9 @@ class Bench(Depot):
         await self.db.execute(update(Project).where(Project.id == out["project_id"]).values(status=status))
         await self.db.commit()
 
-    async def joins(self, name: str) -> None:
+    async def joins(self, name: str, *rights: str) -> None:
         """Somebody else takes from here on, with a folder of their own."""
-        auth, _ = await _make_user(self.client, username=name, permissions=[*RIGHTS, "orders:read"])
+        auth, _ = await _make_user(self.client, username=name, permissions=[*RIGHTS, "orders:read", *rights])
         self.client.headers.update(auth)
         await _connect(self.client, self.fake, self.fake.clock)
 
@@ -172,10 +189,14 @@ async def runtime(monkeypatch):
 
 @pytest.fixture
 async def depot(committing_client, db_session, takes, clock, monkeypatch, tmp_path):  # noqa: F811
+    return await bench_of(Bench, committing_client, db_session, takes, clock, monkeypatch, tmp_path)
+
+
+async def bench_of(kind, committing_client, db_session, takes, clock, monkeypatch, tmp_path):  # noqa: F811
     loads_after_the_answer(monkeypatch, committing_client)
     await _connect(committing_client, takes, clock)
     assert (await committing_client.get(f"{API}/account")).status_code == 200
-    bench = Bench(committing_client, db_session, takes)
+    bench = kind(committing_client, db_session, takes)
     bench.folder = tmp_path
     return bench
 
@@ -451,19 +472,13 @@ async def test_the_notes_are_of_the_parts(depot):
 
 
 async def test_no_plates_say_nothing(depot):
-    plain = depot.folder / "plain.3mf"
-    with zipfile.ZipFile(plain, "w") as archive:
-        archive.writestr("3D/3dmodel.model", '<model><build><item objectid="1"/></build></model>')
-    out = await depot.taken(depot.keeps(SET, plain.read_bytes()))
+    out = await depot.taken(depot.unread())
     await depot.opens()
     assert await depot.entry(out) == {"at": V1, "is": "unread"} and await depot.kit(out) == {"набір": 1}
     assert await depot.opens() == 0
 
     # Another version comes, and that one says it.
-    depot.shows(card(), depot.ready(*FOUR, **NEWER))
-    project_id = out["project_id"]
-    assert (await depot.client.post(f"{API}/orders/{project_id}/files", params={"newer": True})).status_code == 200
-    await depot.come(out)
+    await depot.renews(out, depot.ready(*FOUR, **NEWER))
     assert await depot.opens() == 1
     assert await depot.entry(out) == {"at": V2, "is": "parts"} and await depot.kit(out) == KIT
 

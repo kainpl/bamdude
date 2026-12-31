@@ -106,7 +106,7 @@ from backend.app.schemas.slicer import (
     SlicePlanPreview,
 )
 from backend.app.schemas.swap_declaration import SwapDeclarationRequest, SwapRefreshRequest
-from backend.app.services import order_from_files, swap_compatibility
+from backend.app.services import drukarmy_files, order_from_files, swap_compatibility
 from backend.app.services.archive import ThreeMFParser
 from backend.app.services.design_settings import (
     DesignOverride,
@@ -4726,8 +4726,9 @@ async def slice_and_persist(
             current_user_id = principal.user.id
         for credential in credential_snapshots:
             await guard_snapshot(db, credential)
-        # The products a project assembled here is in now: what is sliced of it is a copy of what stands in them
-        # already, so it goes there without the right to change them (spec drukarmy-prepare §4).
+        # The products a project assembled here, or a ready 3MF of DrukArmy's, is in now: what is sliced of it is a
+        # copy of what stands in them already, so it goes there without the right to change them (specs
+        # drukarmy-prepare §4, drukarmy-files §2).
         project_products: set[int] = set()
         if source_proof is not None:
             row = await db.scalar(
@@ -4736,7 +4737,9 @@ async def slice_and_persist(
             if not source_proof.matches(row):
                 raise HTTPException(409, {"code": "source_changed"})
             (await read_access(db, authority=ingest_authority)).ensure(row)
-            if is_assembled(row.file_metadata):
+            if is_assembled(row.file_metadata) or (
+                row.file_type == "3mf" and await drukarmy_files.is_theirs(db, row.id)
+            ):
                 project_products = await linked_product_ids(db, row.id)
         reusable = await find_reusable_row(
             db,

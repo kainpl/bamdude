@@ -5,13 +5,16 @@ Read whole for the order's page: the «PrintArmy» block and the plan draw this 
 recipes; ``print_groups`` has the rules. A part's model is the file its DrukArmy take was made of, found by its
 number, or else a file linked to the product that is called as the part is.
 
+A ready 3MF of DrukArmy's that somebody has read (``drukarmy_catalog.Ready``) makes its parts as a project assembled
+here does: it is there, and waits to be sliced. It is one, however many people have loaded it.
+
 ⚠️ A library file's name and number reach only who may see it: the rest learn that there is one, and whose.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from hashlib import sha256
@@ -21,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.drukarmy import DrukArmyProductFile, DrukArmyTake
 from backend.app.models.library import LibraryFile
-from backend.app.models.product import ProductPart, product_files
+from backend.app.models.product import ProductPart, ProductPlate, product_files
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
 from backend.app.schemas.print_groups import (
@@ -34,10 +37,11 @@ from backend.app.schemas.print_groups import (
     PrintGroupPart,
     PrintGroupPlate,
 )
-from backend.app.services import drukarmy_files, drukarmy_takes
+from backend.app.services import drukarmy_catalog, drukarmy_files, drukarmy_takes
 from backend.app.services.assembly import job as assembly_job
 from backend.app.services.configuration_views import groups_by_product
 from backend.app.services.drukarmy_files import CopyState
+from backend.app.services.drukarmy_lists import version_key
 from backend.app.services.entity_codes import code_for
 from backend.app.services.model_age import models_since, replaced_at
 from backend.app.services.order_metrics import (
@@ -54,7 +58,14 @@ from backend.app.services.plan_engine import Candidate, counted_parts_by_line, l
 from backend.app.services.preview_artifacts import disk
 from backend.app.services.preview_protocol import STEP_PRINT_INPUT_BYTES
 from backend.app.services.print_groups import Plate, Said, asks, differences, first_choice, params_of, share, worst
-from backend.app.services.product_composition import is_assembled, part_called, plate_key_counts, recipes_for_products
+from backend.app.services.product_composition import (
+    PlateRecipe,
+    is_assembled,
+    one_name,
+    part_called,
+    plate_key_counts,
+    recipes_for_products,
+)
 
 MODEL_FORMATS = (*assembly_job.MESH_FORMATS, *assembly_job.CAD_FORMATS)
 
@@ -83,6 +94,20 @@ class _Entry:
     models: list[LibraryFile] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _Makes:
+    """A file that makes parts: a sliced plate, one of a project assembled here, or a ready 3MF whole."""
+
+    file: LibraryFile
+    sliced: bool
+    parts: Mapping[int, int]  # part → copies
+    materials: set[str]
+    #: Copies of the objects called so.
+    called: Callable[[Collection[str]], int]
+    #: Its materials are the project's settings only: another one is picked when it is sliced.
+    any_material: bool = False
+
+
 @dataclass
 class _Order:
     """Everything read, before anything is decided."""
@@ -96,9 +121,13 @@ class _Order:
     copies: dict[int, dict[int, CopyState]]
     #: product → its linked models by the part they are called as.
     linked: dict[int, dict[int, list[LibraryFile]]]
+    #: product → what makes its parts.
+    makes: dict[int, list[_Makes]]
+    #: The ready 3MFs among those files.
+    ready: set[int]
     #: Plate's file → since when the models in it are what they are. One deleted during the read is not here.
     since: dict[int, datetime]
-    #: Model → when it got the version it has now, of those that had another.
+    #: Model, or ready 3MF → when it got the version it has now, of those that had another.
     replaced: dict[int, datetime]
     cad: bool
 
@@ -159,11 +188,22 @@ async def _read(db: AsyncSession, ctx: OrderContext, reader: Reader) -> _Order:
         row.id: row for row in await db.scalars(select(DrukArmyProductFile).where(DrukArmyProductFile.id.in_(units)))
     }
     theirs = [(rows[file_id], count) for file_id, count in units.items() if file_id in rows]
-    copies = await drukarmy_files.everybodys(db, list(rows))
+    sets = await drukarmy_catalog.ready_of(db, products)
+    copies = await drukarmy_files.everybodys(db, [*{*rows, *(one.row.id for by in sets.values() for one in by)}])
+    versions = {int(number): said["at"] for number, said in (take.contents or {}).items()} if take is not None else {}
+    ready = {
+        product_id: [
+            makes
+            for one in by
+            if (makes := _of_ready(one, copies[one.row.id], versions.get(one.row.id), recipes[product_id], reader))
+        ]
+        for product_id, by in sets.items()
+    }
     linked = await _linked_models(db, ctx, products)
     models = {file.id: file for parts in linked.values() for files in parts.values() for file in files}
     models |= {copy.file.id: copy.file for by in copies.values() for copy in by.values() if copy.file is not None}
     plates = {file.id: file for rows in recipes.values() for _plate, file, _recipe in rows}
+    ready_files = {makes.file.id for by in ready.values() for makes in by}
     has_cad = any(assembly_job.suffix(file.filename) in assembly_job.CAD_FORMATS for file in models.values())
     return _Order(
         ctx=ctx,
@@ -174,9 +214,71 @@ async def _read(db: AsyncSession, ctx: OrderContext, reader: Reader) -> _Order:
         theirs=theirs,
         copies=copies,
         linked=linked,
+        # What is sliced of a project the slicer saved joins no product by itself: here nothing waits for that.
+        makes={
+            product_id: [
+                *(
+                    _of_plate(plate, file, recipe)
+                    for plate, file, recipe in recipes[product_id]
+                    if recipe.sliced or is_assembled(file.file_metadata)
+                ),
+                *ready.get(product_id, ()),
+            ]
+            for product_id in products
+        },
+        ready=ready_files,
         since=await _since(db, plates),
-        replaced=await replaced_at(db, models),
+        replaced=await replaced_at(db, {*models, *ready_files}),
         cad=has_cad and await disk(assembly_job.cad_installed),
+    )
+
+
+def _of_plate(plate: ProductPlate, file: LibraryFile, recipe: PlateRecipe) -> _Makes:
+    def called(names: Collection[str]) -> int:
+        counts = plate_key_counts(file.file_metadata, plate.plate_index)[0]
+        return sum(counts[name] for name in names)
+
+    # What nobody sliced says its materials for the whole file – or says none, and then nothing refuses it.
+    materials = recipe.materials or (set() if recipe.sliced else _materials_of(file))
+    return _Makes(file, recipe.sliced, recipe.yield_by_part, materials, called, not recipe.sliced and not materials)
+
+
+def _of_ready(
+    ready: drukarmy_catalog.Ready,
+    copies: Mapping[int | None, CopyState],
+    version: str | None,
+    recipes: Iterable[Candidate],
+    reader: Reader,
+) -> _Makes | None:
+    """A ready 3MF as the copy of it that is in the product makes it. Of several people's it is one of ``version``,
+    the order's own, else the newest. Its plates are read by what stands on them, never by their names, which say of
+    ten clips one. None – nobody has it here as DrukArmy sent it, or it is sliced already."""
+    sliced: dict[int, bool] = {}
+    for _plate, file, recipe in recipes:
+        sliced[file.id] = sliced.get(file.id, False) or recipe.sliced
+    here: dict[str, list[LibraryFile]] = defaultdict(list)
+    for copy in copies.values():
+        if copy.file is None or copy.updated_at is None or sliced.get(copy.file.id, True):
+            continue
+        if ready.makes(at := version_key(copy.updated_at)):
+            here[at].append(copy.file)
+    if not here:
+        return None
+    at = version if version in here else max(here)
+    makes = ready.makes(at)
+    parts: dict[int, int] = defaultdict(int)
+    for key, count in makes.items():
+        if (part_id := ready.parts.get(key)) is not None:
+            parts[part_id] += count
+    seen = [file for file in here[at] if reader.sees(file)]
+    file = first_choice(seen or here[at], reader.user_id)
+    return _Makes(
+        file,
+        False,
+        parts,
+        _materials_of(file),
+        lambda names: sum(count for key, count in makes.items() if one_name({key}, names)),
+        any_material=True,
     )
 
 
@@ -276,7 +378,9 @@ def _entries(order: _Order, line: ProjectLine, part: ProductPart, figures: PartF
         if not lost or order.choice(linked) is None:
             return entries
     if not linked:
-        return []
+        # Of what stands only in a ready 3MF there is nothing to assemble a project of, and nothing is missing.
+        made = any(makes.parts.get(part.id) for makes in order.makes[line.product_id] if makes.file.id in order.ready)
+        return [_Entry(figures, left, part.print_params)] if made else []
     entry = _Entry(figures, left, part.print_params)
     chosen = order.choice(linked)
     if chosen is None:
@@ -338,47 +442,45 @@ def _group(order: _Order, line: ProjectLine, number: int, key: tuple, entries: l
     refused: dict[int, set[str]] = defaultdict(set)
     plates: dict[tuple[int, bool], PrintGroupPlate] = {}
     order_of: dict[tuple[int, bool], tuple] = {}
-    for plate, file, recipe in order.recipes.get(line.product_id, ()):
+    for makes in order.makes[line.product_id]:
+        file, materials = makes.file, makes.materials
         at = order.since.get(file.id)
-        # What is sliced of a project the slicer saved joins no product by itself: here nothing waits for that.
-        if at is None or not (recipe.sliced or is_assembled(file.file_metadata)):
+        if at is None:
             continue
-        keys = None
         counts: dict[int, int] = {}
         for entry in entries:
-            if entry.keys is None:
-                made = recipe.yield_by_part.get(entry.figures.part_id, 0)
-            else:
-                keys = keys if keys is not None else plate_key_counts(file.file_metadata, plate.plate_index)[0]
-                made = sum(keys[name] for name in entry.keys)
+            part_id = entry.figures.part_id
+            made = makes.parts.get(part_id, 0) if entry.keys is None else makes.called(entry.keys)
             if made > 0:
-                counts[entry.figures.part_id] = made
+                counts[part_id] = made
         if not counts:
             continue
-        # What nobody sliced says its materials for the whole file – or says none, and then nothing refuses it.
-        materials = recipe.materials or (set() if recipe.sliced else _materials_of(file))
-        if not (line_accepts_materials(line, materials) or (not recipe.sliced and not materials)):
+        accepted = line_accepts_materials(line, materials)
+        if not (accepted or makes.any_material):
             for part_id in counts:
                 refused[part_id] |= materials
             continue
-        state: GroupState = "sliced" if recipe.sliced else "assembled"
+        state: GroupState = "sliced" if makes.sliced else "assembled"
         for part_id in counts:
             if states.get(part_id) != "sliced":
                 states[part_id] = state
+        # A ready 3MF is DrukArmy's own: it is of no model here, and what is sliced of it is of that file.
+        if file.id in order.ready:
+            made_of = []
+        elif (source := _source_of(file)) in order.ready:
+            made_of = [source]
+        else:
+            made_of = [model.id for entry in entries if entry.figures.part_id in counts for model in entry.models]
         said = differences(
             Plate(layer=_layer_of(file), materials=frozenset(materials), made_at=at),
             params,
             line.material,
-            [
-                order.replaced[model.id]
-                for entry in entries
-                if entry.figures.part_id in counts
-                for model in entry.models
-                if model.id in order.replaced
-            ],
+            [order.replaced[model_id] for model_id in made_of if model_id in order.replaced],
         )
-        found = plates.setdefault((file.id, recipe.sliced), _plate_of(order, file, state))
-        order_of[file.id, recipe.sliced] = (recipe.sliced, at, file.id)
+        if materials and not accepted:
+            said["materials"] = sorted(materials)
+        found = plates.setdefault((file.id, makes.sliced), _plate_of(order, file, state))
+        order_of[file.id, makes.sliced] = (makes.sliced, at, file.id)
         found.counts = {pid: found.counts.get(pid, 0) + counts.get(pid, 0) for pid in {*found.counts, *counts}}
         found.layer = said.get("layer", found.layer)
         found.materials = sorted({*found.materials, *said.get("materials", ())})

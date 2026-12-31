@@ -33,7 +33,7 @@ import asyncio
 import logging
 import weakref
 from collections import defaultdict
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta, timezone
@@ -61,6 +61,7 @@ from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
+    DrukArmyHeld,
     DrukArmyOption,
     DrukArmyOrder,
     DrukArmyOrderFile,
@@ -1008,6 +1009,10 @@ async def block(
     # A deleted person's copies went with them; the library's files did not.
     none = CopyState("failed", "deleted") if row.user_id is not None else CopyState("unknown")
     stand = [copies.get(file.id, none) for file in made]
+    project = await db.get(Project, row.project_id)
+    told = {file.id: _told_apart(row, file, copy, project) for file, copy in zip(made, stand, strict=True)}
+    inside = await _inside(db, row, made, {file_id for file_id, how in told.items() if how in _READ})
+    names = {file.id: file.library_name for file in made}
     files = [
         DrukArmyOrderFile(
             id=file.id,
@@ -1019,8 +1024,14 @@ async def block(
             updating=copy.updating,
             library_file_id=copy.file.id if copy.file is not None and sees(copy.file) else None,
             params=PartPrintParams.read(file.params),
+            parts=told[file.id],
+            contents=[DrukArmyHeld(name=name, count=count, by_model=by) for name, count, by in held.held]
+            if held
+            else None,
+            same_as=names.get(held.same_as) if held else None,
+            left=units[file.id] == 0,
         )
-        for file, copy in zip(made, stand, strict=True)
+        for file, copy, held in zip(made, stand, [inside.get(file.id) for file in made], strict=True)
     ]
     mine = row.user_id == reader.id
     return DrukArmyOrder(
@@ -1036,6 +1047,29 @@ async def block(
         can_update=mine and any(copy.can_update for copy in stand),
         sync_held=sync_held,
     )
+
+
+#: What was read of a ready 3MF, whether the order is made of its parts or not.
+_READ = ("parts", "changed", "moved")
+
+
+def _told_apart(row: DrukArmyTake, file: DrukArmyProductFile, copy: CopyState, project: Project | None) -> str | None:
+    """How a ready 3MF stands in the order; None – the file is no such, or nothing will be made of it."""
+    if not drukarmy_catalog.is_set(file):
+        return None
+    became = (row.contents or {}).get(str(file.id), {}).get("is", "waits")
+    if became != "waits":
+        return became
+    if copy.state == "withheld" or (copy.state == "ready" and copy.updated_at is None):
+        return "unread"  # there is no file to read, or it is a person's own now
+    return "waits" if project is not None and project.status == "active" else None
+
+
+async def _inside(
+    db: AsyncSession, row: DrukArmyTake, files: Sequence[DrukArmyProductFile], read: Collection[int]
+) -> dict[int, drukarmy_catalog.Inside]:
+    known = await drukarmy_catalog.known(db, files[0].da_product_id) if read else None
+    return known.inside(row.files, {number: row.contents[str(number)]["at"] for number in read}) if known else {}
 
 
 async def load_files(

@@ -217,6 +217,46 @@ def stands_for(row: DrukArmyProductFile, parts: Mapping[int, ProductPart]) -> Pr
 
 
 @dataclass(frozen=True)
+class Ready:
+    """A ready 3MF of a product, and what the objects in it are."""
+
+    row: DrukArmyProductFile
+    parts: Mapping[str, int | None]  # an object's key → its part
+
+    def makes(self, version: str) -> dict[str, int]:
+        """How many of each object are on its plates, all of them together."""
+        return {held.key: held.copies for held in held_in(self.row, version) or ()}
+
+
+async def ready_of(db: AsyncSession, product_ids: Iterable[int]) -> dict[int, list[Ready]]:
+    """The ready 3MFs of these products that somebody has read."""
+    rows = await db.execute(
+        select(DrukArmyProduct.product_id, DrukArmyProductFile)
+        .join(DrukArmyProduct, DrukArmyProduct.id == DrukArmyProductFile.da_product_id)
+        .where(DrukArmyProduct.product_id.in_(sorted(product_ids)), DrukArmyProductFile.contents.is_not(None))
+        .order_by(DrukArmyProductFile.id)
+    )
+    sets = [(product_id, row) for product_id, row in rows if is_set(row)]
+    objects: dict[int, dict[str, int | None]] = defaultdict(dict)
+    if sets:
+        held = select(DrukArmyFilePart).where(DrukArmyFilePart.file_id.in_([row.id for _, row in sets]))
+        for found in await db.scalars(held):
+            objects[found.file_id][found.key] = found.part_id
+    out: dict[int, list[Ready]] = defaultdict(list)
+    for product_id, row in sets:
+        out[product_id].append(Ready(row, objects[row.id]))
+    return out
+
+
+@dataclass(frozen=True)
+class Inside:
+    """What stands in a ready 3MF of a list, for a unit."""
+
+    held: list[tuple[str, int, bool]]  # what it is called, how many, and whether a model of the list counts it
+    same_as: int | None  # the file before it that holds the same
+
+
+@dataclass(frozen=True)
 class Known:
     """One of DrukArmy's products as BamDude knows it, for whoever counts by a list of its files."""
 
@@ -228,19 +268,37 @@ class Known:
     def asked(self, files: Iterable[Sequence[int]], versions: Mapping[int, str]) -> dict[int, int]:
         """How many of each part a unit takes by a list – ``[[drukarmy_files.id, count], …]``. A ready 3MF is what
         its version in ``versions`` holds, and one part when it has none there."""
-        listed = [
-            _listed(row, qty, held_in(row, versions[number]) if number in versions else None)
-            for number, qty in files
-            if (row := self.rows.get(number)) is not None and row.printable
-        ]
         out: dict[int, int] = {}
-        for number, told in counted(listed).items():
+        for number, told in counted(self._listed(files, versions)).items():
             whole, objects = stands_for(self.rows[number], self.parts), self.objects.get(number, {})
             pieces = [(objects[key].part_id, qty) for key, qty in told.objects.items() if key in objects]
             for part_id, qty in [(whole.id if whole else None, told.whole), *pieces]:
                 if qty and part_id in self.parts and not self.parts[part_id].ignored:
                     out[part_id] = min(out.get(part_id, 0) + qty, line_config.MAX_COUNT)
         return out
+
+    def inside(self, files: Iterable[Sequence[int]], versions: Mapping[int, str]) -> dict[int, Inside]:
+        """What the ready 3MFs with a version in ``versions`` hold. A file the list takes none of says nothing."""
+        listed = {file.file_id: file for file in self._listed(files, versions) if file.qty}
+        out = {}
+        for number, told in counted(list(listed.values())).items():
+            of, held = self.objects.get(number, {}), listed[number].contents or ()
+            counts = [(self._called(one, of.get(one.key)), one.copies * listed[number].qty) for one in held]
+            if held:
+                by_model = [one.key in told.by_model for one in held]
+                out[number] = Inside([(*said, by) for said, by in zip(counts, by_model, strict=True)], told.same_as)
+        return out
+
+    def _listed(self, files: Iterable[Sequence[int]], versions: Mapping[int, str]) -> list[Listed]:
+        return [
+            _listed(row, qty, held_in(row, versions[number]) if number in versions else None)
+            for number, qty in files
+            if (row := self.rows.get(number)) is not None and row.printable
+        ]
+
+    def _called(self, held: Held, of: DrukArmyFilePart | None) -> str:
+        part = self.parts.get(of.part_id) if of is not None else None
+        return part.name if part is not None else without_ending(held.name)
 
 
 async def known(db: AsyncSession, da_product_id: int) -> Known | None:
