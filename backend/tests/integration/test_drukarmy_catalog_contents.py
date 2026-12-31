@@ -157,6 +157,29 @@ async def test_the_taker_has_an_older_copy(sets, db_session):
     assert says(newest) == {"at": V2, "is": "waits"} and newest.product.id == built.product.id
 
 
+async def test_an_older_copy_leaves_the_product_as_it_is(sets, db_session):
+    """The product is of the newest version anybody has loaded; an order of an older one says so in its line."""
+    person = User(username="one")
+    library = LibraryFile(filename=SET, file_path="library/x.3mf", file_type="3mf", file_size=1)
+    db_session.add_all([person, library])
+    await db_session.commit()
+    built = await sets.take(file(SET), variant=SMALL)
+    await sets.read(кришка=4, корпус=1)
+    await sets.loaded(version=V2, кришка=6, шайба=1)
+    standard, said = await sets.standard(built), await sets.objects()
+    assert standard == {"кришка": 6, "шайба": 1}
+    copy = {"user_id": person.id, "library_file_id": library.id, "state": "ready"}
+    db_session.add(DrukArmyFileCopy(file_id=(await sets.row()).id, da_updated_at=datetime.fromisoformat(V1), **copy))
+    await db_session.commit()
+    older = await sets.take(file(SET, **NEWER), file("гак.stl", at=1), variant=SMALL, user_id=person.id)
+    number = (await sets.row()).id
+    assert older.contents == {number: {"at": V1, "is": "parts"}}
+    assert await sets.kit(older) == {"кришка": 4, "корпус": 1, "гак.stl": 1}
+    assert await sets.standard(older) == {**standard, "гак.stl": 1}
+    now = await sets.objects()
+    assert {key: now[key] for key in said} == said
+
+
 async def test_a_newer_unread_version_beside_known_contents(sets):
     await sets.take(file(SET), variant=SMALL)
     await sets.loaded(кришка=4, корпус=1)

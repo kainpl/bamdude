@@ -4,6 +4,8 @@ tests run on PostgreSQL (``test_drukarmy_ready_3mf_postgres.py``)."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -218,6 +220,10 @@ async def test_a_plate_of_an_earlier_version_is_said(orders, slices):
     out = await orders.opened(orders.ready(*FOUR))
     await slices(await orders.file(), [LID] * 4 + [BODY])
     assert [plate["outdated"] for plate in (await orders.group(out))["plates"]] == [False, False]
+    # Cut a minute ago: a database's clock may count in whole seconds.
+    ago = update(LibraryFile).where(LibraryFile.id != (await orders.file()).id)
+    await orders.db.execute(ago.values(created_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=1)))
+    await orders.db.commit()
     await orders.renews(out, orders.ready([LID] * 6, [BODY], **NEWER))
     plates = (await orders.group(out))["plates"]
     assert {plate["state"]: plate["outdated"] for plate in plates} == {"sliced": True, "assembled": False}

@@ -13,15 +13,22 @@ BL0); :func:`write` comes after it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.models.product import Product
+from backend.app.models.product import Product, ProductPart
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
-from backend.app.services import finished_stock, line_config, order_fulfilment, order_journal
+from backend.app.services import (
+    finished_stock,
+    line_composition,
+    line_config,
+    order_fulfilment,
+    order_journal,
+    part_stock,
+)
 from backend.app.services.entity_codes import code_for
 
 #: Why an order's line does not take other counts.
@@ -39,6 +46,46 @@ class LineNotChangeable(Exception):
         self.reason = reason
 
 
+async def kits(
+    db: AsyncSession, lines: Mapping[int, ProjectLine], product_id: int, parts: Sequence[ProductPart]
+) -> tuple[dict[int, dict[int, int]], dict[int, dict[int, int]]]:
+    """What a unit of each of a product's lines takes, and what it would by the product alone: line → part → count."""
+    now = await line_composition.compositions_for_lines(db, list(lines.values()), {product_id: parts})
+    configs = await line_config.load_line_configs(db, list(lines))
+    defaults = (await line_composition.default_options(db, [product_id])).get(product_id, {})
+    standard = {
+        line_id: line_composition.line_composition(
+            parts, "product", line_composition.LineConfig(configs[line_id].choices, {}), defaults
+        )
+        for line_id in lines
+    }
+    return tuple(
+        {line_id: {part.id: per for part, per in kit} for line_id, kit in of.items()} for of in (now, standard)
+    )
+
+
+def by_list(
+    kit: Mapping[int, int], was: Mapping[int, int], now: Mapping[int, int], exact: Collection[int] = ()
+) -> dict[int, int]:
+    """The counts of a line made of a list that asked ``was`` and asks ``now``: one its person changed moves by the
+    difference, and what the list asks none of goes. ``exact`` – the parts whose count is the list's own again."""
+    edits = {}
+    for part_id in was.keys() | now.keys():
+        old, new, has = was.get(part_id, 0), now.get(part_id, 0), kit.get(part_id, 0)
+        if old != new:
+            asks = new if not old or not new or part_id in exact else max(0, has + new - old)
+            edits[part_id] = min(asks, line_config.MAX_COUNT)
+    return edits
+
+
+async def hold_stock(db: AsyncSession, lines: Iterable[ProjectLine]) -> bool:
+    """Does a line hold finished units or reserved parts – which move with its counts (``stock:move``)?"""
+    for line in lines:
+        if await finished_stock.held_for_line(db, line.id) or await part_stock.reserved_parts_for_line(db, line):
+            return True
+    return False
+
+
 async def lock(db: AsyncSession, edits: Edits) -> None:
     """Before a byte is written: a line whose stock moved refuses."""
     moves = [
@@ -54,9 +101,9 @@ async def lock(db: AsyncSession, edits: Edits) -> None:
 
 async def write(
     db: AsyncSession, edits: Edits, *, actor: User | None, said_as: tuple[str, dict[str, Any]] | None = None
-) -> None:
-    """Call after :func:`lock`. ``said_as`` – what the journal of every order that changes says, once, in place of
-    a word for each line."""
+) -> set[int]:
+    """Call after :func:`lock`; the orders that did change. ``said_as`` – what the journal of every one of them says,
+    once, in place of a word for each line."""
     changed = set()
     for line in sorted(edits, key=lambda line: line.id):
         old_key, old_revision = line.config_key, len(line.composition_revisions or [])
@@ -78,6 +125,7 @@ async def write(
         )
     for project_id in sorted(changed) if said_as else ():
         await order_journal.record(db, project_id, *said_as, actor=actor)
+    return changed
 
 
 async def follow_finished_stock(

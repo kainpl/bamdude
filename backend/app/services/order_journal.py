@@ -22,7 +22,7 @@ EVENT_KINDS: tuple[str, ...] = (
     "surplus_banked", "procurement_updated", "parts_recounted",
     "kits_assembled", "goods_received", "goods_issued", "stock_taken", "goods_written_off", "goods_stocked",
     "attachment_added", "attachment_removed", "cover_changed", "version_migrated", "product_merged",
-    "drukarmy_opened_up",
+    "drukarmy_opened_up", "drukarmy_files_changed",
 )  # fmt: skip
 
 # English, for API callers only — the frontend renders each kind in the reader's language.
@@ -62,6 +62,7 @@ TITLES: dict[str, str] = {
     "version_migrated": "Queue jobs moved to a new file version",
     "product_merged": "Product merged into another one",
     "drukarmy_opened_up": "PrintArmy 3MF taken apart",
+    "drukarmy_files_changed": "Changes of the PrintArmy file list applied",
 }
 
 

@@ -34,7 +34,6 @@ from backend.app.services import (
     drukarmy_catalog,
     drukarmy_files,
     drukarmy_takes,
-    line_composition,
     line_config,
     line_counts,
     order_fulfilment,
@@ -163,8 +162,8 @@ def _due(lists: Iterable[Listing], here: Mapping[tuple[int, int], Here]) -> list
     """The newest version first: the product is of that one."""
     found: dict[tuple[str, int], list[tuple[Listing, Here]]] = defaultdict(list)
     for listing in lists:
-        for number in listing.files:
-            if (copy := here.get((number, listing.user_id))) is None:
+        for number, qty in listing.files.items():
+            if not qty or (copy := here.get((number, listing.user_id))) is None:
                 continue
             version, said = version_key(copy.updated_at), listing.contents.get(number)
             if said is None or said["is"] == "waits" or (said["is"] == "unread" and said["at"] != version):
@@ -246,14 +245,14 @@ async def _open(db: AsyncSession, file_id: int, version: str) -> bool:
     holding = await order_part_removal.lines_wanting(db, whole) if whole is not None else []
     lines = {wanting.line.id: wanting.line for wanting in holding if wanting.line.mode == "product"}
     follows = whole is not None and whole.id not in {of.part_id for of in known.objects[file_id].values()}
-    kits, before = await _kits(db, lines, known)
+    kits, before = await line_counts.kits(db, lines, known.product_id, list(known.parts.values()))
     opened = await drukarmy_catalog.open_up(db, file_id, version)
     if opened is None or opened.changed:
         for listing in takes:
             await drukarmy_takes.opened(db, listing.take_id, file_id, version, "changed")
         return True
     known = await drukarmy_catalog.known(db, row.da_product_id)
-    _, after = await _kits(db, lines, known)
+    _, after = await line_counts.kits(db, lines, known.product_id, list(known.parts.values()))
     moved = await order_fulfilment.moved_line_ids(db, list(lines.values()))
 
     edits: dict[int, dict[int, int]] = {}
@@ -268,8 +267,8 @@ async def _open(db: AsyncSession, file_id: int, version: str) -> bool:
             became[listing.take_id] = "moved"
         else:
             became[listing.take_id] = "parts"
-            edits[listing.line_id] = _by_list(kit, was, now)
-    theirs = {listing.line_id for listing in lists if file_id in listing.files}
+            edits[listing.line_id] = line_counts.by_list(kit, was, now)
+    theirs = {listing.line_id for listing in lists if listing.files.get(file_id)}
     for line_id in lines.keys() - theirs - moved if follows else ():
         if kits[line_id][whole.id] == before[line_id].get(whole.id):
             edits[line_id] = _by_product(kits[line_id], before[line_id], after[line_id])
@@ -285,35 +284,6 @@ async def _open(db: AsyncSession, file_id: int, version: str) -> bool:
     if opened.placeholder_id is not None:
         await _drop(db, known.parts[opened.placeholder_id])
     return bool(became)
-
-
-async def _kits(
-    db: AsyncSession, lines: Mapping[int, ProjectLine], known: Known
-) -> tuple[dict[int, dict[int, int]], dict[int, dict[int, int]]]:
-    """What a unit of each line takes, and what it would by the product alone: line → part → count."""
-    parts, product_id = list(known.parts.values()), known.product_id
-    kits = await line_composition.compositions_for_lines(db, list(lines.values()), {product_id: parts})
-    configs = await line_config.load_line_configs(db, list(lines))
-    defaults = (await line_composition.default_options(db, [product_id])).get(product_id, {})
-    standard = {
-        line_id: line_composition.line_composition(
-            parts, "product", line_composition.LineConfig(configs[line_id].choices, {}), defaults
-        )
-        for line_id in lines
-    }
-    return tuple(
-        {line_id: {part.id: per for part, per in kit} for line_id, kit in of.items()} for of in (kits, standard)
-    )
-
-
-def _by_list(kit: Mapping[int, int], was: Mapping[int, int], now: Mapping[int, int]) -> dict[int, int]:
-    """A line made of a list that asked ``was`` and asks ``now``: a count its person changed moves by the difference."""
-    edits = {}
-    for part_id in was.keys() | now.keys():
-        old, new, has = was.get(part_id, 0), now.get(part_id, 0), kit.get(part_id, 0)
-        if old != new:
-            edits[part_id] = new if part_id not in was else min(max(0, has + new - old), line_config.MAX_COUNT)
-    return edits
 
 
 def _by_product(kit: Mapping[int, int], was: Mapping[int, int], now: Mapping[int, int]) -> dict[int, int]:

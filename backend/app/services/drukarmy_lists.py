@@ -116,6 +116,7 @@ class Was:
 class Change:
     id: str
     kind: Kind
+    made_as: MadeAs  # in the list of now; of what was removed, in the order's
     file_id: int | None  # None – a file no take of the product had
     name: str
     #: Counts of the file; its parameters; or what stands in it, ``[[name, copies], …]``.
@@ -149,7 +150,7 @@ def changes(
     count: Counter[MadeAs] = Counter()
     for file in listed:
         count[file.created_at, file.da_name] += file.qty
-    found: list[tuple[MadeAs, Change]] = []
+    found: list[Change] = []
     known: set[MadeAs] = set()
     for was, file in zip(before, said_now([(was.created_at, was.da_name) for was in before], listed), strict=True):
         if file is None:
@@ -173,29 +174,23 @@ def changes(
     for key in count.keys() - known:
         found.append(_change("added", key, None, None, count[key]))
     place = {(file.created_at, file.da_name): at for at, file in reversed(list(enumerate(listed)))}
-    return [
-        change
-        for _, change in sorted(
-            found, key=lambda entry: (KINDS.index(entry[1].kind), place.get(entry[0], -1), entry[1].name)
-        )
-    ]
+    return sorted(found, key=lambda one: (KINDS.index(one.kind), place.get(one.made_as, -1), one.name))
 
 
 def digest(found: Iterable[Change]) -> str:
     """One word for a state of the list, whatever the order its changes came in."""
-    return _mark(sorted(change.id for change in found))
+    return mark(sorted(change.id for change in found))
 
 
-def _change(
-    kind: Kind, key: MadeAs, was: Was | None, before: Any, after: Any, *, said: Any = None
-) -> tuple[MadeAs, Change]:
-    made_at, da_name = key
-    mark = _mark([kind, made_at.isoformat(), da_name, said if said is not None else (before, after)])
-    return key, Change(mark, kind, was.file_id if was else None, was.name if was else da_name, before, after)
-
-
-def _mark(said: Any) -> str:
+def mark(said: Any) -> str:
+    """A short word for a state of something: another state has another."""
     return sha256(repr(said).encode()).hexdigest()[:16]
+
+
+def _change(kind: Kind, key: MadeAs, was: Was | None, before: Any, after: Any, *, said: Any = None) -> Change:
+    made_at, da_name = key
+    known_by = mark([kind, made_at.isoformat(), da_name, said if said is not None else (before, after)])
+    return Change(known_by, kind, key, was.file_id if was else None, was.name if was else da_name, before, after)
 
 
 def _copies(contents: Iterable[Held]) -> list[tuple[str, int]]:
@@ -203,6 +198,19 @@ def _copies(contents: Iterable[Held]) -> list[tuple[str, int]]:
     for held in contents:
         count[held.key] += held.copies
     return sorted(count.items())
+
+
+def differing(was: Stored, now: Stored) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What of the parameters is another one, on both sides."""
+    before, after = dict(_how(was)), dict(_how(now))
+    names = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+
+    def side(params: Stored) -> dict[str, Any]:
+        said = own(params)
+        unread = {name: words for name, words in said.pop("unread", {}).items() if name in names}
+        return {name: value for name, value in said.items() if name in names} | ({"unread": unread} if unread else {})
+
+    return side(was), side(now)
 
 
 def _how(params: Stored) -> list[tuple[str, Any]]:

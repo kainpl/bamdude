@@ -23,6 +23,9 @@
     POST /drukarmy/orders/{id}/close     close the take of a completed order with less shipped than taken
     POST /drukarmy/orders/{id}/restore   bring its cancelled take back
     POST /drukarmy/orders/{id}/files  load what is missing of its files
+    POST /drukarmy/orders/{id}/file-changes/read     how DrukArmy's list differs from the order now
+    POST /drukarmy/orders/{id}/file-changes/preview  what some of these changes would make of it
+    POST /drukarmy/orders/{id}/file-changes          make them
     GET  /drukarmy/orders/{id}/recipient  who its parcel goes to, asked of DrukArmy and kept nowhere
     POST /drukarmy/orders/{id}/reports  report a dispatch note of it that has no report
     POST /drukarmy/reports/{id}/retry   send a report that did not go once more
@@ -38,8 +41,8 @@
 
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
 The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s,
-``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s, ``services/drukarmy_reports``'s and
-``services/drukarmy_photos``'s.
+``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s, ``services/drukarmy_changes``'s,
+``services/drukarmy_reports``'s and ``services/drukarmy_photos``'s.
 """
 
 from __future__ import annotations
@@ -69,6 +72,9 @@ from backend.app.schemas.drukarmy import (
     DrukArmyClose,
     DrukArmyDecision,
     DrukArmyDisconnectResponse,
+    DrukArmyFileChanges,
+    DrukArmyFileChoice,
+    DrukArmyFileResult,
     DrukArmyFolderChoice,
     DrukArmyFolderSetting,
     DrukArmyKnownProduct,
@@ -97,6 +103,7 @@ from backend.app.schemas.drukarmy_report import (
 )
 from backend.app.services import (
     drukarmy_catalog,
+    drukarmy_changes,
     drukarmy_connection,
     drukarmy_folders,
     drukarmy_parcels,
@@ -462,6 +469,57 @@ async def load_order_files(
     since, as new versions of the files here. Only for who took the request."""
     authority = await request_authority(request, actor.user)
     await drukarmy_takes.load_files(db, actor, project_id, authority=authority, newer=newer)
+    return await _block(request, db, project_id, actor.user)
+
+
+async def _follower(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(
+        Permission.DRUKARMY_AUTH,
+        Permission.ORDERS_UPDATE,
+        Permission.PRODUCTS_CREATE,
+        Permission.PRODUCTS_UPDATE,
+        Permission.LIBRARY_UPLOAD,
+    ),
+) -> FolderActor:
+    """What of the list comes into an order comes into its product and the library too."""
+    return await request_actor(request, db, _a_person(current_user))
+
+
+@router.post("/orders/{project_id}/file-changes/read", response_model=DrukArmyFileChanges)
+async def read_file_changes(
+    project_id: Number, db: AsyncSession = Depends(get_db), actor: FolderActor = Depends(_follower)
+):
+    """Ask DrukArmy for the list of files, and say how it differs from what the order is made of. Only for who took
+    the request."""
+    return await drukarmy_changes.read(db, actor.user, project_id)
+
+
+@router.post("/orders/{project_id}/file-changes/preview", response_model=DrukArmyFileResult)
+async def preview_file_changes(
+    project_id: Number,
+    choice: DrukArmyFileChoice,
+    db: AsyncSession = Depends(get_db),
+    actor: FolderActor = Depends(_follower),
+):
+    """What the ticked changes would make of the order. DrukArmy is not asked, and nothing is written."""
+    return await drukarmy_changes.preview(db, actor.user, project_id, choice)
+
+
+@router.post("/orders/{project_id}/file-changes", response_model=DrukArmyOrder | None)
+async def apply_file_changes(
+    project_id: Number,
+    choice: DrukArmyFileChoice,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: FolderActor = Depends(_follower),
+    may_move_stock: bool = Depends(_from_stock),
+):
+    """Make the ticked changes in the order, its product and the library; the rest of them stays as it is. A line that
+    holds stock moves it with its counts, and that asks ``stock:move`` too."""
+    authority = await request_authority(request, actor.user)
+    await drukarmy_changes.apply(db, actor, project_id, choice, authority=authority, may_move_stock=may_move_stock)
     return await _block(request, db, project_id, actor.user)
 
 

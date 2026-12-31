@@ -34,12 +34,10 @@ from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.user import User
 from backend.app.services import (
-    finished_stock,
     line_composition,
     line_config,
     line_counts,
     order_fulfilment,
-    part_stock,
 )
 from backend.app.services.entity_codes import code_for
 from backend.app.services.line_counts import Blocked, LineNotChangeable
@@ -159,10 +157,7 @@ async def lock(db: AsyncSession, part: ProductPart, wanting: list[Wanting]) -> N
 
 async def holds_stock(db: AsyncSession, wanting: list[Wanting]) -> bool:
     """Does a line hold finished units or reserved parts — which then move (``stock:move``)?"""
-    for w in wanting:
-        if await finished_stock.held_for_line(db, w.line.id) or await part_stock.reserved_parts_for_line(db, w.line):
-            return True
-    return False
+    return await line_counts.hold_stock(db, [w.line for w in wanting])
 
 
 async def remove(db: AsyncSession, part: ProductPart, wanting: list[Wanting], *, actor: User | None) -> int:

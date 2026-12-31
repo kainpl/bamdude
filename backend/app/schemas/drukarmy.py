@@ -528,6 +528,87 @@ class DrukArmyChangesLine(BaseModel):
     can_open: bool
 
 
+class DrukArmyParamsChange(BaseModel):
+    was: PartPrintParams | None
+    now: PartPrintParams | None
+
+
+class DrukArmyContentsChange(BaseModel):
+    """What stands on the plates of a ready 3MF, ``[[name, copies], …]``."""
+
+    was: list[tuple[str, int]]
+    now: list[tuple[str, int]]
+
+
+class DrukArmyFileChange(BaseModel):
+    """One change of a request's list of files beside the order."""
+
+    id: str
+    kind: Literal["added", "removed", "count", "params", "contents"]
+    name: str
+    #: How many of the file one unit takes, in the order and at DrukArmy.
+    was: int | None = None
+    now: int | None = None
+    params: DrukArmyParamsChange | None = None
+    contents: DrukArmyContentsChange | None = None
+    #: The order's own count of the part, when a person changed it.
+    ours: int | None = None
+    #: Offered with a tick.
+    ticked: bool
+    #: Why it cannot be ticked: nothing to print would be left in the order.
+    locked: Literal["last_part"] | None = None
+
+
+class DrukArmyMovedLine(BaseModel):
+    """Units of the line have moved already, so it is made of what they were."""
+
+    issued: int
+    #: Finished, and on the shelf for the order.
+    ready: int
+    left: int
+    #: The request can be taken once more.
+    open: bool
+
+
+class DrukArmySurplus(BaseModel):
+    name: str
+    count: int
+
+
+class DrukArmyFileResult(BaseModel):
+    """What the ticks would make of the order."""
+
+    #: How many units its prints and its stock make, now and then.
+    before: int
+    after: int
+    #: The printed number at DrukArmy, when it would become another by them.
+    printed: int | None = None
+    #: The parts there would not be enough of for the units there are now.
+    missing: list[str]
+    #: Printed for the order, and needed no more.
+    surplus: list[DrukArmySurplus]
+
+
+class DrukArmyFileChanges(BaseModel):
+    """How a request's list of files differs from the order now, and what the offered ticks would do."""
+
+    #: What of the list, and what of the order and its product, was compared.
+    digest: str
+    base: str
+    changes: list[DrukArmyFileChange]
+    moved: DrukArmyMovedLine | None = None
+    #: None – there is nothing to apply, or the order is ``moved``.
+    result: DrukArmyFileResult | None = None
+
+
+class DrukArmyFileChoice(BaseModel):
+    """The changes a person ticked, of those they were shown."""
+
+    digest: str = Field(max_length=64)
+    base: str = Field(max_length=64)
+    ticked: list[Annotated[str, Field(max_length=64)]] = Field(max_length=2000)
+
+
 class DrukArmyOrder(BaseModel):
     """What an order knows of the request it was made of."""
 

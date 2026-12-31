@@ -29,7 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Collection, Iterable
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -799,7 +799,7 @@ async def _of_the_work(
     """What the order's prints have to say to DrukArmy: how many units are ready (``counts`` – the lines can
     say it), or, when nothing else goes out (``silent``), that a take which stands still there is in work here."""
     idle = facts.updated_at is not None and drukarmy_takes._now() - facts.updated_at >= _SAID_IN_WORK_AFTER
-    reports = counts and row.da_state == "accepted" and stand.status in ("active", "completed") and stand.lines
+    reports = counts and _reports(row, stand)
     keeps = idle and silent and stand.sides.active and row.da_state in ("application", "accepted")
     if not (reports or keeps):
         return {}
@@ -812,15 +812,28 @@ async def _of_the_work(
     since = ended or await db.scalar(select(Project.created_at).where(Project.id == row.project_id))
     await db.commit()
     if reports:
-        covered = sum(line.covered_units for line in order.lines if line.line_id in stand.lines)
-        ready = printed(
-            covered, row.printed or 0, reserved, stand.sides.shipped, stand.sides.correction, row.sent_printed
-        )
+        ready = _ready(row, stand, {line.line_id: line.covered_units for line in order.lines}, reserved)
         if ready is not None:
             return {"printed": ready}
     queued = order.prints_queued > 0 and drukarmy_takes._now() - since < _QUEUE_WAITS
     checked = facts.photos and row.da_state == "application"
     return {"touch": True} if keeps and (order.prints_in_progress > 0 or queued or checked) else {}
+
+
+def _reports(row: DrukArmyTake, stand: Standing) -> bool:
+    """DrukArmy is told how many units the order has ready."""
+    return row.da_state == "accepted" and stand.status in ("active", "completed") and bool(stand.lines)
+
+
+def _ready(row: DrukArmyTake, stand: Standing, covered: Mapping[int, int], reserved: int) -> int | None:
+    units = sum(covered.get(line_id, 0) for line_id in stand.lines)
+    return printed(units, row.printed or 0, reserved, stand.sides.shipped, stand.sides.correction, row.sent_printed)
+
+
+async def would_say(db: AsyncSession, row: DrukArmyTake, covered: Mapping[int, int]) -> int | None:
+    """The printed number BamDude would send for an order with so many units ready (line → units); None – none."""
+    stand = await standing(db, row)
+    return _ready(row, stand, covered, stand.sides.reserved) if _reports(row, stand) else None
 
 
 async def _send(db: AsyncSession, user: User, row: DrukArmyTake, said: dict[str, Any]) -> None:

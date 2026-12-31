@@ -88,6 +88,7 @@ from backend.app.services import (
     order_journal,
     part_stock,
 )
+from backend.app.services.drukarmy_catalog import Followed
 from backend.app.services.drukarmy_connection import _refusal, ask
 from backend.app.services.drukarmy_files import CopyState, Job, file_runtime
 from backend.app.services.drukarmy_lists import KINDS, Change, changes, said_now, version_key
@@ -439,7 +440,7 @@ async def refuse(db: AsyncSession, user: User, take_id: int) -> None:
         )
         facts = await _refuse(db, user, take_id, archive=live is None)
     if facts.state == "fulfilled":
-        _refuse_nothing_left()
+        refuse_nothing_left()
     if facts.state != "cancelled":
         raise _refusal(502, "drukarmy_unreachable", "PrintArmy did not answer. Try again later.")
     logger.info("DrukArmy: user %s gave back take %s of request %s", user.id, take_id, facts.request_id)
@@ -694,8 +695,12 @@ async def of_take(db: AsyncSession, take_id: int) -> DrukArmyTake | None:
     )
 
 
-def _refuse_nothing_left() -> NoReturn:
+def refuse_nothing_left() -> NoReturn:
     raise _refusal(409, "drukarmy_nothing_left", "Nothing is left to print of this PrintArmy take.")
+
+
+def _refuse_closed_list() -> NoReturn:
+    raise _refusal(409, "drukarmy_files_closed", "PrintArmy no longer shows the files of this print request.")
 
 
 # --- The order ------------------------------------------------------------------------------------
@@ -715,8 +720,7 @@ async def _order(
     db: AsyncSession, actor: FolderActor, take_id: int, wish: DrukArmyOrderIn, authority: Any, from_stock: bool
 ) -> int:
     account = await _account(db, actor.user)
-    asked_at = _now()
-    _, read = await ask(db, actor.user, lambda token: _read(token, take_id))
+    read, asked_at = await read_now(db, actor.user, take_id)
     async with making():
         made = await db.scalar(
             select(Project.id)
@@ -739,7 +743,7 @@ async def _order(
                 "A parcel of this take is still on its way to PrintArmy. Make the order once its report is there.",
             )
         if not _is_left(read.facts):
-            _refuse_nothing_left()
+            refuse_nothing_left()
         try:
             made, da_product_id, job = await _make(db, actor, authority, account, read, asked_at, wish, from_stock)
         except line_intake.LineIntakeError as e:
@@ -753,15 +757,23 @@ async def _order(
     return made
 
 
-class _Read(NamedTuple):
+class Read(NamedTuple):
+    """A take as DrukArmy has it now. The links in it are signed: it is kept in memory only."""
+
     facts: TakeFacts
     files: list[SpecFile] | None  # None – DrukArmy does not show their list any more
     discarded: frozenset[tuple[datetime, str]]  # by what a file is known by
     pictures: tuple[str, ...]
 
 
-async def _read(token: str, take_id: int) -> _Read:
-    """A take, its files and its pictures."""
+async def read_now(db: AsyncSession, user: User, take_id: int) -> tuple[Read, datetime]:
+    """A take, its files and its pictures, and when they were asked for."""
+    asked_at = _now()
+    _, read = await ask(db, user, lambda token: _read(token, take_id))
+    return read, asked_at
+
+
+async def _read(token: str, take_id: int) -> Read:
     facts = take_facts(await drukarmy.take_by_id(token, take_id))
 
     async def card() -> dict[str, Any]:
@@ -773,7 +785,7 @@ async def _read(token: str, take_id: int) -> _Read:
             return {}
 
     listed, shown = await asyncio.gather(_specs(token, facts.request_id), card())
-    return _Read(
+    return Read(
         facts,
         None if listed is None else spec_files(listed, facts, card_infill(shown)),
         discarded(listed or []),
@@ -796,7 +808,7 @@ async def _make(
     actor: FolderActor,
     authority: Any,
     account: str | None,
-    read: _Read,
+    read: Read,
     asked_at: datetime,
     wish: DrukArmyOrderIn,
     from_stock: bool,
@@ -1074,7 +1086,7 @@ _READ = ("parts", "changed", "moved")
 
 def _told_apart(row: DrukArmyTake, file: DrukArmyProductFile, copy: CopyState, project: Project | None) -> str | None:
     """How a ready 3MF stands in the order; None – the file is no such, or nothing will be made of it."""
-    if not drukarmy_catalog.is_set(file):
+    if not drukarmy_catalog.is_set(file) or not dict(row.files)[file.id]:
         return None
     became = (row.contents or {}).get(str(file.id), {}).get("is", "waits")
     if became != "waits":
@@ -1098,24 +1110,39 @@ async def load_files(
     DrukArmy has changed since."""
     take_id = await own_take(db, actor.user, project_id)
     await drukarmy_folders.check(db, actor)
-    asked_at = _now()
-    _, read = await ask(db, actor.user, lambda token: _read(token, take_id))
+    read, asked_at = await read_now(db, actor.user, take_id)
     if read.files is None and newer:
-        raise _refusal(409, "drukarmy_files_closed", "PrintArmy no longer shows the files of this print request.")
+        _refuse_closed_list()
     async with making():
         await db.commit()
         row = await of_order(db, project_id)
-        da_product_id = await _code_of(db, row)
+        da_product_id = await code_id(db, row)
         if da_product_id is None:
             return
-        da_product = await db.get(DrukArmyProduct, da_product_id, populate_existing=True)
-        variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
-        folders = await _folders(db, actor, da_product, variant, read.facts)
         said, _ = await _compare(db, row, da_product_id, read, asked_at, pressed=True)
-        job = await drukarmy_files.plan(db, actor, authority, said, folders, variant, newer=newer)
+        job = await to_load(db, actor, authority, row, da_product_id, said, read.facts, newer=newer)
         await db.commit()
         await drukarmy_files.retag(db, da_product_id)
         file_runtime.submit(job)
+
+
+async def to_load(
+    db: AsyncSession,
+    actor: FolderActor,
+    authority: Any,
+    row: DrukArmyTake,
+    da_product_id: int,
+    files: Iterable[tuple[DrukArmyProductFile, SpecFile | None]],
+    facts: TakeFacts,
+    *,
+    newer: bool = False,
+) -> Job:
+    """The job of these files of an order's code, into the folders of its product and variant. Flushes; submit it
+    after the commit."""
+    da_product = await db.get(DrukArmyProduct, da_product_id, populate_existing=True)
+    variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None
+    folders = await _folders(db, actor, da_product, variant, facts)
+    return await drukarmy_files.plan(db, actor, authority, files, folders, variant, newer=newer)
 
 
 # --- What DrukArmy has now ----------------------------------------------------------------
@@ -1136,18 +1163,61 @@ _TOLD = 50
 async def compare_files(db: AsyncSession, user: User, take_id: int) -> News:
     """Look what DrukArmy has now of the files a take's order was made of. With the list shown no more, what is
     known stays."""
-    asked_at = _now()
-    _, read = await ask(db, user, lambda token: _read(token, take_id))
+    read, asked_at = await read_now(db, user, take_id)
     async with making():
         await db.commit()
         row = await of_take(db, take_id)
-        da_product_id = await _code_of(db, row)
+        da_product_id = await code_id(db, row)
         if da_product_id is None:
             return News([], None)
         _, news = await _compare(db, row, da_product_id, read, asked_at)
         await db.commit()
     await drukarmy_files.retag(db, da_product_id)
     return news
+
+
+async def looked_at(db: AsyncSession, project_id: int, read: Read, asked_at: datetime) -> None:
+    """Its person looks at the list just read, so they know how it differs. Under :func:`making`; commits. Refuses when
+    there is no list, or an order that follows none any more."""
+    row = await of_order(db, project_id)
+    da_product_id, follows = await code_id(db, row), await follows_list(db, row, read.facts)
+    if da_product_id is not None:
+        await _compare(db, row, da_product_id, read, asked_at, pressed=True)
+        await db.commit()
+        await drukarmy_files.retag(db, da_product_id)
+    if not follows:
+        refuse_nothing_left()
+    if not read.files:
+        _refuse_closed_list()
+
+
+async def follows_list(db: AsyncSession, row: DrukArmyTake | None, facts: TakeFacts) -> bool:
+    """Whether what DrukArmy changes in the list can still come into the order."""
+    if row is None or not row.files or facts.state in OVER:
+        return False
+    return _follows(row, await db.scalar(select(Project.status).where(Project.id == row.project_id)))
+
+
+async def follow_list(
+    db: AsyncSession,
+    row: DrukArmyTake,
+    da_product_id: int,
+    followed: Followed,
+    listed: Sequence[SpecFile],
+    *,
+    ticked: Collection[str],
+    left: Collection[str],
+) -> None:
+    """An order is made of another list now. ``ticked`` – the marks of the changes that came into it: such a one would
+    be news again; ``left`` – of those its person has seen and left as they are. Under :func:`making`; flushes."""
+    row.files = [[number, qty] for number, qty in followed.files.items()]
+    row.contents = {str(number): entry for number, entry in followed.contents.items()}
+    row.notes = followed.notes
+    await db.flush()
+    if kept := row.file_changes:
+        row.file_changes = {name: [mark for mark in kept[name] if mark not in ticked] for name in ("told", "settled")}
+    _remember(row, await differences(db, row, da_product_id, listed), pressed=True, settled=left)
+    await db.flush()
 
 
 async def look_again(db: AsyncSession, file_id: int) -> None:
@@ -1160,7 +1230,7 @@ async def look_again(db: AsyncSession, file_id: int) -> None:
         await db.commit()
 
 
-async def _code_of(db: AsyncSession, row: DrukArmyTake | None) -> int | None:
+async def code_id(db: AsyncSession, row: DrukArmyTake | None) -> int | None:
     """``drukarmy_products.id`` of the files an order was made of; None – of none."""
     if row is None or not row.files:
         return None
@@ -1169,7 +1239,7 @@ async def _code_of(db: AsyncSession, row: DrukArmyTake | None) -> int | None:
 
 
 async def _compare(
-    db: AsyncSession, row: DrukArmyTake, da_product_id: int, read: _Read, asked_at: datetime, *, pressed: bool = False
+    db: AsyncSession, row: DrukArmyTake, da_product_id: int, read: Read, asked_at: datetime, *, pressed: bool = False
 ) -> tuple[list[tuple[DrukArmyProductFile, SpecFile | None]], News]:
     """Write down what the list just read says: which files have a newer version, which are in it no more, and how it
     differs from what the order is made of. The files of the order, each with what is said of it now; of one the order
@@ -1178,10 +1248,9 @@ async def _compare(
     row.files_checked_at = asked_at
     if read.files is None:
         return [(file, None) for file in files], News([], None)
-    status = await db.scalar(select(Project.status).where(Project.id == row.project_id))
     gone, differs = set(), None
-    if read.files and read.facts.state not in OVER and _follows(row, status):
-        found = await _changes(db, row, da_product_id, read.files)
+    if read.files and await follows_list(db, row, read.facts):
+        found = await differences(db, row, da_product_id, read.files)
         differs = _remember(row, found, pressed=pressed)
         gone = await _wanted_nowhere(db, row, {one.file_id for one in found if one.kind == "removed"})
     await drukarmy_catalog.mark_withdrawn(db, da_product_id, read.files, read.discarded, gone)
@@ -1189,9 +1258,14 @@ async def _compare(
     return said, News(await drukarmy_files.compare(db, row.user_id, said), differs)
 
 
-async def _changes(db: AsyncSession, row: DrukArmyTake, da_product_id: int, listed: list[SpecFile]) -> list[Change]:
+async def differences(
+    db: AsyncSession, row: DrukArmyTake, da_product_id: int, listed: Sequence[SpecFile]
+) -> list[Change]:
+    """How DrukArmy's list differs from the one an order is made of. Of an order that is of another product by now
+    nothing is said."""
     known = await drukarmy_catalog.known(db, da_product_id)
-    if known is None:
+    ordered = await db.scalar(select(ProjectLine.product_id).where(ProjectLine.id == row.line_id))
+    if known is None or known.product_id != ordered:
         return []
     versions = {int(number): said["at"] for number, said in (row.contents or {}).items() if said["is"] == "parts"}
     copies = await drukarmy_files.copies(db, row.user_id, list(versions))
@@ -1203,17 +1277,20 @@ async def _changes(db: AsyncSession, row: DrukArmyTake, da_product_id: int, list
     return changes(known.was(row.files, versions), listed, holds)
 
 
-def _remember(row: DrukArmyTake, found: list[Change], *, pressed: bool) -> dict[str, int] | None:
-    """Keep how a list differs from the order's; what its person is to be told of it, if any of it is new to them."""
+def _remember(
+    row: DrukArmyTake, found: list[Change], *, pressed: bool, settled: Collection[str] = ()
+) -> dict[str, int] | None:
+    """Keep how a list differs from the order's; what its person is to be told of it, if any of it is new to them.
+    ``settled`` – what they have just left as it is."""
     kept = row.file_changes or {}
     told, now = kept.get("told", []), [one.id for one in found]
-    if not told and not now:
+    if not kept and not now:
         return None
     before = [mark for mark in told if mark not in now][-_TOLD:]
     row.file_changes = {
         "now": [[one.id, one.kind, one.file_id] for one in found],
         "told": before + now,
-        "settled": [mark for mark in kept.get("settled", []) if mark in {*before, *now}],
+        "settled": [mark for mark in before + now if mark in settled or mark in kept.get("settled", ())],
     }
     return None if pressed or set(now) <= set(told) else dict(Counter(one.kind for one in found))
 
