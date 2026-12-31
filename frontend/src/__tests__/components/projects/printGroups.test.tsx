@@ -258,6 +258,20 @@ describe('who gets the buttons', () => {
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Assemble more']);
   });
 
+  it('a part that is only in a ready 3MF: «Slice», and no «Assemble»', async () => {
+    const ready = printGroup([groupPart(1, 'body', { state: 'assembled', files: [] })], {
+      state: 'assembled', plates: [groupPlate(90, { name: 'set.3mf', state: 'assembled', counts: { 1: 5 } })],
+    });
+    vi.spyOn(api, 'getOrderPrintGroups').mockResolvedValue(answer(lineGroups([ready])));
+    render(
+      <PrepareProvider projectId={1} active>
+        <GroupActions line={lineGroups([ready])} group={ready} />
+      </PrepareProvider>,
+    );
+    expect(await screen.findByRole('button', { name: 'Slice set.3mf' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Slice']);
+  });
+
   it('a completed order: none', async () => {
     actions(false);
     await waitFor(() => expect(api.getUiPreferences).toHaveBeenCalled());

@@ -68,7 +68,7 @@ export const TAKE: DrukArmyUnorderedTake = {
   shipments: [],
 };
 
-const file = { error: null, newer: false, updating: false, params: null };
+const file = { error: null, newer: false, updating: false, params: null, parts: null, contents: null, same_as: null, left: false };
 
 export const ORDER: DrukArmyOrder = {
   request_id: 48213,
@@ -76,6 +76,7 @@ export const ORDER: DrukArmyOrder = {
   options,
   taken_by: 'ira',
   mine: true,
+  line_id: 10,
   take: {
     take_id: 900,
     state: 'accepted',
@@ -99,6 +100,7 @@ export const ORDER: DrukArmyOrder = {
     { ...file, id: 2, name: 'bush.stl', qty: 4, state: 'ready', library_file_id: null },
   ],
   notes: [],
+  changes: null,
   can_retry: false,
   can_update: false,
   sync_held: false,

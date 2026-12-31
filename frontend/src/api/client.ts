@@ -7053,6 +7053,92 @@ export interface DrukArmyOrderFile {
   /** Null too when the reader may not see it. */
   library_file_id: number | null;
   params: PartPrintParams | null;
+  /**
+   * Of a ready 3MF, how the order is made of it: `waits` for the file, by its `parts`, or as the one part it was taken
+   * for – a person `changed` that part, units of the line have `moved` already, or it was `unread`.
+   */
+  parts: 'waits' | 'parts' | 'changed' | 'moved' | 'unread' | null;
+  /** What one unit takes of it; `by_model` – the list has its model too, and that one says how many are needed. */
+  contents: { name: string; count: number; by_model: boolean }[] | null;
+  /** The file before it that holds the same: this one adds nothing. */
+  same_as: string | null;
+  /** The list has none of it any more. */
+  left: boolean;
+}
+
+/** How PrintArmy's list of files differs from the order's now: how many changes of each kind. */
+export interface DrukArmyChangesLine {
+  added: number;
+  removed: number;
+  count: number;
+  params: number;
+  contents: number;
+  /** And how many files they are of. */
+  files: number;
+  /** Its person has looked at them all and left the order as it is. */
+  settled: boolean;
+  /** PrintArmy shows the list to who took the request: the window is theirs. */
+  can_open: boolean;
+}
+
+/** One change of a request's list of files beside the order. */
+export interface DrukArmyFileChange {
+  id: string;
+  kind: 'added' | 'removed' | 'count' | 'params' | 'contents';
+  name: string;
+  /** How many of the file one unit takes, in the order and at PrintArmy. */
+  was: number | null;
+  now: number | null;
+  params: { was: PartPrintParams | null; now: PartPrintParams | null } | null;
+  /** What stands on the plates of a ready 3MF: names and copies. */
+  contents: { was: [string, number][]; now: [string, number][] } | null;
+  /** The order's own count of the part, when a person changed it. */
+  ours: number | null;
+  /** Offered with a tick. */
+  ticked: boolean;
+  /** Why it cannot be ticked: nothing to print would be left in the order. */
+  locked: 'last_part' | null;
+}
+
+/** Units of the line have moved already, so it is made of what they were. */
+export interface DrukArmyMovedLine {
+  issued: number;
+  /** Finished, and on the shelf for the order. */
+  ready: number;
+  left: number;
+  /** The request can be taken once more. */
+  open: boolean;
+}
+
+/** What the ticks would make of the order. */
+export interface DrukArmyFileResult {
+  /** How many units its prints and its stock make, now and then. */
+  before: number;
+  after: number;
+  /** The printed number at PrintArmy, when it would become another by them. */
+  printed: number | null;
+  /** The parts there would not be enough of for the units there are now. */
+  missing: string[];
+  /** Printed for the order, and needed no more. */
+  surplus: { name: string; count: number }[];
+}
+
+/** How a request's list of files differs from the order now, and what the offered ticks would do. */
+export interface DrukArmyFileChanges {
+  /** What of the list, and what of the order and its product, was compared. */
+  digest: string;
+  base: string;
+  changes: DrukArmyFileChange[];
+  moved: DrukArmyMovedLine | null;
+  /** Null – there is nothing to apply, or the order is `moved`. */
+  result: DrukArmyFileResult | null;
+}
+
+/** The changes a person ticked, of those they were shown. */
+export interface DrukArmyFileChoice {
+  digest: string;
+  base: string;
+  ticked: string[];
 }
 
 /** Something to know about how the order was made. */
@@ -7118,9 +7204,13 @@ export interface DrukArmyOrder {
   options: DrukArmyRequest['options'];
   taken_by: string | null;
   mine: boolean;
+  /** The line the take has made; null – it is gone. */
+  line_id: number | null;
   take: DrukArmyOrderTake;
   files: DrukArmyOrderFile[];
   notes: DrukArmyNote[];
+  /** Null – the lists agree, or the order follows the list no more. */
+  changes: DrukArmyChangesLine | null;
   /** Something is missing, and this person may ask for it again. */
   can_retry: boolean;
   /** DrukArmy has another version of something, and this person may ask for it. */
@@ -15920,6 +16010,15 @@ export const api = {
   /** Loads what is missing; `newer` – and what DrukArmy has changed since, as new versions. */
   drukarmyLoadFiles: (orderId: number, newer: boolean) =>
     request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/files${newer ? '?newer=true' : ''}`, { method: 'POST' }),
+  /** Asks PrintArmy for the list of files: how it differs from the order now. Only for who took the request. */
+  drukarmyReadFileChanges: (orderId: number) =>
+    request<DrukArmyFileChanges>(`/drukarmy/orders/${orderId}/file-changes/read`, { method: 'POST' }),
+  /** What the ticked changes would make of the order; nothing is written. */
+  drukarmyPreviewFileChanges: (orderId: number, choice: DrukArmyFileChoice) =>
+    request<DrukArmyFileResult>(`/drukarmy/orders/${orderId}/file-changes/preview`, { method: 'POST', body: JSON.stringify(choice) }),
+  /** Makes them; the rest of the shown changes are declined. */
+  drukarmyApplyFileChanges: (orderId: number, choice: DrukArmyFileChoice) =>
+    request<DrukArmyOrder | null>(`/drukarmy/orders/${orderId}/file-changes`, { method: 'POST', body: JSON.stringify(choice) }),
   drukarmyFolder: () => request<DrukArmyFolderSetting>('/drukarmy/settings'),
   drukarmyChooseFolder: (choice: Pick<DrukArmyFolderSetting, 'kind' | 'folder_id'>) =>
     request<DrukArmyFolderSetting>('/drukarmy/settings', { method: 'PUT', body: JSON.stringify(choice) }),

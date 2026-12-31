@@ -6,13 +6,15 @@ import { Download, ExternalLink, FileText, Loader2, RotateCcw, Send } from 'luci
 import { api, type DrukArmyNote, type DrukArmyOrder, type DrukArmyOrderFile, type Order } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import type { DateFormat } from '../../utils/date';
-import { invalidateOrderViews, invalidateProductCatalog, PRODUCT_FILE_KEYS } from '../../utils/queryInvalidation';
+import { invalidateDrukarmyFiles, invalidateOrderViews } from '../../utils/queryInvalidation';
 import { DrukarmyIcon } from '../BrandIcons';
 import { Button } from '../Button';
 import { FailureNote } from '../FailureNote';
-import { PARAM_KEYS, useParamWords, type ParamKey } from '../products/detail/paramWords';
 import { WorkshopPanel } from '../workshop/WorkshopPanel';
 import { connectionOf } from './connection';
+import { CheckFiles, FileChanges } from './FileChanges';
+import { FileChangesDialog } from './FileChangesDialog';
+import { useParamChanges } from './fileChangeWords';
 import { keepOrderBlock, orderBlockQuery } from './orderBlock';
 import { NextPhotos } from './NextPhotos';
 import { OrderFiles } from './OrderFiles';
@@ -27,34 +29,16 @@ import type { SiteParcel } from './useShipReport';
 const POLL_MS = 3000;
 /** DrukArmy does not answer: BamDude itself asks it again in some minutes. */
 const NO_ANSWER_POLL_MS = 30_000;
-const onTheWay = ({ state, updating }: DrukArmyOrderFile) => updating || state === 'waiting' || state === 'loading';
+const onTheWay = ({ state, updating, left }: DrukArmyOrderFile) => !left && (updating || state === 'waiting' || state === 'loading');
 const pollEvery = ({ take, files, shipments, sync_held }: DrukArmyOrder) => {
   if (files.some(onTheWay) || (!sync_held && shipments.some(goesNow))) return POLL_MS;
   if (take.sending === null) return false;
   return take.no_answer ? NO_ANSWER_POLL_MS : POLL_MS;
 };
 
-/** The parameters DrukArmy changed and the product did not: "Walls: 3 → 4; Infill: 15 → 20". */
-function useChangeWords() {
-  const { t } = useTranslation();
-  const words = useParamWords();
-  // What nobody could read stands apart from the rest, under the same names.
-  const flat = (said: unknown) => {
-    const { unread, ...read } = (said ?? {}) as Record<string, unknown>;
-    return { ...read, ...(unread as Record<string, unknown> | undefined) };
-  };
-  return ({ ours, theirs }: DrukArmyNote) => {
-    const [before, after] = [flat(ours), flat(theirs)];
-    const value = (key: ParamKey, said: unknown) => (said === null || said === undefined ? '–' : words.value(key, said));
-    return PARAM_KEYS.filter((key) => key in before || key in after)
-      .map((key) => t('drukarmyOrder.note.change', { name: words.name(key), ours: value(key, before[key]), theirs: value(key, after[key]) }))
-      .join('; ');
-  };
-}
-
 function NoteText({ note }: { note: DrukArmyNote }) {
   const { t } = useTranslation();
-  const changes = useChangeWords();
+  const paramChanges = useParamChanges();
   // A code this build does not know is still worth reading.
   const unknown = [note.code, note.file].filter(Boolean).join(': ');
   return t(`drukarmyOrder.note.${note.code}`, {
@@ -62,7 +46,7 @@ function NoteText({ note }: { note: DrukArmyNote }) {
     file: note.file,
     ours: note.ours,
     theirs: note.theirs,
-    changes: note.code === 'params_kept' ? changes(note) : undefined,
+    changes: note.code === 'params_kept' ? paramChanges(note.ours, note.theirs).join('; ') : undefined,
   });
 }
 
@@ -90,6 +74,7 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
   const status = useQuery({ queryKey: ['drukarmyStatus'], queryFn: api.drukarmyStatus, enabled: !!data && hasPermission('drukarmy:auth') });
   const preferences = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });
   const [cardOpen, setCardOpen] = useState(false);
+  const [changesOpen, setChangesOpen] = useState(false);
   const load = useMutation({
     mutationFn: (newer: boolean) => api.drukarmyLoadFiles(orderId, newer),
     onSuccess: (answer) => keepOrderBlock(queryClient, orderId, answer),
@@ -100,13 +85,7 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
   const current = data?.files.filter(({ state, newer }) => state === 'ready' && !newer).length;
   const seen = useRef(current);
   useEffect(() => {
-    if (seen.current !== undefined && current !== undefined && current > seen.current) {
-      invalidateOrderViews(queryClient);
-      invalidateProductCatalog(queryClient);
-      for (const key of ['library-files', 'library-file', 'library-version', ...PRODUCT_FILE_KEYS]) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
-      }
-    }
+    if (seen.current !== undefined && current !== undefined && current > seen.current) invalidateDrukarmyFiles(queryClient);
     seen.current = current;
   }, [current, queryClient]);
   // The line follows DrukArmy by itself, a reading included: the rest of the page shows it too.
@@ -121,7 +100,8 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
   const connection = connectionOf(status.data);
   const mayLoad = hasPermission('drukarmy:auth') && hasPermission('library:upload');
   const active = order.status === 'active';
-  const ready = data.files.filter(({ state }) => state === 'ready').length;
+  const needed = data.files.filter(({ left }) => !left);
+  const ready = needed.filter(({ state }) => state === 'ready').length;
   const loadButton = (newer: boolean, icon: ReactNode, label: string) => (
     <Button size="sm" variant="secondary" onClick={() => load.mutate(newer)} disabled={load.isPending}>
       {load.isPending && load.variables === newer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : icon}
@@ -183,19 +163,19 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
               <p role="status" className="text-sm text-white">
                 {data.files.some(({ state }) => state === 'unknown')
                   ? t('drukarmyOrder.takerGone')
-                  : t('drukarmyOrder.loaded', { ready, total: data.files.length })}
+                  : t('drukarmyOrder.loaded', { ready, total: needed.length })}
               </p>
-              {mayLoad && (data.can_retry || data.can_update) && (
-                <div className="flex flex-wrap gap-2">
-                  {data.can_update && loadButton(true, <Download className="w-3.5 h-3.5" />, t('drukarmyOrder.loadNewer'))}
-                  {data.can_retry && loadButton(false, <RotateCcw className="w-3.5 h-3.5" />, t('common.retry'))}
-                </div>
-              )}
+              <div className="flex flex-wrap gap-2 empty:hidden">
+                {mayLoad && data.can_update && loadButton(true, <Download className="w-3.5 h-3.5" />, t('drukarmyOrder.loadNewer'))}
+                {mayLoad && data.can_retry && loadButton(false, <RotateCcw className="w-3.5 h-3.5" />, t('common.retry'))}
+                <CheckFiles block={data} active={active} onOpen={() => setChangesOpen(true)} />
+              </div>
             </div>
             {load.error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{load.error.message}</p>}
-            <OrderFiles order={order} files={data.files} />
           </>
         )}
+        {data.changes && <FileChanges changes={data.changes} onOpen={() => setChangesOpen(true)} />}
+        {data.files.length > 0 && <OrderFiles order={order} files={data.files} lineId={canEdit && active ? data.line_id : null} />}
         {data.notes.length > 0 && (
           <section>
             <p id={`drukarmy-notes-${orderId}`} className="text-sm font-medium text-white">{t('drukarmyOrder.notes')}</p>
@@ -207,6 +187,7 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
           </section>
         )}
       </div>
+      {changesOpen && <FileChangesDialog order={order} requestId={data.request_id} onClose={() => setChangesOpen(false)} />}
       {cardOpen && connection !== null && (
         <RequestModal
           id={data.request_id}

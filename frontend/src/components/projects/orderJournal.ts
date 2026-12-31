@@ -14,7 +14,7 @@ export const ORDER_JOURNAL_KINDS = [
   'surplus_banked', 'procurement_updated', 'parts_recounted',
   'kits_assembled', 'goods_received', 'goods_issued', 'stock_taken', 'goods_written_off', 'goods_stocked',
   'attachment_added', 'attachment_removed', 'cover_changed', 'version_migrated', 'product_merged',
-  'drukarmy_opened_up',
+  'drukarmy_opened_up', 'drukarmy_files_changed',
 ] as const;
 
 type JournalKind = (typeof ORDER_JOURNAL_KINDS)[number];
@@ -47,6 +47,17 @@ const counted = (pairs: unknown): string =>
         .map(([name, n]) => `${named(name)} × ${text(n)}`)
         .join(', ')
     : '';
+
+/** The changes of a PrintArmy file list that were made: «added lid_v2.stl ×1, removed lid_v1.stl». */
+function fileChanges(changes: unknown, t: TFunction): string {
+  if (!Array.isArray(changes)) return '';
+  return changes
+    .map((change) => {
+      const { kind, name, was, now } = change as Record<string, unknown>;
+      return t(`orders.timeline.fileChange.${text(kind)}`, { defaultValue: named(name), name: named(name), was: text(was), now: text(now) });
+    })
+    .join(', ');
+}
 
 /** Field codes («name», «due_date») in the reader's language, joined. */
 function fieldList(fields: unknown, t: TFunction): string {
@@ -154,6 +165,8 @@ export function journalText(event: TimelineEvent, t: TFunction): string | null {
       return t('orders.timeline.events.line_configured', { product: named(m.product), config: configText(m.to, t) });
     case 'drukarmy_opened_up':
       return t('orders.timeline.events.drukarmy_opened_up', { file: named(m.file), parts: counted(m.parts) });
+    case 'drukarmy_files_changed':
+      return t('orders.timeline.events.drukarmy_files_changed', { changes: fileChanges(m.changes, t) });
     case 'cover_changed':
       return t(`orders.timeline.cover.${m.action === 'removed' ? 'removed' : 'set'}`);
     default:

@@ -136,7 +136,8 @@ async def test_the_block_says_how_the_list_differs(lists):
     now = {"added": 1, "removed": 1, "count": 1, "params": 1}
     assert await lists.says(out) == now and lists.heard() == [now]
     said = (await lists.block(out))["changes"]
-    assert said == {**NONE, **now, "settled": False, "can_open": True}
+    # Of the case both the count and the layer are others: that is one file.
+    assert said == {**NONE, **now, "files": 3, "settled": False, "can_open": True}
 
 
 async def test_nothing_is_changed_by_itself(lists):

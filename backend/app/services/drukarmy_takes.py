@@ -1055,6 +1055,7 @@ async def block(
         options=_options_of(variant),
         taken_by=await db.scalar(select(User.username).where(User.id == row.user_id)),
         mine=mine,
+        line_id=row.line_id,
         take=take,
         files=files,
         notes=row.notes or [],
@@ -1070,9 +1071,10 @@ def _changes_line(row: DrukArmyTake, project: Project | None, mine: bool) -> Dru
     kept = row.file_changes or {}
     if not kept.get("now") or row.da_state in OVER or not _follows(row, project.status if project else None):
         return None
-    count = Counter(kind for _, kind, _ in kept["now"])
+    count, of = Counter(kind for _, kind, _ in kept["now"]), Counter(number for *_, number in kept["now"])
+    files = len(of) + max(0, of[None] - 1)  # a file nobody has here has no number yet
     settled = {mark for mark, *_ in kept["now"]} <= set(kept["settled"])
-    return DrukArmyChangesLine(**{kind: count[kind] for kind in KINDS}, settled=settled, can_open=mine)
+    return DrukArmyChangesLine(**{kind: count[kind] for kind in KINDS}, files=files, settled=settled, can_open=mine)
 
 
 def _follows(row: DrukArmyTake, status: str | None) -> bool:

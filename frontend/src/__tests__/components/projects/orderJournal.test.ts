@@ -25,6 +25,34 @@ describe('the order journal · a 3MF of PrintArmy’s that became parts', () => 
   });
 });
 
+describe('the order journal · changes of the PrintArmy file list', () => {
+  const changed = event('drukarmy_files_changed', {
+    changes: [
+      { kind: 'added', name: 'кришка_v2.stl', was: null, now: 1 },
+      { kind: 'removed', name: 'кришка_v1.stl', was: 1, now: null },
+      { kind: 'count', name: 'втулка.stl', was: 4, now: 6 },
+      { kind: 'params', name: 'корпус.stl', was: { layer_height: 0.3 }, now: { layer_height: 0.2 } },
+      { kind: 'contents', name: 'набір.3mf', was: [['кришка', 4]], now: [['кришка', 6]] },
+    ],
+  });
+
+  it('names every change that was made, in both languages', () => {
+    expect(journalText(changed, t)).toBe(
+      'Changes of the PrintArmy file list applied: added кришка_v2.stl ×1, removed кришка_v1.stl, втулка.stl ×4 → ×6, ' +
+        'other print parameters of корпус.stl, other contents of набір.3mf',
+    );
+    expect(journalText(changed, i18n.getFixedT('uk'))).toBe(
+      'Застосовано зміни у файлах ДрукАрмії: додано «кришка_v2.stl» ×1, прибрано «кришка_v1.stl», «втулка.stl» ×4 → ×6, ' +
+        'інші параметри друку «корпус.stl», інший вміст «набір.3mf»',
+    );
+  });
+
+  it('a kind this build does not know is named by its file', () => {
+    const odd = event('drukarmy_files_changed', { changes: [{ kind: 'renamed', name: 'lid.stl', was: 'a', now: 'b' }] });
+    expect(journalText(odd, t)).toBe('Changes of the PrintArmy file list applied: lid.stl');
+  });
+});
+
 describe('the order journal · a product that went into another one', () => {
   it('names both, and the number the first is no longer found by', () => {
     const merged = event('product_merged', { from: 'КАБУМ 1000', from_code: 'P-0019', to: 'Камікадзе' });

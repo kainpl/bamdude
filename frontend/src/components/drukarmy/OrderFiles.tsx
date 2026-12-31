@@ -1,18 +1,18 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { AlertTriangle, Check, CircleSlash, Clock, Cog, HelpCircle, Loader2 } from 'lucide-react';
 
-import type { DrukArmyOrderFile, LinePrintGroups, Order, OrderPrintGroups, PrintGroup, PrintGroupFile } from '../../api/client';
+import type { DrukArmyOrderFile, LinePrintGroups, Order, OrderPrintGroups, PrintGroup, PrintGroupFile, ProjectLine } from '../../api/client';
 import { Button } from '../Button';
 import { PartPrintEstimate, PartPrintParams } from '../products/detail/PartPrintParams';
+import { LineEditDialog } from '../projects/LineEditDialog';
 import { GroupActions } from '../projects/printGroups/GroupActions';
 import { GroupParams } from '../projects/printGroups/GroupParams';
 import { GroupPlates } from '../projects/printGroups/GroupPlates';
 import { useGroupWords } from '../projects/printGroups/groupWords';
 import { usePrepare } from '../projects/printGroups/prepareContext';
 import { usePrintGroups } from '../projects/printGroups/usePrintGroups';
-import { SectionLink } from '../workshop/SectionLink';
 
 const STATE_ICON = {
   waiting: <Clock className="w-3.5 h-3.5 text-bambu-gray" />,
@@ -23,7 +23,8 @@ const STATE_ICON = {
   unknown: <HelpCircle className="w-3.5 h-3.5 text-bambu-gray" />,
 };
 
-const wordsTone = ({ state, newer, updating }: DrukArmyOrderFile) => {
+const wordsTone = ({ state, newer, updating, left }: DrukArmyOrderFile) => {
+  if (left) return 'text-bambu-gray';
   if (state === 'failed') return 'text-red-600 dark:text-red-400';
   return newer && !updating ? 'text-amber-700 dark:text-amber-400' : 'text-bambu-gray';
 };
@@ -31,7 +32,9 @@ const wordsTone = ({ state, newer, updating }: DrukArmyOrderFile) => {
 /** How a file stands, in words; null – it is here and there is nothing to add. */
 function useFileWords() {
   const { t } = useTranslation();
-  return ({ state, error, newer, updating }: DrukArmyOrderFile): string | null => {
+  return ({ state, error, newer, updating, left }: DrukArmyOrderFile): string | null => {
+    // Whatever became of it since, this order does without it.
+    if (left) return t('drukarmyOrder.notNeeded');
     const why = error && t(`drukarmyOrder.why.${error}`, { defaultValue: error });
     if (state === 'unknown') return null;
     if (state !== 'ready') return state === 'failed' && why ? t('drukarmyOrder.failed', { why }) : t(`drukarmyOrder.state.${state}`);
@@ -42,19 +45,19 @@ function useFileWords() {
   };
 }
 
-function FileRow({ file, children }: { file: DrukArmyOrderFile; children: ReactNode }) {
+function FileRow({ file, children }: { file: DrukArmyOrderFile; children?: ReactNode }) {
   const words = useFileWords()(file);
   return (
     <li className="flex items-start gap-2 text-sm">
-      <span className="mt-0.5 shrink-0">{STATE_ICON[file.updating ? 'loading' : file.state]}</span>
+      <span className="mt-0.5 shrink-0">{STATE_ICON[file.left ? 'withheld' : file.updating ? 'loading' : file.state]}</span>
       <div className="min-w-0">
-        <p className="break-words text-white">
+        <p className={`break-words ${file.left ? 'text-bambu-gray' : 'text-white'}`}>
           {file.library_file_id !== null ? (
             <Link to={`/files?selected=${file.library_file_id}`} className="hover:text-bambu-green hover:underline">{file.name}</Link>
           ) : (
             file.name
-          )}{' '}
-          <span className="text-bambu-gray">×{file.qty}</span>
+          )}
+          {!file.left && <span className="text-bambu-gray"> ×{file.qty}</span>}
         </p>
         {words && <p className={`text-xs ${wordsTone(file)}`}>{words}</p>}
         {children}
@@ -89,36 +92,57 @@ function ModelRow({ file, model, line }: InGroup & { line: LinePrintGroups }) {
   );
 }
 
-/** A project somebody made already is not assembled: it is sliced as it is, and its yield is a person's to say. */
+/** A project somebody made already is not assembled: it is sliced as it is. */
 const isProject = ({ name }: DrukArmyOrderFile) => /\.3mf$/i.test(name) && !/\.gcode\.3mf$/i.test(name);
 
-function OtherRow({ file, productId }: { file: DrukArmyOrderFile; productId: number | null }) {
+/** What a ready 3MF gives one unit; and why the order counts it as one part, when it does. */
+function Contents({ file, onEditLine }: { file: DrukArmyOrderFile; onEditLine?: () => void }) {
+  const { t } = useTranslation();
+  const { parts, contents, same_as: sameAs } = file;
+  const said = contents?.map(({ name, count, by_model: byModel }) => {
+    const part = `${name} ×${count}`;
+    return byModel ? t('drukarmyOrder.contents.byModel', { part }) : part;
+  });
+  // The kit of a line that has moved cannot be corrected any more.
+  const canCorrect = parts === 'changed' || parts === 'unread';
+  return (
+    <>
+      {sameAs !== null
+        ? <p className="text-xs text-bambu-gray break-words">{t('drukarmyOrder.contents.sameAs', { file: sameAs })}</p>
+        : !!said?.length && <p className="text-xs text-bambu-gray-light break-words">{said.join(' · ')}</p>}
+      {parts !== null && parts !== 'parts' && (
+        <p className={`text-xs break-words ${parts === 'waits' ? 'text-bambu-gray' : 'text-amber-700 dark:text-amber-400'}`}>
+          {t(`drukarmyOrder.contents.${parts}`)}{' '}
+          {canCorrect && onEditLine && (
+            <button type="button" onClick={onEditLine} className="text-left underline hover:no-underline">
+              {t('drukarmyOrder.contents.correct')}
+            </button>
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
+function OtherRow({ file, onEditLine }: { file: DrukArmyOrderFile; onEditLine?: () => void }) {
   const { t } = useTranslation();
   const prepare = usePrepare();
-  const { library_file_id: id } = file;
+  const { library_file_id: id, left } = file;
+  if (left) return <FileRow file={file} />;
   return (
     <FileRow file={file}>
       <PartPrintParams params={file.params} />
-      {isProject(file) && (
-        <>
-          <p className="text-xs text-bambu-gray">
-            {t('drukarmyOrder.project')}{' '}
-            {productId !== null && (
-              <SectionLink action to={`/products/${productId}#files`} className="underline">{t('drukarmyOrder.openProduct')}</SectionLink>
-            )}
-          </p>
-          {id !== null && prepare?.canSlice && (
-            <Button
-              size="sm"
-              className="mt-1"
-              onClick={() => prepare.slice({ id, name: file.name, assembled: false })}
-              aria-label={t('fileManager.assemble.sliceFile', { name: file.name })}
-            >
-              <Cog className="mr-1 h-3.5 w-3.5" />
-              {t('slice.action')}
-            </Button>
-          )}
-        </>
+      <Contents file={file} onEditLine={onEditLine} />
+      {isProject(file) && id !== null && prepare?.canSlice && (
+        <Button
+          size="sm"
+          className="mt-1"
+          onClick={() => prepare.slice({ id, name: file.name, assembled: false })}
+          aria-label={t('fileManager.assemble.sliceFile', { name: file.name })}
+        >
+          <Cog className="mr-1 h-3.5 w-3.5" />
+          {t('slice.action')}
+        </Button>
       )}
     </FileRow>
   );
@@ -150,15 +174,18 @@ function byGroup(files: DrukArmyOrderFile[], said: OrderPrintGroups | undefined)
 
 /**
  * The files of the request an order was made of: models that one project can hold stand together, with what is asked
- * of them all said once, what is made of them already, and the buttons; the rest one by one.
+ * of them all said once, what is made of them already, and the buttons; the rest one by one, and last what the
+ * request does without now. `lineId` – the line they are printed for, while its kit can be corrected.
  */
-export function OrderFiles({ order, files }: { order: Order; files: DrukArmyOrderFile[] }) {
+export function OrderFiles({ order, files, lineId }: { order: Order; files: DrukArmyOrderFile[]; lineId: number | null }) {
   const { t } = useTranslation();
   const { data } = usePrintGroups(order.id, { enabled: true });
-  const groups = byGroup(files, data);
+  const [edited, setEdited] = useState<ProjectLine | null>(null);
+  const line = order.lines.find(({ id }) => id === lineId);
+  const needed = files.filter(({ left }) => !left);
+  const groups = byGroup(needed, data);
   const grouped = new Set(groups.flatMap((one) => one.files.map(({ file }) => file.id)));
-  const others = files.filter((file) => !grouped.has(file.id));
-  const products = new Set(order.lines.map((line) => line.product_id));
+  const others = [...needed.filter((file) => !grouped.has(file.id)), ...files.filter(({ left }) => left)];
   return (
     <>
       {groups.map(({ line, group, files: models }) => (
@@ -177,9 +204,12 @@ export function OrderFiles({ order, files }: { order: Order; files: DrukArmyOrde
         <div className="space-y-1">
           {groups.length > 0 && <p className="text-sm text-bambu-gray">{t('drukarmyOrder.otherFiles')}</p>}
           <FileList label={t(groups.length > 0 ? 'drukarmyOrder.otherFiles' : 'drukarmyOrder.files')}>
-            {others.map((file) => <OtherRow key={file.id} file={file} productId={products.size === 1 ? [...products][0] : null} />)}
+            {others.map((file) => <OtherRow key={file.id} file={file} onEditLine={line && (() => setEdited(line))} />)}
           </FileList>
         </div>
+      )}
+      {edited && (
+        <LineEditDialog order={order} line={order.lines.find(({ id }) => id === edited.id) ?? edited} onClose={() => setEdited(null)} />
       )}
     </>
   );

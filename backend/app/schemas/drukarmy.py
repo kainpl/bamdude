@@ -522,6 +522,8 @@ class DrukArmyChangesLine(BaseModel):
     count: int
     params: int
     contents: int
+    #: And how many files they are of.
+    files: int
     #: Its person has looked at them all and left the order as it is.
     settled: bool
     #: DrukArmy shows the list to who took the request: the window is theirs.
@@ -617,6 +619,8 @@ class DrukArmyOrder(BaseModel):
     options: list[DrukArmyOption]
     taken_by: str | None
     mine: bool
+    #: The line the take has made; None – it is gone.
+    line_id: int | None = None
     take: DrukArmyOrderTake
     files: list[DrukArmyOrderFile]
     #: ``{"code", …}`` – what the person should know about how the order was made.

@@ -579,6 +579,7 @@ async def test_an_empty_choice_settles(window):
         "count": 0,
         "params": 0,
         "contents": 0,
+        "files": 1,
         "settled": True,
         "can_open": True,
     }

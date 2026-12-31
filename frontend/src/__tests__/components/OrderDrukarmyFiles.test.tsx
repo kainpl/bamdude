@@ -10,13 +10,14 @@ import { OrderDrukarmy } from '../../components/drukarmy/OrderDrukarmy';
 import type { RequestModal } from '../../components/drukarmy/RequestModal';
 import type { AssembleProjectModal } from '../../components/library/AssembleProjectModal';
 import { PrepareProvider } from '../../components/projects/printGroups/PrepareProvider';
+import type { LineEditDialog } from '../../components/projects/LineEditDialog';
 import type { SliceModal } from '../../components/SliceModal';
 import { ORDER } from '../fixtures/drukarmy';
 import { makeLine, makeOrder } from '../fixtures/orderDetail';
 import { groupFile, groupPart, groupPlate, lineGroups, params, printGroup, REAL } from '../fixtures/printGroups';
 import { render } from '../utils';
 
-const windows = vi.hoisted(() => ({ assemble: null as unknown, slice: null as unknown, card: null as unknown }));
+const windows = vi.hoisted(() => ({ assemble: null as unknown, slice: null as unknown, card: null as unknown, line: null as unknown }));
 vi.mock('../../components/library/AssembleProjectModal', () => ({
   AssembleProjectModal: (props: unknown) => {
     windows.assemble = props;
@@ -35,6 +36,12 @@ vi.mock('../../components/drukarmy/RequestModal', () => ({
     return <div role="dialog" aria-label="the card" />;
   },
 }));
+vi.mock('../../components/projects/LineEditDialog', () => ({
+  LineEditDialog: (props: unknown) => {
+    windows.line = props;
+    return <div role="dialog" aria-label="the line’s window" />;
+  },
+}));
 const auth = vi.hoisted(() => ({ refused: new Set<string>() }));
 vi.mock('../../contexts/AuthContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../contexts/AuthContext')>();
@@ -46,7 +53,8 @@ const STATUS: DrukArmyStatus = {
   pairing: null, pairing_expired: false, sync_held: false,
 } as DrukArmyStatus;
 const file = (id: number, name: string, over: Partial<DrukArmyOrderFile> = {}): DrukArmyOrderFile => ({
-  id, name, qty: 1, state: 'ready', error: null, newer: false, updating: false, library_file_id: 70 + id, params: null, ...over,
+  id, name, qty: 1, state: 'ready', error: null, newer: false, updating: false, library_file_id: 70 + id, params: null,
+  parts: null, contents: null, same_as: null, left: false, ...over,
 });
 /** A part made of the request's file `id`. */
 const part = (id: number, name: string, over: Parameters<typeof groupPart>[2] = {}, more: Parameters<typeof groupFile>[1] = {}) =>
@@ -61,13 +69,17 @@ let slicing: boolean;
 beforeEach(() => {
   vi.restoreAllMocks();
   auth.refused.clear();
-  Object.assign(windows, { assemble: null, slice: null, card: null });
+  Object.assign(windows, { assemble: null, slice: null, card: null, line: null });
   slicing = true;
   vi.spyOn(api, 'getUiPreferences').mockImplementation(async () => ({ currency: 'UAH', use_slicer_api: slicing, date_format: 'iso' }) as never);
   vi.spyOn(api, 'drukarmyStatus').mockResolvedValue(STATUS);
 });
-function show(files: DrukArmyOrderFile[], groups: LinePrintGroups | Error, { active = true, mine = true, products = [7] } = {}) {
-  const block = { ...ORDER, mine, files };
+function show(
+  files: DrukArmyOrderFile[],
+  groups: LinePrintGroups | Error,
+  { active = true, mine = true, canEdit = true, line = 10 as number | null } = {},
+) {
+  const block = { ...ORDER, mine, files, line_id: line };
   vi.spyOn(api, 'drukarmyOrder').mockResolvedValue(block);
   vi.spyOn(api, 'drukarmyReadOrder').mockResolvedValue(block);
   const read = vi.spyOn(api, 'getOrderPrintGroups');
@@ -76,8 +88,8 @@ function show(files: DrukArmyOrderFile[], groups: LinePrintGroups | Error, { act
   render(
     <PrepareProvider projectId={12} active={active}>
       <OrderDrukarmy
-        order={makeOrder({ id: 12, status: active ? 'active' : 'completed', lines: products.map((product_id, index) => makeLine({ id: 10 + index, product_id, quantity: 20 })) })}
-        canEdit
+        order={makeOrder({ id: 12, status: active ? 'active' : 'completed', lines: [makeLine({ id: 10, product_id: 7, quantity: 20 })] })}
+        canEdit={canEdit}
         onOrderAction={vi.fn()}
       />
     </PrepareProvider>,
@@ -238,47 +250,108 @@ describe('the files of a request', () => {
 });
 
 describe('what no project is assembled of', () => {
-  const PROJECT = file(4, 'plate.3mf', { params: params({ layer_height: 0.2 }) });
+  const PROJECT = file(4, 'set.3mf', {
+    params: params({ layer_height: 0.2 }),
+    parts: 'parts',
+    contents: [{ name: 'lid', count: 4, by_model: false }, { name: 'case', count: 1, by_model: true }],
+  });
   const PACK = file(5, 'models.zip');
+  const row = async (name: string) => (await screen.findByText((_, node) => node?.tagName === 'P' && !!node.textContent?.startsWith(name))).closest('li')!;
 
-  it('a 3MF: «Slice» and where its yield is said; an archive: a file as before', async () => {
+  it('a 3MF says what it holds and what a model covers, and is sliced; an archive is a file as before', async () => {
     show([CASE, PROJECT, PACK], lineGroups([printGroup([part(1, 'case')])]));
     await group(1);
     const rest = screen.getByRole('list', { name: 'Other files' });
     const [project, pack] = within(rest).getAllByRole('listitem');
-    expect(project).toHaveTextContent('plate.3mf ×1');
+    expect(project).toHaveTextContent('set.3mf ×1');
     expect(project).toHaveTextContent('0.2 mm');
-    expect(project).toHaveTextContent('This is a ready project: what of it goes into one unit is said in the product.');
-    expect(within(project).getByRole('link', { name: 'Open the product' })).toHaveAttribute('href', '/products/7#files');
+    expect(project).toHaveTextContent('lid ×4 · case ×1 (counted by its model)');
     expect(pack).toHaveTextContent('models.zip ×1');
     expect(within(pack).queryByRole('button')).toBeNull();
-    expect(pack).not.toHaveTextContent('ready project');
-    fireEvent.click(await within(project).findByRole('button', { name: 'Slice plate.3mf' }));
+    fireEvent.click(await within(project).findByRole('button', { name: 'Slice set.3mf' }));
     expect((windows.slice as Parameters<typeof SliceModal>[0]).source).toEqual({
-      kind: 'libraryFile', id: 74, filename: 'plate.3mf', assembled: false,
+      kind: 'libraryFile', id: 74, filename: 'set.3mf', assembled: false,
     });
   });
 
-  it.each([
-    ['of several products', [7, 8]],
-    ['of none', []],
-  ])('an order %s: where the yield is said is not guessed', async (_, products) => {
-    show([PROJECT], lineGroups([]), { products });
-    expect(await screen.findByText(/This is a ready project/)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Open the product' })).toBeNull();
+  it('the same set for another printer adds nothing, and says beside what', async () => {
+    show([PROJECT, file(6, 'set mini.3mf', { parts: 'parts', contents: [{ name: 'lid', count: 4, by_model: false }], same_as: 'set.3mf' })], lineGroups([]));
+    const mini = await row('set mini.3mf');
+    expect(mini).toHaveTextContent('the same contents as in "set.3mf" – not added');
+    expect(mini).not.toHaveTextContent('lid ×4');
+    expect(await within(mini).findByRole('button', { name: 'Slice set mini.3mf' })).toBeInTheDocument();
+  });
+
+  it('a 3MF on its way says when its parts come', async () => {
+    show([file(4, 'set.3mf', { state: 'loading', library_file_id: null, parts: 'waits' })], lineGroups([]));
+    expect(await row('set.3mf')).toHaveTextContent('Its parts appear once the file is loaded.');
   });
 
   it.each([
-    ['it is sliced already', () => file(4, 'plate.gcode.3mf')],
+    ['changed', 'The part this file was counted by has been changed by hand, so BamDude left it as it is.'],
+    ['unread', 'The contents were not read. What is sliced of it becomes parts of the product.'],
+  ] as const)('a placeholder that stayed has a link to the line’s window: %s', async (parts, why) => {
+    show([{ ...PROJECT, parts, contents: null }], lineGroups([]));
+    const shown = await row('set.3mf');
+    expect(shown).toHaveTextContent(why);
+    fireEvent.click(within(shown).getByRole('button', { name: 'Correct the kit in the order’s line' }));
+    expect(screen.getByRole('dialog', { name: 'the line’s window' })).toBeInTheDocument();
+    expect(windows.line).toMatchObject({ order: { id: 12 }, line: { id: 10 } });
+    act(() => (windows.line as Parameters<typeof LineEditDialog>[0]).onClose());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    ['who may not edit the order', { canEdit: false }],
+    ['a completed order', { active: false }],
+    ['a line that is gone', { line: null }],
+  ])('%s has the words without the link', async (_, how) => {
+    show([{ ...PROJECT, parts: 'changed' }], lineGroups([]), how);
+    expect(await row('set.3mf')).toHaveTextContent('has been changed by hand');
+    expect(screen.queryByRole('button', { name: /Correct the kit/ })).toBeNull();
+  });
+
+  it('a line that has moved keeps its one part, and nothing is offered', async () => {
+    show([{ ...PROJECT, parts: 'moved' }], lineGroups([]));
+    const shown = await row('set.3mf');
+    expect(shown).toHaveTextContent('Some of the line is issued, assembled or received already, so in this order the file still counts as one part.');
+    expect(shown).toHaveTextContent('lid ×4');
+    expect(screen.queryByRole('button', { name: /Correct the kit/ })).toBeNull();
+  });
+
+  it.each([
+    ['it is sliced already', () => file(4, 'set.gcode.3mf')],
     ['the reader may not see it', () => ({ ...PROJECT, library_file_id: null })],
     ['slicing is switched off', () => { slicing = false; return PROJECT; }],
     ['there is no right to upload', () => { auth.refused.add('library:upload'); return PROJECT; }],
   ])('no «Slice» when %s', async (_, made) => {
     show([made()], lineGroups([]));
-    expect(await screen.findByText(/^plate/)).toBeInTheDocument();
+    expect(await screen.findByText(/^set/)).toBeInTheDocument();
     await waitFor(() => expect(api.getUiPreferences).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.queryByRole('button', { name: /Slice/ })).toBeNull();
+  });
+});
+
+describe('a file the request does without now', () => {
+  const GONE = file(8, 'lid_v1.stl', { left: true, newer: true, params: REAL });
+
+  it('stands last, grey, and nothing more is offered for it', async () => {
+    show([GONE, CASE, file(9, 'old.3mf', { left: true, parts: 'parts', contents: [{ name: 'lid', count: 4, by_model: false }] }), file(5, 'models.zip')],
+      lineGroups([printGroup([part(1, 'case'), part(8, 'lid_v1')])]));
+    expect(rows(await group(1)).map((row) => row.textContent)).toEqual([expect.stringContaining('case.stl')]);
+    const rest = within(screen.getByRole('list', { name: 'Other files' })).getAllByRole('listitem');
+    expect(rest.map((row) => row.querySelector('p')?.textContent)).toEqual(['models.zip ×1', 'lid_v1.stl', 'old.3mf']);
+    for (const gone of rest.slice(1)) {
+      expect(gone).toHaveTextContent('Removed at PrintArmy – this order does not need it');
+      expect(gone.querySelector('p')).toHaveClass('text-bambu-gray');
+      expect(gone).not.toHaveTextContent(/another version|3 walls|lid ×4/);
+      expect(within(gone).queryByRole('button')).toBeNull();
+    }
+    // It is a copy of the reader's own, and stays in the library.
+    expect(within(rest[1]).getByRole('link', { name: 'lid_v1.stl' })).toHaveAttribute('href', '/files?selected=78');
+    // What the order does not need is not waited for.
+    expect(screen.getByRole('status')).toHaveTextContent('Files: 2 of 2 loaded');
   });
 });
 

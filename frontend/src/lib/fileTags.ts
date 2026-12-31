@@ -36,6 +36,8 @@ export const TAG_STYLES: Record<string, TagStyle> = {
   swap: { label: 'SWAP', bg: 'bg-amber-500/90', text: 'text-white' },
   sliced: { label: 'SLICED', bg: 'bg-cyan-700/80', text: 'text-white' },
   makerworld: { label: 'MW', bg: 'bg-orange-500/90', text: 'text-white' },
+  // Not of what the file is: PrintArmy has withdrawn it, and this copy stays (`drukarmy_files.retag`).
+  drukarmy_withdrawn: { label: 'NOT CURRENT', bg: 'bg-red-700/80', text: 'text-white' },
 };
 
 // Unknown tags fall back to a neutral gray pill — keeps forward-compat
@@ -58,6 +60,8 @@ export function getTagStyle(tag: string): TagStyle | null {
 // reordering is a one-file frontend change instead of a backend +
 // migration cycle.
 const TAG_DISPLAY_ORDER: readonly string[] = [
+  // A warning goes before anything the file says of itself
+  'drukarmy_withdrawn',
   // Provenance — leftmost
   'makerworld',
   // Modifiers — multi-plate first (further left), swap closer to the chip cluster

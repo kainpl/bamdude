@@ -3,6 +3,7 @@ import {
   ArrowRightLeft,
   Boxes,
   CircleDot,
+  FileDiff,
   Flag,
   History,
   Image,
@@ -74,4 +75,5 @@ export const JOURNAL_ICONS: Record<(typeof ORDER_JOURNAL_KINDS)[number], LucideI
   version_migrated: History,
   product_merged: Merge,
   drukarmy_opened_up: Ungroup,
+  drukarmy_files_changed: FileDiff,
 };

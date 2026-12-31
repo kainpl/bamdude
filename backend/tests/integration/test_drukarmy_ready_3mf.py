@@ -289,6 +289,9 @@ async def test_what_was_not_taken_apart_says_why(orders):
     await orders.opens()
     held = [(LID, 4, False), (BODY, 1, False)]
     assert await orders.says(out) == ("changed", held, None)
+    # Its line is where a person sets it right.
+    block = orders.said(await orders.client.get(f"{API}/orders/{out['project_id']}"))
+    assert block["line_id"] == (await orders.line(out)).id
 
 
 async def test_a_line_with_issued_units_says_so(orders):

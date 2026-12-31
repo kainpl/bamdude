@@ -443,6 +443,14 @@ export function invalidateMadeFiles(qc: QueryClient): void {
   invalidateOrderViews(qc);
 }
 
+/** PrintArmy's files came, were replaced, or became others: the order, its product and the library show them. */
+export function invalidateDrukarmyFiles(qc: QueryClient): void {
+  invalidateOrderViews(qc);
+  invalidateProductCatalog(qc);
+  invalidateProductFiles(qc);
+  for (const key of ['library-files', 'library-file', 'library-version']) void qc.invalidateQueries({ queryKey: [key] });
+}
+
 /**
  * After a product's variants changed (WS-13 E1 CL4): the product and the catalog's
  * figures, and — because a new group writes a choice into every order line and
