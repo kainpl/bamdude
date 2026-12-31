@@ -91,7 +91,7 @@ from backend.app.services import (
 from backend.app.services.drukarmy_catalog import Followed
 from backend.app.services.drukarmy_connection import _refusal, ask
 from backend.app.services.drukarmy_files import CopyState, Job, file_runtime
-from backend.app.services.drukarmy_lists import KINDS, Change, changes, said_now, version_key
+from backend.app.services.drukarmy_lists import KINDS, Change, Was, changes, holds_other, said_now, version_key
 from backend.app.services.drukarmy_reading import (
     Report,
     SpecFile,
@@ -107,6 +107,7 @@ from backend.app.services.drukarmy_reading import (
     take_facts,
     variant_name,
 )
+from backend.app.services.library_file_preparation import Held
 from backend.app.services.library_folder_access import FolderActor
 from backend.app.services.product_gate import ProductBusy
 
@@ -1223,13 +1224,34 @@ async def follow_list(
 
 
 async def look_again(db: AsyncSession, file_id: int) -> None:
-    """Another version of a ready 3MF is here, and what it holds is known: the orders made of its parts are compared
-    with it at the next round, not the next day. Commits."""
+    """Another version of a ready 3MF is here, and what it holds is known: the orders made of its parts say at once how
+    it differs, for whoever loaded it is about to slice it. DrukArmy is asked, and its person told, at the next round,
+    not the next day. Commits."""
     async with making():
         await db.commit()
         made_of_it = [listing.take_id for listing in await listings(db) if file_id in listing.versions]
-        await db.execute(update(DrukArmyTake).where(DrukArmyTake.id.in_(made_of_it)).values(files_checked_at=None))
+        of_these = select(DrukArmyTake).where(DrukArmyTake.id.in_(made_of_it)).order_by(DrukArmyTake.id)
+        for row in (await db.scalars(of_these.execution_options(populate_existing=True))).all():
+            row.files_checked_at = None
+            await _say_contents(db, row, file_id)
         await db.commit()
+
+
+async def _say_contents(db: AsyncSession, row: DrukArmyTake, file_id: int) -> None:
+    """Put what a 3MF holds now in place of what was said of it; the rest of the list is as DrukArmy last had it."""
+    kept = row.file_changes or {}
+    now = [entry for entry in kept.get("now", ()) if entry[1:] != ["contents", file_id]]
+    if any(number == file_id and kind in ("added", "removed") for _, kind, number in now):
+        return  # nothing is made of it in this order
+    da_product_id = await code_id(db, row)
+    if da_product_id is None or (sides := await _sides(db, row, da_product_id)) is None:
+        return
+    before, holds = sides
+    for was in before:
+        if was.file_id == file_id and (found := holds_other(was, holds.get(file_id))):
+            now.append([found.id, found.kind, found.file_id])
+    if kept or now:
+        row.file_changes = {"told": [], "settled": [], **kept, "now": now}
 
 
 async def code_id(db: AsyncSession, row: DrukArmyTake | None) -> int | None:
@@ -1263,12 +1285,20 @@ async def _compare(
 async def differences(
     db: AsyncSession, row: DrukArmyTake, da_product_id: int, listed: Sequence[SpecFile]
 ) -> list[Change]:
-    """How DrukArmy's list differs from the one an order is made of. Of an order that is of another product by now
-    nothing is said."""
+    """How DrukArmy's list differs from the one an order is made of."""
+    sides = await _sides(db, row, da_product_id)
+    return changes(sides[0], listed, sides[1]) if sides else []
+
+
+async def _sides(
+    db: AsyncSession, row: DrukArmyTake, da_product_id: int
+) -> tuple[list[Was], dict[int, tuple[Held, ...] | None]] | None:
+    """The files as an order has them, and what the ready 3MFs its person has now hold. None – the order is of another
+    product by now, and nothing is said of it."""
     known = await drukarmy_catalog.known(db, da_product_id)
     ordered = await db.scalar(select(ProjectLine.product_id).where(ProjectLine.id == row.line_id))
     if known is None or known.product_id != ordered:
-        return []
+        return None
     versions = {int(number): said["at"] for number, said in (row.contents or {}).items() if said["is"] == "parts"}
     copies = await drukarmy_files.copies(db, row.user_id, list(versions))
     holds = {
@@ -1276,7 +1306,7 @@ async def differences(
         for number, copy in copies.items()
         if copy.updated_at is not None and number in known.rows
     }
-    return changes(known.was(row.files, versions), listed, holds)
+    return known.was(row.files, versions), holds
 
 
 def _remember(

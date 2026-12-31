@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import select, update
 
 import backend.app
+from backend.app.models.drukarmy import DrukArmyProductFile
 from backend.app.models.library import LibraryFile, LibraryFileTag, LibraryTag
 from backend.app.models.notification_template import NotificationTemplate
 from backend.app.models.product import ProductPart
@@ -21,7 +22,7 @@ from backend.app.models.project import Project
 from backend.app.models.project_line import ProjectLine
 from backend.app.models.settings import Settings
 from backend.app.models.user_notification import UserNotification
-from backend.app.services import drukarmy_news, drukarmy_sync, drukarmy_unpack
+from backend.app.services import drukarmy_news, drukarmy_sync, drukarmy_takes, drukarmy_unpack
 from backend.app.services.drukarmy_restore import HELD
 from backend.app.services.notification_service import notification_service
 from backend.tests.integration.test_drukarmy_calls import takes  # noqa: F401
@@ -260,9 +261,40 @@ async def test_a_new_version_of_a_3mf_says_what_is_new_in_it(lists):
     assert await lists.says(out) is None  # what is in it is not known before it is here
     lists.heard()
     await lists.renewed(out)
-    assert await lists.says(out) is None
+    assert await lists.says(out) == {"contents": 1} and lists.heard() == []  # whoever loaded it looks at the order now
     await lists.day(0.03)  # the next round, not the next day
     assert await lists.says(out) == {"contents": 1} and lists.heard() == [{"contents": 1}]
+    lists.lists(lists.ready(["вісь", "вісь", "ручка"], stl_file_updated_at="2026-12-26T10:00:00Z"))
+    await lists.renewed(out)
+    assert await lists.says(out) is None  # the same as the order's again
+
+
+async def test_a_new_version_says_it_beside_the_rest_and_in_every_order_of_it(lists):
+    first = await lists.of(lists.ready(["вісь", "вісь", "ручка"]), lists.hook())
+    await drukarmy_unpack.runtime.pass_once()
+    other = await lists.of(lists.ready(["вісь", "вісь", "ручка"]), request=REQUEST + 1)
+    newer = lists.ready(["вісь", "ручка"], stl_file_updated_at=NEW)
+    lists.lists(newer)
+    await lists.day()
+    assert await lists.says(first) == {"removed": 1} and lists.heard() == [{"removed": 1}]
+    await lists.renewed(first)
+    assert await lists.says(first) == {"removed": 1, "contents": 1}
+    assert await lists.says(other) == {"contents": 1}
+    await lists.day(0.03)
+    assert await lists.says(first) == {"removed": 1, "contents": 1}
+
+
+async def test_a_new_version_says_nothing_of_a_3mf_that_left_the_list(lists):
+    out = await lists.of(lists.ready(["вісь", "вісь", "ручка"]), lists.hook())
+    await drukarmy_unpack.runtime.pass_once()
+    lists.lists(lists.ready(["вісь", "ручка"], stl_file_updated_at=NEW), lists.hook())
+    await lists.renewed(out)
+    lists.lists(lists.hook())
+    await lists.day()
+    assert await lists.says(out) == {"removed": 1}
+    (gone,) = await lists.all(DrukArmyProductFile, DrukArmyProductFile.da_name == SET)
+    await drukarmy_takes.look_again(lists.db, gone.id)  # a version that was on its way comes only now
+    assert await lists.says(out) == {"removed": 1}
 
 
 async def test_an_order_whose_line_is_gone_has_nothing_to_change(lists):

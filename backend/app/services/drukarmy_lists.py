@@ -167,14 +167,22 @@ def changes(
             found.append(
                 _change("params", key, was, was.params, file.params, said=(_how(was.params), _how(file.params)))
             )
-        holds = contents.get(was.file_id)
-        if was.contents and holds and _copies(was.contents) != _copies(holds):
-            sides = [[held.name, held.copies] for held in was.contents], [[held.name, held.copies] for held in holds]
-            found.append(_change("contents", key, was, *sides, said=(_copies(was.contents), _copies(holds))))
+        if other := holds_other(was, contents.get(was.file_id), key):
+            found.append(other)
     for key in count.keys() - known:
         found.append(_change("added", key, None, None, count[key]))
     place = {(file.created_at, file.da_name): at for at, file in reversed(list(enumerate(listed)))}
     return sorted(found, key=lambda one: (KINDS.index(one.kind), place.get(one.made_as, -1), one.name))
+
+
+def holds_other(was: Was, holds: Sequence[Held] | None, made_as: MadeAs | None = None) -> Change | None:
+    """What stands in a ready 3MF now, when an order is made of something else. ``made_as`` – what the list of now
+    knows the file by, when there is one to ask."""
+    if not was.contents or not holds or _copies(was.contents) == _copies(holds):
+        return None
+    sides = [[held.name, held.copies] for held in was.contents], [[held.name, held.copies] for held in holds]
+    key = made_as or (was.created_at, was.da_name)
+    return _change("contents", key, was, *sides, said=(_copies(was.contents), _copies(holds)))
 
 
 def digest(found: Iterable[Change]) -> str:
