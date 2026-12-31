@@ -337,7 +337,11 @@ function SourceCell({
       {list.map((s) => (
         <span key={s.plate_id} className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-bambu-gray">
           {s.printer_model && <span className={MODEL_CHIP}>{s.printer_model}</span>}
-          <span>{t('orders.lineConfig.source.plate', { n: s.plate_index, yield: s.yield })}</span>
+          <span>
+            {s.plate_index === 0
+              ? t('orders.lineConfig.source.wholeFile', { yield: s.yield })
+              : t('orders.lineConfig.source.plate', { n: s.plate_index, yield: s.yield })}
+          </span>
         </span>
       ))}
     </span>

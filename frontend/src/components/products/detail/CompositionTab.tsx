@@ -77,7 +77,9 @@ function SourcesCell({ state, partId }: { state: SourcesState; partId: number })
           ) : (
             source.printer_model && <ModelChip model={source.printer_model} />
           )}
-          {t('products.detail.composition.plate', { index: source.plate_index, yield: source.yield })}
+          {source.plate_index === 0
+            ? t('products.detail.composition.wholeFile', { yield: source.yield })
+            : t('products.detail.composition.plate', { index: source.plate_index, yield: source.yield })}
           {files.length > 1 && ` · ${t('products.detail.composition.files', { count: files.length })}`}
           {source.hidden && <span className="sr-only">{t('products.detail.composition.hiddenSource')}</span>}
         </span>

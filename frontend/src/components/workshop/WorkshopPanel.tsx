@@ -36,7 +36,8 @@ export function WorkshopPanel({
   return (
     <Card className={`overflow-hidden ${className}`} {...rest}>
       {(title !== undefined || actions !== undefined) && (
-        <div className="flex items-center justify-between gap-3 border-b border-bambu-dark-tertiary px-4 py-3">
+        // On a phone the buttons go under a heading they do not fit beside: they do not shrink, and it would.
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-bambu-dark-tertiary px-4 py-3 sm:flex-nowrap">
           {title !== undefined && <Heading className="min-w-0 text-base font-semibold text-white">{title}</Heading>}
           {actions !== undefined && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </div>

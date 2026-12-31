@@ -313,6 +313,13 @@ describe('CompositionTab', () => {
       expect(cells[1]).toHaveTextContent(/^P1Spl\. 1 · ×1/);
     });
 
+    it('plate 0 is the whole file, here as everywhere', async () => {
+      const whole = { ...sources.parts[0].sources[0], plate_index: 0, yield: 6 };
+      vi.spyOn(api, 'getProductSources').mockResolvedValue({ parts: [{ ...sources.parts[0], sources: [whole] }] });
+      render(<Host />);
+      expect(await within(row(1)).findByTestId('part-source')).toHaveTextContent(/^X1Cwhole file · ×6$/);
+    });
+
     it('a source not sliced says so by `sliced`, not by a missing model', async () => {
       render(<Host />);
       const [source] = await within(row(2)).findAllByTestId('part-source');

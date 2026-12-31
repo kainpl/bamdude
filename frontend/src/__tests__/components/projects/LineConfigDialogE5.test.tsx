@@ -185,6 +185,14 @@ describe('«Edit line» · the line’s configuration (WS-13 E5 F)', () => {
     expect(flask.getAllByText('pl. 2 × 6')).toHaveLength(1);
   });
 
+  it('says of plate 0 that it is the whole file', async () => {
+    vi.spyOn(api, 'getProductSources').mockResolvedValue({
+      parts: [{ part_id: 5, sources: [src(0, 'X1C', 6, true)], has_sliced_source: true, yield_min: 6, yield_max: 6, hidden_sources: 0 }],
+    } as never);
+    await openWithKit();
+    expect(await within(await screen.findByTestId('config-part-5')).findByText('whole file × 6')).toBeInTheDocument();
+  });
+
   it('shows only sliced sources: a part with an unsliced file alone has no plate (review I2)', async () => {
     // An unsliced 3MF is a source the plan cannot print from, whatever model it names.
     const unsliced = (n: number, model: string, y: number) => ({ ...src(n, model, y), plate_id: 100 + n, sliced: false });

@@ -10522,6 +10522,7 @@ export default {
       source: {
         purchase: 'закупівля',
         plate: 'пл. {{n}} × {{yield}}',
+        wholeFile: 'файл цілком × {{yield}}',
         none: 'немає плити',
         failed: 'Не вдалося прочитати джерела',
       },
@@ -12110,6 +12111,7 @@ export default {
         always: 'завжди',
         times: '× {{count}}',
         plate: 'пл. {{index}} · ×{{yield}}',
+        wholeFile: 'файл цілком · ×{{yield}}',
         unsliced: 'не нарізано',
         hiddenSource: 'у файлі без доступу',
         files_one: '{{count}} файл',

@@ -10319,6 +10319,7 @@ export default {
       source: {
         purchase: 'purchase',
         plate: 'pl. {{n}} × {{yield}}',
+        wholeFile: 'whole file × {{yield}}',
         none: 'no plate',
         failed: 'Could not read the sources',
       },
@@ -11801,6 +11802,7 @@ export default {
         always: 'always',
         times: '× {{count}}',
         plate: 'pl. {{index}} · ×{{yield}}',
+        wholeFile: 'whole file · ×{{yield}}',
         unsliced: 'not sliced',
         hiddenSource: 'in a file you cannot see',
         files_one: '{{count}} file',
