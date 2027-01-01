@@ -1,5 +1,7 @@
 # Invariants: The Workshop: orders, products, stock
 
+A Nova Poshta estimate must check both ends and every place. Missing limits or an unavailable price leave the quote unverified. Never infer a free delivery or create a waybill from a quote.
+
 Each shipper uses a personal Nova Poshta directory. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
 Packing belongs to the individual dispatch note. Store an optional snapshot of the groups in the issue transaction, with positive millimetres and integer grams per place. When the operator enters units per place, all groups must specify them and the total must equal the units actually issued. A personal box preset includes size and empty weight only. Changing a preset cannot alter a dispatch or create a waybill. Ordinary unboxed issues use the existing contract.
 

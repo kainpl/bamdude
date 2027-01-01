@@ -14200,7 +14200,27 @@ export interface NpEntry { ref: string; name: string; city?: string | null }
 export interface NpStatus { configured: boolean; origins: NpOrigin[] }
 export type NpDirectory = 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
 
+export interface NpRoute {
+  origin: string;
+  city: string;
+  branch: string;
+  units: number;
+  packing: { groups: BoxGroup[] };
+}
+export interface NpEstimate {
+  places: number;
+  gross_g: number;
+  volume_g: number;
+  declared_uah: number;
+  payer: 'Sender' | 'Recipient';
+  cost_uah: string | null;
+  issues: string[];
+}
+
 export const api = {
+  npQuote: (route: NpRoute) => request<NpEstimate>('/nova-poshta/quote', {
+    method: 'POST', body: JSON.stringify(route),
+  }),
   npOrigins: () => request<NpStatus>('/nova-poshta/origins'),
   setNpKey: (key: string) => request<{ configured: boolean }>('/nova-poshta/key', {
     method: 'PUT', body: JSON.stringify({ key }),

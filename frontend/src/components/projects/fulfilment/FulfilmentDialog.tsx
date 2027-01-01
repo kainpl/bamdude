@@ -11,6 +11,7 @@ import { invalidateOrderViews } from '../../../utils/queryInvalidation';
 import { canTakeStock, canWriteOff } from '../../../utils/workshopRights';
 import { Button } from '../../Button';
 import { PackingEditor } from './PackingEditor';
+import { NpPreview } from './NpPreview';
 import { validPacking } from './packing';
 import type { BoxGroup } from '../../../api/client';
 import { PrintedOver } from '../../drukarmy/PrintedOver';
@@ -601,6 +602,7 @@ function FulfilmentForm({
                 <p className="text-xs text-bambu-gray">{t('orders.fulfil.recipientHint')}</p>
               )}
               <PackingEditor boxes={boxes} onChange={setBoxes} units={totals.issue} disabled={pending} />
+              {!!boxes.length && <NpPreview boxes={boxes} units={totals.issue} />}
             </section>
           )}
 
