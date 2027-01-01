@@ -103,7 +103,7 @@ from backend.app.services.cloud_link.schemas import (
     frame_timestamp,
     new_frame_id,
 )
-from backend.app.services.cloud_link.store import get_publish_set
+from backend.app.services.cloud_link.store import get_visible_set
 
 logger = logging.getLogger(__name__)
 
@@ -705,6 +705,11 @@ class Uplink:
             self._manager = printer_manager
         return self._manager
 
+    @property
+    def manager(self) -> Any:
+        """The printers' connections, for the list of what has answered under its serial."""
+        return self._printer_manager()
+
     # ----------------------------------------------------------- the snapshot
 
     async def build_snapshot_chunks(self, session: AsyncSession) -> list[SnapshotChunk]:
@@ -736,7 +741,7 @@ class Uplink:
         ``reset_transient`` before this — and whatever the running count is for
         a portal-requested resync mid-connection.
         """
-        published = await get_publish_set(session)
+        published = await get_visible_set(session)
 
         printers: list[UplinkPrinter] = []
         available: set[int] = set()
