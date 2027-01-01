@@ -116,6 +116,103 @@ async def test_the_dialog_reads_the_orders_state_and_its_recipient(committing_cl
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lost", [True, False])
+async def test_book_partial_dispatch_once(committing_client, order, monkeypatch, lost):
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+
+    from backend.app.models.stock_issue import NpBooking
+    from backend.app.services import nova_poshta as np, np_booking
+
+    packing = {
+        "groups": [
+            {
+                "name": "Small parcel",
+                "length_mm": 210,
+                "width_mm": 145,
+                "height_mm": 85,
+                "gross_g": 8000,
+                "count": 2,
+                "units": 2,
+            }
+        ]
+    }
+    create = {
+        "operation": str(uuid4()),
+        "route": {"origin": "office", "units": 4, "city": str(uuid4()), "branch": str(uuid4()), "packing": packing},
+        "recipient": str(uuid4()),
+        "contact": str(uuid4()),
+        "expected_uah": 90,
+        "description": "Synthetic parcel",
+    }
+    body = {
+        "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],
+        "packing": packing,
+        "create_waybill": create,
+    }
+    calls = []
+
+    async def prepare(db, issue, actor, command):
+        if command.expected_uah != 92:
+            raise HTTPException(409, "price changed")
+        row = NpBooking(
+            issue_id=issue.id,
+            owner=actor.account_identity,
+            operation=str(command.operation),
+            places=2,
+            request_data={"props": {}},
+        )
+        db.add(row)
+        await db.flush()
+        return row, None
+
+    async def save(key, model, method, props):
+        calls.append(method)
+        if lost:
+            raise np.Unavailable
+        return [{"IntDocNumber": "20450000000001", "Ref": str(uuid4())}]
+
+    monkeypatch.setattr(np_booking, "prepare", prepare)
+    monkeypatch.setattr(np, "call", save)
+    assert (await committing_client.post(_url(order), json=body)).status_code == 422
+    body["seen"] = {"issue_id": 0, "write_off_id": 0}
+    assert (await committing_client.post(_url(order), json=body)).status_code == 409
+    create["expected_uah"] = 92
+    response = await committing_client.post(_url(order), json=body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["issue_units"] == 4
+    assert result["booking"]["needs_check"] is lost
+    url = "/api/v1/nova-poshta/operations/" + create["operation"]
+    assert (await committing_client.get(url)).json() == result["booking"]
+    assert (await committing_client.post(_url(order), json=body)).status_code == 409
+    assert calls == ["save"]
+
+
+@pytest.mark.asyncio
+async def test_packing_is_part_of_the_batch(committing_client, db_session, order):
+    size = {"name": "Small parcel", "length_mm": 210, "width_mm": 145, "height_mm": 85, "tare_g": 50}
+    group = {**size, "gross_g": 8000, "count": 2, "units": 3, "remember": True}
+    body = {
+        "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],
+        "packing": {"groups": [group]},
+    }
+    assert (await committing_client.post(_url(order), json=body)).status_code == 422
+    group["units"] = 2
+    response = await committing_client.post(_url(order), json=body)
+    assert response.status_code == 200, response.text
+    issue = await db_session.get(StockIssue, response.json()["issue_id"])
+    assert issue.units == 4
+    assert issue.packing["groups"][0]["gross_g"] == 8000
+    note = await committing_client.get(f"/api/v1/stock-issues/{issue.id}")
+    assert note.json()["packing"]["groups"][0]["units"] == 2
+    presets = (await committing_client.get("/api/v1/stock-issues/packing/boxes")).json()
+    assert size in presets
+    assert any(box["height_mm"] == 285 for box in presets)
+
+
+@pytest.mark.asyncio
 async def test_a_batch_is_performed_and_answers_its_issue(committing_client, db_session, order):
     body = {
         "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],

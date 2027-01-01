@@ -530,6 +530,45 @@ async def print_loss_metrics(db, emit, now):
                 )
 
 
+async def parcel_metrics(db, emit, now):
+    """Read confirmed carrier bookings by dispatch date without loading any personal fields."""
+    from backend.app.models.stock_issue import NpBooking, StockIssue
+
+    fields = []
+    for days in WINDOW_DAYS.values():
+        inside = StockIssue.created_at >= now - timedelta(days=days)
+        cost = case((inside, NpBooking.sender_kopecks))
+        fields.extend((func.count(case((inside, 1))), func.count(cost), func.sum(cost)))
+    values = (
+        await db.execute(
+            select(*fields)
+            .select_from(NpBooking)
+            .join(StockIssue, StockIssue.id == NpBooking.issue_id)
+            .where(
+                StockIssue.created_at >= now - timedelta(days=max(WINDOW_DAYS.values())),
+                StockIssue.created_at <= now,
+                NpBooking.waybill.is_not(None),
+                NpBooking.waybill == StockIssue.waybill,
+            )
+        )
+    ).one()
+    for index, window in enumerate(WINDOW_DAYS):
+        count, known, total = values[3 * index : 3 * index + 3]
+        emit("shipping_window_dispatches", "Verified Nova Poshta dispatches by dispatch date", count, window=window)
+        emit(
+            "shipping_window_unknown_expense",
+            "Dispatches missing a confirmed sender expense",
+            count - known,
+            window=window,
+        )
+        emit(
+            "shipping_window_sender_expense_uah",
+            "Known sender expense in UAH for the dispatch window",
+            float("nan") if count and not known else (total or 0) / 100,
+            window=window,
+        )
+
+
 async def collect_production_metrics(db, emit, manager, *, now=None):
     """Use the caller's read session and existing readers; never flush or commit."""
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
@@ -540,6 +579,7 @@ async def collect_production_metrics(db, emit, manager, *, now=None):
         await print_loss_metrics(db, emit, now)
         await queue_metrics(db, emit, manager, now)
         await order_metrics_snapshot(db, emit)
+        await parcel_metrics(db, emit, now)
     emit(
         "production_snapshot_timestamp_seconds",
         "UTC collection time for production accounting snapshots; individual telemetry has its own age",

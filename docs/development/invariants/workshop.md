@@ -1,5 +1,25 @@
 # Invariants: The Workshop: orders, products, stock
 
+Shipping metrics count verified dispatches once by issue date. Only a recorded sender amount contributes. Never join labels, boxes or history, expose identifiers, query the carrier, or add delivery to production cost.
+
+Only an operator's confirmed amount belongs in shipping expense. A quote, payment party or delivery status alone proves no charge. A missing amount stays unknown. Refresh manually or from an admitted sync pass, with owner permissions, a 30-minute interval and the restore hold. A carrier tariff alone is not a payment.
+Only an operator's confirmed amount belongs in shipping expense. A quote, payment party or delivery status alone proves no charge. A missing amount stays unknown. Refresh manually or from an admitted sync pass, with owner permissions, a 30-minute interval and the restore hold. A carrier tariff alone is not a payment.
+
+The Windows queue protocol uses one win: installation/slot per adopted destination and fixed paper. Reject changed queue identity and capabilities. A missing result after a claim is uncertain and must never requeue a parcel automatically. A driver receipt means submission only.
+
+Print preferences are personal and ordered. The first profile is the default. Rendering is explicit and reads current server-generated copies only. The original carrier master must never enter the in-process renderer.
+
+Only the booking owner may fetch private Nova Poshta markings. Place zero holds the unmodified master. Individual pages follow the carrier's sequence and must be complete, distinct and square. No shipment creation or retries on download.
+
+A carrier booking commits with the issue and optional report before the sole external save. A missing waybill holds the report, including on a full refresh. Reconcile by operation and issue instead of creating a second issue.
+
+Reserve a single carrier request per issue before saving a waybill. A lost response leaves the operation for manual reconciliation with a matching account document and operation ID. Never replay save. BAMDUDE_NP_CREATE=1 enables creation only for explicitly configured operators. Corrections and cancellation stay with the carrier pending contract validation.
+
+A Nova Poshta estimate must check both ends and every place. Missing limits or an unavailable price leave the quote unverified. Never infer a free delivery or create a waybill from a quote.
+
+Each shipper uses a personal Nova Poshta directory. Only an explicit connection check may query the sender list for validation. Return a status and count without sender details, carrier errors or credentials. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
+Packing belongs to the individual dispatch note. Store an optional snapshot of the groups in the issue transaction, with positive millimetres and integer grams per place. When the operator enters units per place, all groups must specify them and the total must equal the units actually issued. A personal box preset includes size and empty weight only. Changing a preset cannot alter a dispatch or create a waybill. Ordinary unboxed issues use the existing contract.
+
 Full text of the rules that [`CLAUDE.md`](../../../CLAUDE.md) keeps in short form, with the reasons and the history behind them. `Vault:` pointers name notes in the maintainer's private knowledge base; everything a contributor needs is here.
 
 ## The Workshop's rights are four domains and one filing right, asked in one place (WS-13 E13 §O, m194)
@@ -177,6 +197,10 @@ A dispatch note with units of a take is a parcel, and DrukArmy hears of it as a 
 **A parcel reported on the site** has a row without a note and asks for one: the window issues exactly its units (`report_there`) and nothing is sent, or a note of as many units is named as its own. One that was there when the order was made is in `correction` already, and `counted` names it.
 
 **The archive.** DrukArmy cancels a take that goes to the archive while something is left of it, so `drukarmy_shipping.closing` moves it only when the order is completed or cancelled, the take is over **by the numbers** (`fulfilled` is also a take with units still to print) and every report has gone or was given up; the archive goes in one write with «taken». Once per closing: a take somebody took out of the archive stays out, and an order closed before this existed is not touched. When less was shipped than taken, the block asks, and the press writes «taken» = shipped with the archive, which leaves the take fulfilled and not cancelled. **Restoring** brings a take back with what was shipped, so BamDude sets the order's number right after; cut off between the two, the ordinary question about two numbers is left. Refusing and restoring are for who took it alone. Closing it needs `orders:update`; the parcels, their photos and the address need `stock:move` beside it, as issuing does. All of it goes out with the connection of who took it.
+
+**A parcel sticker** uses the note's recipient and the original quantity, even after rating. The shipper explicitly asks for a PDF. Read the take through its owner's connection to check the report and waybill and get the product code and report time. Respect the restore hold. The sticker never advances the report. All places get the same batch sticker. A carrier's per-place marking is a separate document.
+
+Saved PDFs have the note's lifetime and require a signed-in shipper even for a reprint. They stay in the database with the note, outside the more widely readable order attachments. Each waybill change invalidates the current version in the transaction changing the note. Historic copies remain available for explicit download only.
 
 **The photos** (`services/drukarmy_photos.py`, `DATA_DIR/drukarmy-photos`) are the order's from the moment they are added and a report's once it is written. What is kept is re-encoded, upright, at most 2000 px, with nothing but its colour profile: no place, no camera. One that a report has still to take along is not deleted, by a person or with its order; the files leave after the commit; a full restore closes and drains their writes.
 
