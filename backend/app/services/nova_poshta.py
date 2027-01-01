@@ -1,0 +1,132 @@
+"""UA JSON 2.0. Only configured users may initiate a directory lookup."""
+
+from typing import Any, Literal
+from uuid import UUID
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from backend.app.core.encryption import mfa_decrypt, mfa_encrypt
+
+
+class Origin(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+    sender: UUID
+    contact: UUID
+    phone: str = Field(pattern=r"^380[0-9]{9}$")
+    city: UUID
+    address: UUID
+    kind: Literal["Warehouse", "Doors"]
+    payer: Literal["Sender", "Recipient"]
+    payment: Literal["Cash", "NonCash"]
+    declared_per_unit: int = Field(ge=1, le=1000000, strict=True)
+
+
+class Origins(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # First entry is the default for a new parcel.
+    origins: list[Origin] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def unique_names(self):
+        if len({o.name.casefold() for o in self.origins}) != len(self.origins):
+            raise ValueError("Give each shipping origin a distinct name.")
+        return self
+
+
+class DirectoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    kind: Literal["senders", "contacts", "cities", "branches", "addresses"]
+    parent: UUID | None = None
+    query: str = Field("", max_length=100)
+    page: int = Field(1, ge=1, le=1000)
+
+    def request(self):
+        props = {"Page": str(self.page), "Limit": "50"}
+        if self.query:
+            props["FindByString"] = self.query
+        if self.kind == "senders":
+            return "Counterparty", "getCounterparties", {**props, "CounterpartyProperty": "Sender"}
+        if self.kind == "cities":
+            if len(self.query) < 2:
+                raise ValueError
+            return "Address", "getCities", props
+        if self.parent is None:
+            raise ValueError
+        if self.kind == "branches":
+            return "Address", "getWarehouses", {**props, "CityRef": str(self.parent)}
+        method = "getCounterpartyContactPersons" if self.kind == "contacts" else "getCounterpartyAddresses"
+        return "Counterparty", method, {**props, "Ref": str(self.parent)}
+
+
+class Entry(BaseModel):
+    ref: UUID
+    name: str
+    city: UUID | None = None
+
+
+class Unavailable(Exception):
+    """Never propagate a response body, phone, or credential."""
+
+
+def encrypt(key: str) -> str:
+    encrypted = mfa_encrypt(key)
+    if not encrypted.startswith("fernet:") or encrypted == key:
+        raise Unavailable
+    return encrypted
+
+
+def _key(ciphertext: str | None) -> str:
+    if not ciphertext or not ciphertext.startswith("fernet:"):
+        raise Unavailable
+    try:
+        return mfa_decrypt(ciphertext)
+    except (RuntimeError, ValueError):
+        raise Unavailable from None
+
+
+async def call(ciphertext: str | None, model: str, method: str, props: dict[str, Any]) -> list[dict]:
+    key = _key(ciphertext)
+    if not key:
+        raise Unavailable
+    try:
+        async with httpx.AsyncClient(timeout=12, trust_env=False, follow_redirects=False) as client:
+            response = await client.post(
+                "https://api.novaposhta.ua/v2.0/json/",
+                json={"apiKey": key, "modelName": model, "calledMethod": method, "methodProperties": props},
+            )
+            response.raise_for_status()
+            data = response.json()
+            if (
+                isinstance(data, dict)
+                and data.get("success") is True
+                and not data.get("errors")
+                and isinstance(data.get("data"), list)
+                and all(isinstance(row, dict) for row in data["data"])
+            ):
+                return data["data"]
+    except (httpx.HTTPError, ValueError):
+        pass
+    raise Unavailable
+
+
+async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entry]:
+    rows = await call(ciphertext, *request.request())
+    result = []
+    for row in rows[:50]:
+        try:
+            title = row.get("Description") or row.get("DescriptionUA")
+            if not title:
+                continue
+            if request.kind == "cities":
+                title = ", ".join(
+                    filter(None, [title, row.get("AreaDescription"), row.get("SettlementTypeDescription")])
+                )
+            entry = Entry(ref=row["Ref"], name=title, city=row.get("CityRef") or None)
+            if request.kind == "branches" and entry.city != request.parent:
+                continue
+            result.append(entry)
+        except (KeyError, ValueError, TypeError):
+            continue
+    return result

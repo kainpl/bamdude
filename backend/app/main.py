@@ -75,6 +75,7 @@ from backend.app.api.routes import (
     monitor,
     notification_templates,
     notifications,
+    nova_poshta,
     obico,
     octoeverywhere,
     orca_cloud,
@@ -16249,6 +16250,7 @@ app.include_router(part_images_routes.router, prefix=app_settings.api_prefix)
 app.include_router(part_images_routes.product_router, prefix=app_settings.api_prefix)
 app.include_router(product_categories.router, prefix=app_settings.api_prefix)
 app.include_router(stock.router, prefix=app_settings.api_prefix)
+app.include_router(nova_poshta.router, prefix=app_settings.api_prefix)
 app.include_router(stock_issues.router, prefix=app_settings.api_prefix)
 app.include_router(stock_write_offs.router, prefix=app_settings.api_prefix)
 app.include_router(library.router, prefix=app_settings.api_prefix)

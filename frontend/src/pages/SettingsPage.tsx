@@ -6,6 +6,8 @@ import { api, virtualPrinterApi } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import type { GitBackupStatus, CloudAuthStatus } from '../api/client';
 import { WLEDSettings } from '../components/WLEDSettings';
+import { Origins } from '../components/Origins';
+import { canIssue } from '../utils/workshopRights';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { VirtualPrinterList } from '../components/VirtualPrinterList';
 import { GitBackupSettings } from '../components/GitBackupSettings';
@@ -58,7 +60,7 @@ export function SettingsPage() {
   const address = useLocation();
   const [searchParams] = useSearchParams();
   const { t } = useTranslation();
-  const { authEnabled, isAdmin, hasPermission, loading: authLoading } = useAuth();
+  const { user, authEnabled, isAdmin, hasPermission, loading: authLoading } = useAuth();
   // WLED (N02, upstream #3124): a printers:update tab.
   const canManageWled = !authLoading && hasPermission('printers:update');
 
@@ -266,6 +268,7 @@ export function SettingsPage() {
   return renderShell(
     <SettingsDraftContext.Provider value={{ ...draft, localSettings }}>
       {activeTab === 'general' && <GeneralPage onOpenPage={handleTabChange} />}
+      {activeTab === 'general' && user && hasPermission('orders:read') && canIssue(hasPermission) && <Origins key={user.id} userId={user.id} />}
       {activeTab === 'slicing' && <SlicingPage />}
       {activeTab === 'printing' && <PrintingPage />}
       {activeTab === 'maintenance' && <MaintenanceSettingsPage />}

@@ -1,0 +1,83 @@
+"""Per-user Nova Poshta sender defaults. No shipments are sent by the directory."""
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.auth import RequirePermission
+from backend.app.core.database import get_db
+from backend.app.core.permissions import Permission
+from backend.app.models.user import User
+from backend.app.services import nova_poshta as np
+
+router = APIRouter(prefix="/nova-poshta", tags=["stock"])
+
+
+async def shipper(
+    response: Response,
+    user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.ORDERS_UPDATE, Permission.STOCK_MOVE),
+) -> User:
+    if user is None:
+        raise HTTPException(403, "Sign in to use a personal shipping account.")
+    response.headers["Cache-Control"] = "no-store"
+    return user
+
+
+class Status(np.Origins):
+    configured: bool
+
+
+async def secret(user: User, db: AsyncSession) -> str | None:
+    return await db.scalar(select(User.np_secret).where(User.account_identity == user.account_identity))
+
+
+@router.put("/key")
+async def replace_key(
+    request: Request, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> dict[str, bool]:
+    # Never echo the input in a request validation error.
+    if request.headers.get("content-type", "").partition(";")[0] != "application/json":
+        raise HTTPException(415, "JSON required.")
+    try:
+        data = await request.json()
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Invalid key.") from None
+    key = data.get("key") if isinstance(data, dict) else None
+    if not isinstance(key, str) or not key.isascii() or not key.isalnum() or not 16 <= len(key) <= 256:
+        raise HTTPException(422, "Invalid key.")
+    try:
+        encrypted = np.encrypt(key)
+    except np.Unavailable:
+        raise HTTPException(503, "Encryption unavailable.") from None
+    await db.execute(update(User).where(User.account_identity == user.account_identity).values(np_secret=encrypted))
+    return {"configured": True}
+
+
+@router.delete("/key")
+async def remove_key(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> dict[str, bool]:
+    await db.execute(update(User).where(User.account_identity == user.account_identity).values(np_secret=None))
+    return {"configured": False}
+
+
+@router.get("/origins")
+async def origins(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> Status:
+    saved = await db.scalar(select(User.np_origins).where(User.id == user.id))
+    return Status(configured=bool(await secret(user, db)), origins=saved or [])
+
+
+@router.put("/origins")
+async def save_origins(body: np.Origins, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> Status:
+    await db.execute(update(User).where(User.id == user.id).values(np_origins=body.model_dump(mode="json")["origins"]))
+    return Status(configured=bool(await secret(user, db)), origins=body.origins)
+
+
+@router.post("/directory")
+async def directory(
+    body: np.DirectoryRequest, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> list[np.Entry]:
+    try:
+        return await np.lookup(await secret(user, db), body)
+    except ValueError:
+        raise HTTPException(422, "Select a parent or enter a city name.") from None
+    except np.Unavailable:
+        raise HTTPException(503, "Nova Poshta directory unavailable.") from None

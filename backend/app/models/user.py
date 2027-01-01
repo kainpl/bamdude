@@ -27,6 +27,9 @@ class User(Base):
 
     __tablename__ = "users"
 
+    np_origins: Mapped[list | None] = mapped_column(JSON)
+    np_secret: Mapped[str | None] = mapped_column(String(1024), deferred=True)
+
     id: Mapped[int] = mapped_column(primary_key=True)
     account_identity: Mapped[str] = mapped_column(
         String(36), unique=True, index=True, nullable=False, default=lambda: str(uuid.uuid4())

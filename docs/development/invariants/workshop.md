@@ -1,5 +1,7 @@
 # Invariants: The Workshop: orders, products, stock
 
+Each shipper uses a personal Nova Poshta directory. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
+
 Full text of the rules that [`CLAUDE.md`](../../../CLAUDE.md) keeps in short form, with the reasons and the history behind them. `Vault:` pointers name notes in the maintainer's private knowledge base; everything a contributor needs is here.
 
 ## The Workshop's rights are four domains and one filing right, asked in one place (WS-13 E13 §O, m194)
