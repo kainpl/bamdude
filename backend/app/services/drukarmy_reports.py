@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.database import take_write_lock
 from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmyTake
-from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
+from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_report import DrukArmyReportAnswer, DrukArmyReportChange, DrukArmyReportIn
 from backend.app.services import drukarmy, drukarmy_connection, drukarmy_photos, drukarmy_takes, stock_issues
@@ -128,6 +128,11 @@ async def due(db: AsyncSession) -> set[int]:
         select(DrukArmyTake.da_id, DrukArmyReport)
         .join(DrukArmyReport, DrukArmyReport.take_id == DrukArmyTake.id)
         .where(or_(DrukArmyReport.state == "waiting", DrukArmyReport.id.in_(waybill_to_tell())))
+        .where(
+            ~select(NpBooking.issue_id)
+            .where(NpBooking.issue_id == DrukArmyReport.issue_id, NpBooking.waybill.is_(None))
+            .exists()
+        )
         .execution_options(populate_existing=True)
     )
     now = drukarmy_takes._now()
@@ -346,7 +351,15 @@ async def advance(
     if await _gone(db, user, rows, parcels):
         rows = await of_take(db, facts.take_id)
     await _refresh(db, rows, parcels)
-    going = [row for row in rows if row.state not in FINISHED_REPORTS]
+    # A refresh of the whole take can also reach a report not selected by due().
+    waiting = set(
+        await db.scalars(
+            select(NpBooking.issue_id).where(
+                NpBooking.issue_id.in_([row.issue_id for row in rows if row.issue_id]), NpBooking.waybill.is_(None)
+            )
+        )
+    )
+    going = [row for row in rows if row.state not in FINISHED_REPORTS and row.issue_id not in waiting]
     notes = await _waybills(db, going)
     await db.commit()
     settled = {row.da_id for row in rows if not of_the_site(row)}.union(take.counted or ())
