@@ -88,6 +88,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyFolderChoice,
     DrukArmyFolderSetting,
     DrukArmyKnownProduct,
+    DrukArmyLinkIn,
     DrukArmyOrder,
     DrukArmyOrderIn,
     DrukArmyPairing,
@@ -335,6 +336,27 @@ async def list_unordered(db: AsyncSession = Depends(get_db), user: User = Depend
     """What this person took – here or on DrukArmy's site – and has no order for, with the parcels of such takes
     that are not reported yet."""
     return await drukarmy_parcels.strip(db, user)
+
+
+async def _linker(
+    current_user: User | None = RequirePermission(
+        Permission.DRUKARMY_AUTH, Permission.ORDERS_READ, Permission.ORDERS_UPDATE
+    ),
+) -> User:
+    return _a_person(current_user)
+
+
+@router.get("/takes/link-options")
+async def link_options(db: AsyncSession = Depends(get_db), user: User = Depends(_linker)):
+    return await drukarmy_takes.link_options(db)
+
+
+@router.post("/takes/{take_id}/link", response_model=DrukArmyTakeOut)
+async def link_take(
+    take_id: Number, body: DrukArmyLinkIn, db: AsyncSession = Depends(get_db), user: User = Depends(_linker)
+):
+    await drukarmy_takes.link_existing(db, user, take_id, body)
+    return DrukArmyTakeOut(state="ordered", take_id=take_id, project_id=body.project_id)
 
 
 @router.post("/takes/{take_id}/order", response_model=DrukArmyTakeOut)

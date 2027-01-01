@@ -189,6 +189,8 @@ async def intend(
     In the caller's transaction, the order's row held. A note has one report, and one given up may go after all."""
     if take.da_state in ("application", "rejected"):
         raise _refusal(409, "drukarmy_not_accepted", "PrintArmy has not accepted the test print of this take yet.")
+    if issue and issue.id in await previous_dispatches(db, take):
+        raise _refusal(409, "drukarmy_nothing_to_report", "This dispatch predates linking and was counted already.")
     units = await _units(db, issue.id, product_id) if issue is not None and product_id is not None else 0
     if not units:
         raise _refusal(
@@ -318,6 +320,18 @@ def units_in_note(product_id: int | None):
         .correlate(StockIssue)
         .scalar_subquery()
     )
+
+
+async def previous_dispatches(db: AsyncSession, take: DrukArmyTake) -> set[int]:
+    """A linked order's existing dispatches are already reflected in the site's shipped total."""
+    from backend.app.models.project import ProjectEvent
+
+    events = await db.scalars(
+        select(ProjectEvent.payload).where(
+            ProjectEvent.project_id == take.project_id, ProjectEvent.kind == "drukarmy_linked"
+        )
+    )
+    return {i for event in events if event.get("take_id") == take.da_id for i in event.get("prior_issues", [])}
 
 
 async def _units(db: AsyncSession, issue_id: int, product_id: int) -> int:

@@ -58,6 +58,34 @@ describe('UntakenOrders', () => {
     expect(dialog).toHaveTextContent('W2');
   });
 
+  it('checks old shipments, warns about request files and shows a refusal from the server', async () => {
+    auth.granted.add('orders:read');
+    auth.granted.add('orders:update');
+    serve([TAKE]);
+    const order = { project_id: 12, line_id: 3, product_id: 42, name: 'Assembly', product: 'Case', quantity: 22, issued: 5 };
+    server.use(
+      http.get('/api/v1/drukarmy/takes/link-options', () =>
+        HttpResponse.json([order, { ...order, project_id: 13, line_id: 4, name: 'Older', issued: 4 }]),
+      ),
+      http.post('/api/v1/drukarmy/takes/900/link', () =>
+        HttpResponse.json({ detail: 'The order has changed.' }, { status: 409 }),
+      ),
+    );
+    render(<UntakenOrders connection="a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Link existing order' }));
+    const field = await screen.findByRole('combobox', { name: 'Choose an active order' });
+    await screen.findByRole('option', { name: /Assembly/ });
+    expect(screen.getByRole('button', { name: /Search by order/ })).toBeVisible();
+    fireEvent.change(field, { target: { value: '4' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Reconcile previous shipments');
+    expect(screen.queryByRole('button', { name: 'Confirm link' })).toBeNull();
+    fireEvent.change(field, { target: { value: '3' } });
+    expect(screen.getByText(/Difference of 2 units/)).toBeVisible();
+    expect(screen.getByText(/will not download/)).toHaveTextContent('or notify you of changes');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm link' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The order has changed.');
+  });
+
   it('gives a take back only after it is confirmed, and the strip is read again', async () => {
     serve([TAKE]);
     const refused: string[] = [];

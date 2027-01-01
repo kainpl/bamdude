@@ -63,6 +63,7 @@ from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
     DrukArmyChangesLine,
     DrukArmyHeld,
+    DrukArmyLinkIn,
     DrukArmyOption,
     DrukArmyOrder,
     DrukArmyOrderFile,
@@ -713,6 +714,160 @@ def _refuse_closed_list() -> NoReturn:
 
 
 # --- The order ------------------------------------------------------------------------------------
+
+
+async def link_options(db: AsyncSession) -> list[dict]:
+    """Only whole, active, single-product orders with no other take."""
+    occupied = select(DrukArmyTake.id).where(DrukArmyTake.project_id == Project.id).exists()
+    rows = await db.execute(
+        select(Project.id, Project.name, ProjectLine, Product.name)
+        .join(ProjectLine, ProjectLine.project_id == Project.id)
+        .join(Product, Product.id == ProjectLine.product_id)
+        .where(
+            Project.status == "active",
+            ~occupied,
+            Project.id.in_(select(ProjectLine.project_id).group_by(ProjectLine.project_id).having(func.count() == 1)),
+            ProjectLine.mode == "product",
+            ProjectLine.quantity > ProjectLine.issued,
+        )
+        .order_by(Project.id.desc())
+    )
+    return [
+        {
+            "project_id": pid,
+            "name": name,
+            "product": product,
+            "product_id": line.product_id,
+            "line_id": line.id,
+            "quantity": line.quantity,
+            "issued": line.issued,
+        }
+        for pid, name, line, product in rows
+    ]
+
+
+async def link_existing(db: AsyncSession, user: User, take_id: int, body: DrukArmyLinkIn) -> None:
+    """Keep production, stock and dispatch history. No take, report or quantity write to PrintArmy."""
+    from backend.app.models.stock_issue import StockIssue
+
+    def stale():
+        return HTTPException(409, "Take or order changed. Review both quantities before linking.")
+
+    await db.commit()
+    async with lock_soon(take_id):
+        account = await _account(db, user)
+        row = await of_take(db, take_id)
+        if row and row.project_id is not None:
+            # The first answer may have been lost. Never write another event or reset a later shipment.
+            if (
+                account
+                and row.account_code == account
+                and row.user_id == user.id
+                and row.request_id == body.request_id
+                and row.project_id == body.project_id
+                and row.line_id == body.line_id
+            ):
+                return
+            raise stale()
+        # Membership in the current person's open list matters even when the ID was supplied directly.
+        facts = next(
+            (
+                t
+                for t in await _shown(db, user, request_id=body.request_id, archived=False)
+                if t.take_id == take_id and t.request_id == body.request_id and _is_open(t)
+            ),
+            None,
+        )
+        if not account or not facts or (facts.reserved, facts.shipped) != (body.reserved, body.shipped):
+            raise stale()
+        asked_at = _now()
+        await db.commit()
+        async with making():
+            project = await db.scalar(
+                select(Project)
+                .where(Project.id == body.project_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            lines = list(
+                await db.scalars(
+                    select(ProjectLine)
+                    .where(ProjectLine.project_id == body.project_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if not project or project.status != "active" or len(lines) != 1:
+                raise stale()
+            line = lines[0]
+            if (
+                line.mode != "product"
+                or (line.id, line.product_id, line.quantity, line.issued)
+                != (body.line_id, body.product_id, body.quantity, body.issued)
+                or line.issued >= line.quantity
+                or line.issued != facts.shipped
+            ):
+                raise stale()
+            if await db.scalar(select(DrukArmyTake.id).where(DrukArmyTake.project_id == project.id).limit(1)):
+                raise stale()
+            row = await of_take(db, take_id)
+            if row and (
+                row.project_id is not None
+                or row.user_id != user.id
+                or row.account_code != account
+                or row.request_id != facts.request_id
+                or row.closing
+            ):
+                raise stale()
+            if row and await db.scalar(
+                select(DrukArmyReport.id)
+                .where(DrukArmyReport.take_id == row.id, DrukArmyReport.state.not_in(FINISHED_REPORTS))
+                .limit(1)
+            ):
+                raise stale()
+            linked_product = await drukarmy_catalog.for_link(db, line.product_id, facts.code)
+            if linked_product == "other":
+                raise stale()
+            if not row:
+                row = DrukArmyTake(
+                    da_id=take_id,
+                    asked=facts.reserved,
+                    request_id=facts.request_id,
+                    user_id=user.id,
+                    account_code=account,
+                )
+                db.add(row)
+            row.request_key = facts.request_key
+            row.project_id, row.line_id = project.id, line.id
+            row.da_product_id = linked_product.id if linked_product else None
+            row.da_variant_id = None
+            row.files = None
+            for key, value in {**_ANEW, **_standing(facts, asked_at, row.quality)}.items():
+                setattr(row, key, value)
+            # Both totals already include the same past shipments. Mismatches must go through decide(ASK).
+            row.correction = 0
+            row.agreed = facts.reserved if facts.reserved == line.quantity else None
+            row.counted = sorted(facts.reports)
+            old_notes = list(await db.scalars(select(StockIssue.id).where(StockIssue.project_id == project.id)))
+            await order_journal.record(
+                db,
+                project.id,
+                "drukarmy_linked",
+                {
+                    "take_id": take_id,
+                    "request_id": facts.request_id,
+                    "quantity": line.quantity,
+                    "reserved": facts.reserved,
+                    "issued": line.issued,
+                    "prior_issues": old_notes,
+                },
+                actor=user,
+            )
+            try:
+                await db.commit()
+            except IntegrityError:
+                await db.rollback()
+                raise stale() from None
 
 
 async def order(
