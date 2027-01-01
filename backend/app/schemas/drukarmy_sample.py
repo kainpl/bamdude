@@ -1,5 +1,7 @@
 """A test print for DrukArmy's curator, as the order's page sends it."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from backend.app.schemas.drukarmy_report import PhotoId
@@ -18,3 +20,20 @@ class DrukArmySampleIn(BaseModel):
     minutes: int | None = Field(default=None, ge=1, le=100_000)
     #: It takes the place of what is written there; nothing – empties it.
     comment: str = Field(default="", max_length=COMMENT_MAX)
+
+
+class DrukArmySampleRef(BaseModel):
+    sample_id: int
+
+
+class DrukArmySampleWindow(BaseModel):
+    """What the window of a test print opens with."""
+
+    #: Why what is written on the site was not read just now: it will be replaced.
+    not_read: Literal["held", "no_answer"] | None
+    comment: str
+    minutes: int | None
+    passed: bool
+    at_least: int
+    #: The model the order was last printed on.
+    printer: str | None

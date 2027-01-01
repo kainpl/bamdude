@@ -62,11 +62,12 @@ from backend.app.models.stock_issue import StockIssue
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import DrukArmyAsk, DrukArmyOrder, DrukArmyOrderTake, DrukArmyRestore
 from backend.app.schemas.drukarmy_report import DrukArmyReportIn
-from backend.app.schemas.drukarmy_sample import DrukArmySampleIn
+from backend.app.schemas.drukarmy_sample import DrukArmySampleIn, DrukArmySampleWindow
 from backend.app.schemas.project import ProjectLineUpdate
 from backend.app.services import (
     cloud_credentials,
     drukarmy,
+    drukarmy_check,
     drukarmy_connection,
     drukarmy_news,
     drukarmy_parcels,
@@ -356,7 +357,9 @@ async def block(
     order = await drukarmy_takes.block(db, row, reader, sees, take=take, sync_held=paused)
     product_id = await product_of(db, row)
     parcels = await drukarmy_parcels.of_order(db, row, reader, product_id=product_id, connected=take.connected)
-    return order.model_copy(update=parcels)
+    goes = take.connected and (not paused or sync_runtime.sends_sample(row.da_id))
+    check = await drukarmy_check.of_order(db, row, reader, connected=take.connected, goes=goes)
+    return order.model_copy(update={**parcels, "check": check})
 
 
 async def _shown(db: AsyncSession, row: DrukArmyTake, reader: User, *, paused: bool) -> DrukArmyOrderTake:
@@ -728,6 +731,26 @@ async def press_sample(db: AsyncSession, project_id: int, data: DrukArmySampleIn
         made = (await drukarmy_samples.press(db, take, data, actor=actor)).id
         await db.commit()
     return made
+
+
+async def sample_window(db: AsyncSession, project_id: int, *, printers: Collection[int] | None) -> DrukArmySampleWindow:
+    """What the window of a test print opens with. The take is read first, with the connection of who took it whoever
+    opens it: what is written there is replaced by what the window says. Raises when nobody waits for one."""
+    row, not_read = await drukarmy_takes.made_of(db, project_id), None
+    take_id = row.da_id
+    if await held(db):
+        not_read = "held"
+    elif await taker(db, row) is None:
+        not_read = "no_answer"
+    elif not sync_runtime.sends_sample(take_id):  # it goes for minutes, and is read there
+        try:
+            await settle(db, take_id, by_person=True)
+        except HTTPException as e:
+            await _ended(take_id, e)
+            not_read = None if code_of(e) == "drukarmy_busy" else "no_answer"
+    row = await drukarmy_takes.made_of(db, project_id)
+    await drukarmy_samples.is_wanted(db, row)
+    return await drukarmy_check.window(db, row, not_read=not_read, printers=printers)
 
 
 async def hurry_sample(db: AsyncSession, sample_id: int) -> None:

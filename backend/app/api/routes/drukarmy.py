@@ -33,6 +33,11 @@
     POST /drukarmy/reports/{id}/drop    leave its dispatch note without a report
     POST /drukarmy/reports/{id}/answer  is the report made on the site this one
     POST /drukarmy/reports/{id}/note    which dispatch note a report made on the site is of
+    GET  /drukarmy/orders/{id}/sample   what the window of a test print opens with, once the take is read
+    POST /drukarmy/orders/{id}/samples  send a test print to the curator
+    POST /drukarmy/samples/{id}/retry   send one that did not go once more
+    POST /drukarmy/samples/{id}/change  send it with what is said now
+    POST /drukarmy/samples/{id}/drop    send no more of it
     GET  /drukarmy/orders/{id}/photos  the photos of what was printed for it
     POST /drukarmy/orders/{id}/photos  add one
     POST /drukarmy/orders/{id}/videos  add a video of its test print (the body is the file)
@@ -43,7 +48,7 @@
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
 The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s,
 ``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s, ``services/drukarmy_changes``'s,
-``services/drukarmy_reports``'s and ``services/drukarmy_photos``'s.
+``services/drukarmy_reports``'s, ``services/drukarmy_samples``'s and ``services/drukarmy_photos``'s.
 """
 
 from __future__ import annotations
@@ -66,6 +71,7 @@ from backend.app.core.auth import (
 )
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.printer_scope import request_printer_scope
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
@@ -102,6 +108,7 @@ from backend.app.schemas.drukarmy_report import (
     DrukArmyReportChange,
     DrukArmyReportRef,
 )
+from backend.app.schemas.drukarmy_sample import DrukArmySampleIn, DrukArmySampleRef, DrukArmySampleWindow
 from backend.app.services import (
     drukarmy_catalog,
     drukarmy_changes,
@@ -112,6 +119,7 @@ from backend.app.services import (
     drukarmy_recipient,
     drukarmy_reports,
     drukarmy_requests,
+    drukarmy_samples,
     drukarmy_sync,
     drukarmy_takes,
     drukarmy_videos,
@@ -611,7 +619,7 @@ async def note_of_report(
     await drukarmy_sync.hurry(db, report_id)
 
 
-# --- The photos of the batch --------------------------------------------------------
+# --- The test print ------------------------------------------------------------------
 
 
 async def _editor(
@@ -619,6 +627,49 @@ async def _editor(
 ) -> User:
     """Whoever keeps the order, not only who took the request: a picture or a test print moves no stock."""
     return _a_person(current_user)
+
+
+@router.get("/orders/{project_id}/sample", response_model=DrukArmySampleWindow)
+async def get_sample_window(
+    project_id: Number, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)
+):
+    """What the window of a test print opens with, once the take is read with the connection of who took it."""
+    return await drukarmy_sync.sample_window(db, project_id, printers=request_printer_scope(request))
+
+
+@router.post("/orders/{project_id}/samples", response_model=DrukArmySampleRef, status_code=201)
+async def send_sample(
+    project_id: Number, wanted: DrukArmySampleIn, db: AsyncSession = Depends(get_db), user: User = Depends(_editor)
+):
+    """Send a test print to the take's curator. It is written down, and goes by itself from here on."""
+    sample_id = await drukarmy_sync.press_sample(db, project_id, wanted, actor=user)
+    await drukarmy_sync.hurry_sample(db, sample_id)
+    return DrukArmySampleRef(sample_id=sample_id)
+
+
+@router.post("/samples/{sample_id}/retry", status_code=204)
+async def retry_sample(sample_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)):
+    """Send a test print that did not go once more, as it is."""
+    await drukarmy_samples.retry(db, sample_id)
+    await drukarmy_sync.hurry_sample(db, sample_id)
+
+
+@router.post("/samples/{sample_id}/change", status_code=204)
+async def change_sample(
+    sample_id: Number, wanted: DrukArmySampleIn, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)
+):
+    """Send it with what is said now; the files that are there already stay."""
+    await drukarmy_samples.change(db, sample_id, wanted)
+    await drukarmy_sync.hurry_sample(db, sample_id)
+
+
+@router.post("/samples/{sample_id}/drop", status_code=204)
+async def drop_sample(sample_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)):
+    """Send no more of it; a file that is going is cut off. With nothing there its files are free again."""
+    await drukarmy_samples.drop(db, sample_id)
+
+
+# --- The photos of the batch --------------------------------------------------------
 
 
 @router.get("/orders/{project_id}/photos", response_model=list[DrukArmyPhotoOut])
