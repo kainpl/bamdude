@@ -154,6 +154,10 @@ class User(Base):
         return limits_here() if self.remote_limits is AS_THE_REQUEST else self.remote_limits
 
     @property
+    def is_from_afar(self) -> bool:
+        return self._limits() is not None
+
+    @property
     def is_administrator(self) -> bool:
         """Is the account an administrator's: the legacy role, or the Administrators group. The same on either side:
         who is told, whose printers and filaments are not cut, whom the last-administrator rule counts."""
@@ -165,7 +169,7 @@ class User(Base):
     def is_admin(self) -> bool:
         """May this person do everything here. Nobody may from afar: an administrator has every right the list of
         groups leaves, and what asks for an administrator refuses."""
-        return self.is_administrator and self._limits() is None
+        return self.is_administrator and not self.is_from_afar
 
     def granted_permissions(self) -> set[str]:
         """The rights of the groups the person belongs to, whichever side they came from."""

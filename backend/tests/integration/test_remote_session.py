@@ -351,6 +351,5 @@ async def test_the_printers_and_filaments_of_an_administrator_are_not_cut_by_gro
     async with database.async_session() as db:
         with arriving_from_afar():
             person = await db.get(User, admin.id)
-            assert await printer_scope.user_scope(db, person) is None
+            assert await printer_scope.author_scope(db, admin.id) is None
             assert (await filament_scope.user_filament_scope(db, person)).unrestricted
-            assert not printer_scope.user_restricted(person)

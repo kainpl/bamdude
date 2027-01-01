@@ -68,7 +68,7 @@ async def test_delete_user_clears_oidc_mfa_otp_token_rows(monkeypatch):
     user.id = 42
     user.username = "to-delete"
     user.is_active = True
-    user.is_admin = False
+    user.is_administrator = False
     user.groups = []
     user.account_identity = "22222222-2222-4222-8222-222222222222"
     user.session_generation = 0

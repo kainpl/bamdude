@@ -13079,7 +13079,7 @@ export type Permission =
   | 'printer_sensor_history:read'
   | 'system:read'
   | 'farm:resume'
-  | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore'
+  | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore' | 'updates:apply'
   | 'git:backup' | 'git:restore'
   | 'cloud:auth' | 'orca_cloud:auth' | 'threedfp:auth' | 'drukarmy:auth' | 'cloud_link:manage'
   | 'makerworld:view' | 'makerworld:import'
