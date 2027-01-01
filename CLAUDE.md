@@ -206,6 +206,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### The Workshop: orders, products, stock · [full text](docs/development/invariants/workshop.md)
 
+- A carrier booking commits with the issue and optional report before the sole external save. A missing waybill holds the report, including on a full refresh. Reconcile by operation and issue instead of creating a second issue.
+
 - Reserve a single carrier request per issue before saving a waybill. A lost response leaves the operation for manual reconciliation with a matching account document and operation ID. Never replay save. BAMDUDE_NP_CREATE=1 enables creation only for explicitly configured operators. Corrections and cancellation stay with the carrier pending contract validation.
 
 - A Nova Poshta estimate must check both ends and every place. Missing limits or an unavailable price leave the quote unverified. Never infer a free delivery or create a waybill from a quote.

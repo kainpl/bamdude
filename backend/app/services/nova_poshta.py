@@ -37,7 +37,7 @@ class Origins(BaseModel):
 
 class DirectoryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    kind: Literal["senders", "contacts", "cities", "branches", "addresses"]
+    kind: Literal["recipients", "senders", "contacts", "cities", "branches", "addresses"]
     parent: UUID | None = None
     query: str = Field("", max_length=100)
     page: int = Field(1, ge=1, le=1000)
@@ -46,6 +46,10 @@ class DirectoryRequest(BaseModel):
         props = {"Page": str(self.page), "Limit": "50"}
         if self.query:
             props["FindByString"] = self.query
+        if self.kind == "recipients":
+            if len(self.query.strip()) < 2:
+                raise ValueError
+            return "Counterparty", "getCounterparties", {**props, "CounterpartyProperty": "Recipient"}
         if self.kind == "senders":
             return "Counterparty", "getCounterparties", {**props, "CounterpartyProperty": "Sender"}
         if self.kind == "cities":

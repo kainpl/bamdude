@@ -1,6 +1,9 @@
 """Per-user Nova Poshta sender defaults. No shipments are sent by the directory."""
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +28,7 @@ async def shipper(
 
 
 class Status(np.Origins):
+    creation_enabled: bool = Field(default_factory=np_booking.enabled)
     configured: bool
 
 
@@ -86,6 +90,18 @@ async def quote(
 ) -> np_quote.Estimate:
     origin = await selected_origin(db, user, body.origin)
     return await np_quote.estimate(await secret(user, db), origin, body)
+
+
+@router.get("/operations/{operation}")
+async def operation_status(
+    operation: UUID, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    row = await db.scalar(
+        select(NpBooking).where(NpBooking.owner == user.account_identity, NpBooking.operation == str(operation))
+    )
+    if not row:
+        raise HTTPException(404, "Unknown operation.")
+    return np_booking.status(row)
 
 
 @router.get("/issues/{issue_id}")

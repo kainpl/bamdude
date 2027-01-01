@@ -4,6 +4,8 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Added
 
+- Let a shipper opt into one Nova Poshta booking with a partial dispatch and an optional PrintArmy photo report.
+
 - **Link a Nova Poshta waybill to a dispatch.** The carrier document must belong to the connected account and match the recipient and place count. The optional creation API is disabled by default.
 
 - **Check a Nova Poshta route before dispatch.** Select a saved location and destination in the packing section to check branch limits and request a price. The preview makes no stock movement.

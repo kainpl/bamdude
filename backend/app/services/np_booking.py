@@ -2,44 +2,19 @@
 
 import os
 from datetime import datetime
-from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.models.drukarmy import DrukArmyReport, DrukArmyTake
 from backend.app.models.stock_issue import NpBooking, StockIssue
 from backend.app.models.user import User
+from backend.app.schemas.np_booking import Attach as Attach, Create as Create, Status as Status
 from backend.app.schemas.shipping_boxes import Packing
 from backend.app.services import nova_poshta as np, np_quote, stock_issues
-
-
-class Create(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    operation: UUID
-    route: np_quote.Route
-    recipient: UUID
-    contact: UUID
-    expected_uah: Decimal = Field(ge=0, le=10000000, decimal_places=2)
-    description: str = Field(min_length=2, max_length=100)
-
-
-class Attach(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    operation: UUID
-    number: str = Field(pattern=r"^[0-9]{14}$")
-
-
-class Status(BaseModel):
-    issue_id: int
-    operation: str
-    waybill: str | None
-    places: int
-    needs_check: bool
 
 
 def status(row: NpBooking) -> Status:

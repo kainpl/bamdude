@@ -24,7 +24,7 @@ export function NpLookup({ kind, parent, value, choose }: LookupProps) {
         <input value={term} className={field} maxLength={100}
           onChange={e => { setTerm(e.target.value); lookup.reset(); choose(''); }} />
       </label>
-      <Button size="sm" variant="secondary" type="button" disabled={lookup.isPending || (kind === 'cities' && term.trim().length < 2)}
+      <Button size="sm" variant="secondary" type="button" disabled={lookup.isPending || ((kind === 'cities' || kind === 'recipients') && term.trim().length < 2)}
         onClick={() => { choose(''); lookup.mutate(1); }}>{t('npOrigin.search')}</Button>
       {lookup.isError && <p role="alert">{t('npOrigin.failed')}</p>}
       {lookup.data?.length === 0 && <p>{t('npOrigin.empty')}</p>}

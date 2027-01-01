@@ -13,7 +13,7 @@ import { Button } from '../../Button';
 import { PackingEditor } from './PackingEditor';
 import { NpPreview } from './NpPreview';
 import { validPacking } from './packing';
-import type { BoxGroup } from '../../../api/client';
+import type { BoxGroup, NpCreate } from '../../../api/client';
 import { PrintedOver } from '../../drukarmy/PrintedOver';
 import { ReportProgress } from '../../drukarmy/ReportProgress';
 import { ShipSection } from '../../drukarmy/ShipSection';
@@ -224,6 +224,7 @@ function FulfilmentForm({
   const theirWaybill = there?.waybill_there ?? '';
   const [waybill, setWaybill] = useState(theirWaybill.length > WAYBILL_MAX ? '' : theirWaybill);
   const [note, setNote] = useState('');
+  const [booking, setBooking] = useState<NpCreate | null>(null);
   const [boxes, setBoxes] = useState<BoxGroup[]>([]);
   const [writeOffOpen, setWriteOffOpen] = useState(false);
   const [writeOffNote, setWriteOffNote] = useState('');
@@ -321,10 +322,12 @@ function FulfilmentForm({
         write_off_note: totals.writeOff > 0 ? writeOffNote.trim() : null,
         seen: { issue_id: over.seen.issue_id, write_off_id: over.seen.write_off_id },
         ...ship.body,
+        ...(booking ? { create_waybill: booking } : {}),
         ...(issuing && totals.issue && boxes.length ? { packing: { groups: boxes } } : {}),
       }),
     onSuccess: (result) => {
       invalidateOrderViews(qc, { orderId: order.id });
+      if (result.booking?.needs_check) showToast(t('npBatch.check'));
       onDone?.(result);
       if (result.issue_id != null && result.issue_code) {
         onIssued({
@@ -356,7 +359,10 @@ function FulfilmentForm({
   useEffect(() => {
     if (since) invalidateOrderViews(qc, { orderId: order.id });
   }, [since, qc, order.id]);
+  const compatible = issuing && totals.issue > 0 && !waybill.trim() && !ship.body.report_there &&
+    (!ship.body.report || ship.body.report.method === 'np');
   const canSubmit =
+    (!booking || (compatible && booking.route.units === totals.issue && booking.route.packing.groups === boxes)) &&
     (!issuing || !totals.issue || validPacking(boxes, totals.issue)) &&
     (lines.length > 0 || closing) && !noteMissing && !pending && !since && reread === 'idle' && ship.ready;
   // After a refusal focus never falls to BODY: on «Read again» when the re-read failed, back
@@ -455,6 +461,9 @@ function FulfilmentForm({
           <Button id={cancelId} variant="secondary" onClick={onClose} disabled={pending}>
             {t('common.cancel')}
           </Button>
+          {booking && <Button variant="secondary" disabled={pending} onClick={() => setBooking(null)}>
+            {t('npBatch.remove', { price: booking.expected_uah })}
+          </Button>}
           <Button id={submitId} onClick={submit} disabled={!canSubmit}>
             {pending ? t('orders.fulfil.submitting') : t('orders.fulfil.submit')}
           </Button>
@@ -601,8 +610,8 @@ function FulfilmentForm({
               ) : (
                 <p className="text-xs text-bambu-gray">{t('orders.fulfil.recipientHint')}</p>
               )}
-              <PackingEditor boxes={boxes} onChange={setBoxes} units={totals.issue} disabled={pending} />
-              {!!boxes.length && <NpPreview boxes={boxes} units={totals.issue} />}
+              <PackingEditor boxes={boxes} onChange={setBoxes} units={totals.issue} disabled={pending || !!booking} />
+              {!!boxes.length && !booking && <NpPreview boxes={boxes} units={totals.issue} confirm={compatible && !pending ? setBooking : undefined} />}
             </section>
           )}
 

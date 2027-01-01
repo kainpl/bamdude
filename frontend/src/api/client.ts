@@ -5263,6 +5263,7 @@ export interface BoxGroup extends BoxSize {
 }
 
 export interface FulfilmentBody {
+  create_waybill?: NpCreate;
   packing?: { groups: BoxGroup[] };
   lines: FulfilmentLineBody[];
   recipient: FulfilmentRecipient;
@@ -5281,6 +5282,7 @@ export interface FulfilmentBody {
 }
 
 export interface FulfilmentResult {
+  booking?: NpBooking;
   order: Order;
   /** The issue this batch opened; null when it issued nothing. */
   issue_id: number | null;
@@ -14197,8 +14199,8 @@ export interface NpOrigin {
   declared_per_unit: number;
 }
 export interface NpEntry { ref: string; name: string; city?: string | null }
-export interface NpStatus { configured: boolean; origins: NpOrigin[] }
-export type NpDirectory = 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
+export interface NpStatus { creation_enabled?: boolean; configured: boolean; origins: NpOrigin[] }
+export type NpDirectory = 'recipients' | 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
 
 export interface NpRoute {
   origin: string;
@@ -14215,6 +14217,15 @@ export interface NpEstimate {
   payer: 'Sender' | 'Recipient';
   cost_uah: string | null;
   issues: string[];
+}
+
+export interface NpCreate {
+  operation: string;
+  route: NpRoute;
+  recipient: string;
+  contact: string;
+  description: string;
+  expected_uah: string;
 }
 
 export interface NpBooking {

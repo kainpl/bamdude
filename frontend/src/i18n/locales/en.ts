@@ -5316,6 +5316,7 @@ export default {
     },
   },
   npOrigin: {
+    recipients: "Nova Poshta recipient",
     key: 'Personal Nova Poshta API key',
     replace: 'Replace key',
     saveKey: 'Save key',
@@ -5401,6 +5402,13 @@ export default {
     unknown: "Check your carrier account. Do not create another waybill.",
     linked: "Linked · {{number}} · places {{places}}",
     error: "Could not verify this number, recipient or place count. Check the original waybill.",
+  },
+  npBatch: {
+    contents: "Contents",
+    once: "On confirmation the batch is issued once. If the carrier does not respond, verify the waybill on the dispatch note. The photo report waits for the number.",
+    include: "Create a waybill on dispatch · ~₴{{price}}",
+    remove: "Remove booking · ~₴{{price}}",
+    check: "Issued. Check the waybill before continuing.",
   },
   drukarmyShip: {
     title: 'PrintArmy',
