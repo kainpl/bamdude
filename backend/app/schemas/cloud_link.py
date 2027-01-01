@@ -14,10 +14,41 @@ settings page has no use for it.
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.services.cloud_link.schemas import Places
+
+
+class RemoteGroup(BaseModel):
+    """What may be done from afar in one group of actions, and what may be done when the portal says nothing."""
+
+    key: str
+    state: Literal["full", "view", "hidden"]
+    default: Literal["full", "view", "hidden"]
+
+
+class RemoteAccessStatus(BaseModel):
+    """The farm opened from afar: what a person chose, what became of it, who is in."""
+
+    enabled: bool
+    #: See ``services/remote_access/service.RemoteState``.
+    state: Literal["off", "needs_key", "starting", "open", "unreachable"]
+    reason: str | None
+    address: str | None
+    groups: list[RemoteGroup]
+    #: The groups no list opens.
+    never: list[str]
+    #: The end of the package: the date for the eye, the seconds for the clock.
+    until: datetime | None
+    seconds_left: float | None
+    #: Signed in from afar and not signed out.
+    sessions: int
+    #: The administrators whom a password alone lets in.
+    password_only: list[str]
+    #: What a sign-in provider has to be told for a sign-in from afar; ``None`` without an address.
+    oidc_return: str | None
 
 
 class CloudLinkStatus(BaseModel):
@@ -51,6 +82,7 @@ class CloudLinkStatus(BaseModel):
     #: With ``places``: the word beside each opened printer, see
     #: ``claims.slot_words``.
     printer_slots: dict[int, str] = {}
+    remote: RemoteAccessStatus
 
 
 class CloudLinkPairRequest(BaseModel):

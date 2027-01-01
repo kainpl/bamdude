@@ -279,8 +279,6 @@ async def create_printer(
                 "message": "Only an administrator can add a printer to a limited group",
             },
         )
-    if arrived_remote() and any(_addresses_called(printer_data.model_dump())):
-        raise refused_from_afar()
     await ensure_reach_unchanged(db, current_user, [printer_data.location_id])
     # Bootstrap/restore must publish the anchor before any configuration probe.
     # Release this transaction before MQTT and reacquire before INSERT.

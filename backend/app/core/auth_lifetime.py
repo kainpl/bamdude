@@ -512,6 +512,29 @@ async def stage_end_sessions(db, account: AccountCapture, reason="sessions_ended
     await db.execute(delete(UserTOTP).where(UserTOTP.user_id == account.user_id, UserTOTP.is_enabled.is_(False)))
 
 
+async def stage_end_remote_sessions(db, reason="remote_sessions_ended") -> None:
+    """Nobody stays signed in from afar; at home everybody does."""
+    there = (AuthSession.remote.is_(True), AuthSession.revoked_at.is_(None))
+    signed_in = await db.execute(
+        select(User.account_identity, User.id)
+        .where(User.account_identity.in_(select(AuthSession.account_identity).where(*there)))
+        .order_by(User.account_identity)
+    )
+    # A refresh of one of these sessions is either over before this, or finds its session ended.
+    await guard_accounts(db, [AccountCapture(identity, None, pk) for identity, pk in signed_in], require_active=False)
+    await db.execute(
+        delete(AuthEphemeralToken).where(
+            AuthEphemeralToken.sid.in_(select(AuthSession.sid).where(AuthSession.remote.is_(True)))
+        )
+    )
+    await db.execute(
+        update(AuthSession)
+        .where(*there)
+        .values(revoked_at=utcnow(), revoked_reason=reason)
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def stage_restore_invalidation(db):
     """Restore orchestration owns the closed admission and caller transaction."""
     from backend.app.models.user_otp_code import UserOTPCode

@@ -109,11 +109,7 @@ WORD = re.compile(
 
 # Every field so named on a route that may be opened from afar, and why it may be sent.
 SENDABLE = {
-    # A printer is added, checked and moved with the group «printers»; its camera and its lights are not (below).
-    "DiagnosticRequest.ip_address",
-    "DiagnosticRequest.access_code",
-    "PrinterCreate.ip_address",
-    "PrinterCreate.access_code",
+    # A printer is moved with the group «printers»; its camera and its lights are not (below).
     "PrinterUpdate.ip_address",
     "PrinterUpdate.access_code",
     # What is typed to sign in.
@@ -227,7 +223,7 @@ CLOSED_WHEN_ONLY_LOOKING = {
     "spools": "POST /inventory/spools, PATCH /inventory/spools/{spool_id}, POST /inventory/labels, POST /label-jobs",
     "maintenance": "POST /maintenance/items/{item_id}/perform, POST /maintenance/types",
     "plugs": "POST /smart-plugs/{plug_id}/control",
-    "printers": "POST /printers/, PATCH /printers/{printer_id}, DELETE /printers/{printer_id}",
+    "printers": "PATCH /printers/{printer_id}, DELETE /printers/{printer_id}",
     "settings": "PATCH /settings/, POST /settings/electricity-price, PUT /notification-templates/{template_id}",
     "update": "POST /updates/apply",
     "firmware": "POST /firmware/batch, POST /firmware/updates/{printer_id}/upload",
@@ -243,9 +239,9 @@ CLOSED_WHEN_HIDDEN = {
     "maintenance": "GET /maintenance/overview, GET /spare-parts/items",
 }
 NEVER_OPEN = (
-    "POST /auth/setup, POST /auth/forgot-password, POST /auth/reset-password, POST /users/me/change-password, "
+    "POST /printers/, POST /printers/diagnostic, POST /discovery/start, POST /auth/setup, POST /auth/forgot-password, POST /auth/reset-password, POST /users/me/change-password, "
     "POST /auth/2fa/totp/setup, DELETE /auth/2fa/admin/{user_id}, POST /users/, PATCH /users/{user_id}, "
-    "PATCH /groups/{group_id}, POST /api-keys/, POST /auth/tokens, GET /auth/smtp, POST /auth/ldap/provision, "
+    "POST /cloud-link/remote/enable, GET /cloud-link/status, PATCH /groups/{group_id}, POST /api-keys/, POST /auth/tokens, GET /auth/smtp, POST /auth/ldap/provision, "
     "GET /auth/oidc/providers/all, POST /auth/oidc/providers, GET /settings/backup, POST /settings/restore, "
     "GET /git-backup/config, POST /git-backup/restore, GET /local-backup/status, POST /cloud/login, "
     "POST /drukarmy/device/start, POST /cameras/, POST /cameras/test, POST /smart-plugs/, "
@@ -256,7 +252,8 @@ NEVER_OPEN = (
 )
 ALWAYS_OPEN = (
     "GET /auth/status, POST /auth/login, POST /auth/refresh, GET /auth/me, POST /auth/2fa/verify, GET /printers/, "
-    "GET /queue/, GET /library/files/, GET /settings/, GET /updates/version, POST /inbox/read-all"
+    "GET /queue/, GET /library/files/, GET /settings/, GET /updates/version, POST /inbox/read-all, "
+    "POST /cloud-link/remote/disable, POST /cloud-link/remote/end-sessions"
 )
 
 

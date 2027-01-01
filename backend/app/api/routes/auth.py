@@ -81,6 +81,7 @@ from backend.app.schemas.auth import (
     LDAPSearchResultResponse,
     LoginRequest,
     LoginResponse,
+    RemoteView,
     ResetPasswordRequest,
     ResetPasswordResponse,
     SetupRequest,
@@ -101,6 +102,7 @@ from backend.app.services.email_service import (
     save_smtp_settings,
     send_email,
 )
+from backend.app.services.remote_access import rules
 from backend.app.services.remote_access.page import own_page
 
 
@@ -846,7 +848,15 @@ async def get_current_user_info(
                 detail="Could not validate credentials",
                 headers={"WWW-Authenticate": "Bearer"},
             ) from exc
-        return _user_to_response(authority.user)
+        answer = _user_to_response(authority.user)
+        if arrived_remote():
+            answer.remote = RemoteView(
+                groups=dict(rules.current.in_force().states),
+                until=rules.current.term and rules.current.term.until,
+                seconds_left=rules.current.seconds_left(),
+                may_close=authority.user.holds(Permission.CLOUD_LINK_MANAGE),
+            )
+        return answer
 
     # No credentials provided
     raise HTTPException(

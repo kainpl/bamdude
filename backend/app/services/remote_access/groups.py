@@ -199,7 +199,7 @@ _ROWS: tuple[tuple[tuple[Need, ...], tuple[Permission, ...]], ...] = (
         ),
     ),
     ((do("plugs"),), (_P.SMART_PLUGS_CONTROL,)),
-    ((do("printers"),), (_P.PRINTERS_CREATE, _P.PRINTERS_UPDATE, _P.PRINTERS_DELETE, _P.DISCOVERY_SCAN)),
+    ((do("printers"),), (_P.PRINTERS_UPDATE, _P.PRINTERS_DELETE)),
     (
         (do("settings"),),
         (
@@ -244,7 +244,8 @@ _ROWS: tuple[tuple[tuple[Need, ...], tuple[Permission, ...]], ...] = (
             _P.LABEL_DEVICES_POLL,
         ),
     ),
-    ((do("pairing"),), (_P.CLOUD_LINK_MANAGE,)),
+    # A new printer is not seen from afar until it is opened for the portal, and that is done at home.
+    ((do("pairing"),), (_P.CLOUD_LINK_MANAGE, _P.PRINTERS_CREATE, _P.DISCOVERY_SCAN)),
 )
 
 NEEDS: Mapping[Permission, tuple[Need, ...]] = MappingProxyType(

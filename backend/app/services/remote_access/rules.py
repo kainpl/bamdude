@@ -39,6 +39,11 @@ def widened(before: object, after: object) -> tuple[str, ...]:
     return tuple(key for key in ACTIONS if RANK[now[key]] > RANK[was[key]])
 
 
+def states_of(actions: object) -> dict[str, str]:
+    """A list as this release reads it: every group it knows, in its order."""
+    return _read(actions)[0]
+
+
 def _read(actions: object) -> tuple[dict[str, str], tuple[str, ...]]:
     states = dict(DEFAULT_STATES)
     if not isinstance(actions, dict):

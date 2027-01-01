@@ -16984,6 +16984,7 @@ export default {
         remote_access_ending: 'Доступ здалеку закінчується',
         remote_access_unreachable: 'Ферма не відповідає за своєю адресою',
         remote_access_stopped: 'Доступ здалеку вимкнено',
+        remote_access_restore_off: 'Доступ здалеку вимкнено відновленням',
         vp_upload_not_queued: 'Файл через віртуальний принтер не додано в чергу',
         notification_channel_failed: 'Канал сповіщень не працює',
         notification_channel_recovered: 'Канал сповіщень знову працює',

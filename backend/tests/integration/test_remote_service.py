@@ -163,7 +163,10 @@ class Farm:
 async def farm(tmp_path, monkeypatch):
     import_all_models()
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'farm.db'}")
-    names = ("cloud_link", "users", "groups", "user_groups", "user_notifications", "settings", "notification_templates")
+    names = (
+        *("cloud_link", "users", "groups", "user_groups", "auth_sessions", "auth_ephemeral_tokens"),
+        *("user_notifications", "settings", "notification_templates"),
+    )
     async with engine.begin() as conn:
         tables = [Base.metadata.tables[name] for name in names]
         await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))

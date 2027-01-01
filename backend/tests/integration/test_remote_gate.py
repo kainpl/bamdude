@@ -11,6 +11,7 @@ from backend.app.main import app
 from backend.app.models.printer import Printer
 from backend.app.models.user import User
 from backend.app.schemas.settings import AppSettingsUpdate
+from backend.app.services.cloud_link.store import set_publish_set
 from backend.app.services.remote_access.groups import ACTIONS, FULL
 from backend.app.services.remote_access.routes import API
 from backend.tests.remote_fixtures import client_from_afar, remote_rules, sign_in  # noqa: F401
@@ -53,6 +54,9 @@ OPEN_WITH_NOTHING_OPENED = {
     "POST /makerworld/library-status",
     "POST /notification-templates/preview",
     "POST /firmware/batch/preview",
+    # What shuts the access itself.
+    "POST /cloud-link/remote/disable",
+    "POST /cloud-link/remote/end-sessions",
 }
 
 
@@ -156,6 +160,7 @@ async def test_a_printers_camera_and_lights_are_not_pointed_elsewhere_from_afar(
     lights = {"enabled": True, "base_url": "http://192.168.1.60"}
     printer = await printer_factory(external_camera_url="rtsp://192.168.1.50/live", external_camera_enabled=True)
     printer_id = printer.id
+    await set_publish_set(db_session, [printer_id])
     path = f"{API}/printers/{printer_id}"
     saved = await async_client.patch(path, json={"wled_config": lights})
     assert saved.status_code == 200, saved.text
@@ -181,24 +186,22 @@ async def test_a_printers_camera_and_lights_are_not_pointed_elsewhere_from_afar(
     assert (row.wled_config["base_url"], row.wled_config["presets"]["printing"]) == ("http://192.168.1.60", 3)
 
 
-async def test_a_printer_is_not_added_from_afar_with_a_camera_of_its_own(afar, remote_rules):  # noqa: F811
+async def test_a_printer_is_added_at_home(afar, remote_rules):  # noqa: F811
+    """From afar a person sees the printers that have a place, and a new one has none."""
     everything(remote_rules)
     body = {"name": "New", "serial_number": "00M09A000000001", "ip_address": "192.168.1.9", "access_code": "12345678"}
     with patch("backend.app.api.routes.printers.printer_manager.test_connection", new_callable=AsyncMock) as probe:
-        probe.return_value = {"success": False}
-        for extra in (
-            {"external_camera_url": "rtsp://203.0.113.5/x"},
-            {"external_camera_snapshot_url": "http://203.0.113.5/x.jpg"},
-            {"wled_config": {"enabled": True, "base_url": "http://203.0.113.5"}},
-        ):
-            assert refused(await afar.post(f"{API}/printers/", json={**body, **extra})), extra
+        assert refused(await afar.post(f"{API}/printers/", json=body))
+        assert refused(await afar.post(f"{API}/printers/diagnostic", json=body))
         probe.assert_not_called()
-        assert (await afar.post(f"{API}/printers/", json=body)).status_code == 400  # the printer did not answer
 
 
-async def test_nobody_sees_a_printers_access_code_from_afar(afar, async_client, printer_factory, remote_rules):  # noqa: F811
+async def test_nobody_sees_a_printers_access_code_from_afar(
+    afar, async_client, db_session, printer_factory, remote_rules
+):  # noqa: F811
     everything(remote_rules)
     printer = await printer_factory()
+    await set_publish_set(db_session, [printer.id])
     for path in ("/printers/", f"/printers/{printer.id}"):
         assert "12345678" in (await async_client.get(API + path)).text, path
         answer = await afar.get(API + path)

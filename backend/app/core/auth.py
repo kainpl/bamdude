@@ -2090,6 +2090,29 @@ def RequirePermission(*permissions: str | Permission):
     return Depends(require_permission(*permissions))
 
 
+def RequirePermissionFromBothSides(permission: Permission):
+    """``RequirePermission`` at home; from afar the right of the account itself is asked.
+
+    For what shuts the access from afar: the list must not keep out whoever wants to close the farm.
+    """
+    at_home = require_permission(permission)
+
+    async def permission_checker(
+        request: Request,
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)] = None,
+        x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    ) -> User | None:
+        if not arrived_remote():
+            return await at_home(request, credentials, x_api_key)
+        async with _auth_database_errors():
+            user = await get_current_user(credentials, request)
+        if not user.holds(permission.value):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing required permissions: {permission.value}")
+        return user
+
+    return Depends(asking(permission_checker, Asks(())))
+
+
 def require_energy_cost_update():
     """Dependency for ``POST /settings/electricity-price`` (upstream Bambuddy
     #1356 / commit ae29a7dc).

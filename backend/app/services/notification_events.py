@@ -41,6 +41,7 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     "remote_access_ending": _e("warning", "system"),
     "remote_access_unreachable": _e("warning", "system"),
     "remote_access_stopped": _e("error", "system"),
+    "remote_access_restore_off": _e("warning", "system"),
     "credentials_reissue_required": _e("warning", "system"),
     # The worker group (worker group spec §5): a service stopped until BamDude restarts, a broker that needs recovery.
     "worker_services_blocked": _e("error", "system"),
@@ -138,6 +139,7 @@ IN_APP_ONLY_EVENTS: frozenset[str] = frozenset(
         "remote_access_ending",
         "remote_access_unreachable",
         "remote_access_stopped",
+        "remote_access_restore_off",
         "vp_upload_not_queued",
         "worker_services_blocked",
         "worker_broker_recovery_required",

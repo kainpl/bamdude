@@ -16620,6 +16620,7 @@ export default {
         remote_access_ending: 'The access from afar is ending',
         remote_access_unreachable: 'The farm does not answer at its address',
         remote_access_stopped: 'The access from afar was turned off',
+        remote_access_restore_off: 'The access from afar was turned off by a restore',
         vp_upload_not_queued: 'Upload through a virtual printer not queued',
         notification_channel_failed: 'Notification channel does not work',
         notification_channel_recovered: 'Notification channel works again',

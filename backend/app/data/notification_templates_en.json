@@ -342,7 +342,12 @@
   "remote_access_stopped": {
     "name": "The access from afar was turned off",
     "title_template": "The access from afar was turned off",
-    "body_template": "{what} BamDude turned the access off. It can be turned on again only at home, in Settings → Network → BamDude Cloud."
+    "body_template": "{what} BamDude turned the access off. It can be turned on again only at home, in Settings → Network → BamDude Cloud. Every session from afar has ended. If somebody has signed in from afar lately, change their password."
+  },
+  "remote_access_restore_off": {
+    "name": "The access from afar was turned off by a restore",
+    "title_template": "The access from afar was turned off by a restore",
+    "body_template": "The restored backup had the access from afar on. It is off now: the address and the package belong to the farm the backup was made of. If this is the same farm, turn it on in Settings → Network → BamDude Cloud."
   },
   "git_backup_not_admitted": {
     "name": "Git backup paused",

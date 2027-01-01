@@ -1,4 +1,4 @@
-"""Cloud Link REST surface — the seven calls the settings page makes.
+"""Cloud Link REST surface — the calls the settings page makes.
 
 The routes are thin on purpose: the store owns persistence, ``pairing`` owns
 the one outward call, the service owns the task. What is genuinely decided
@@ -6,7 +6,7 @@ the one outward call, the service owns the task. What is genuinely decided
 
 * **Who may ask at all.** ``cloud_link:manage`` decides whether this farm is
   reachable from outside the LAN. Every route sits behind it, and the table
-  below is checked against the router itself, so an eighth route cannot be
+  below is checked against the router itself, so another route cannot be
   added without either a permission or a failing test.
 * **The publish set is validated here and nowhere else.** ``set_publish_set``
   stores what it is given; the uplink filters what it publishes. Neither of
@@ -70,6 +70,9 @@ ROUTES = [
     ("put", "/publish-set", {"printer_ids": []}),
     ("put", "/enabled", {"enabled": False}),
     ("get", "/audit", None),
+    ("post", "/remote/enable", None),
+    ("post", "/remote/disable", None),
+    ("post", "/remote/end-sessions", None),
 ]
 
 
@@ -235,6 +238,7 @@ async def test_status_describes_a_farm_that_has_configured_nothing(async_client)
         "serials_agreed",
         "places",
         "printer_slots",
+        "remote",
     }
     assert body["enabled"] is False, "Cloud Link ships off"
     assert body["paired"] is False
@@ -266,6 +270,7 @@ async def test_the_response_model_carries_exactly_what_the_two_halves_produce(db
         "serials_agreed",
         "places",
         "printer_slots",
+        "remote",
     }
 
     assert service_keys.isdisjoint(route_added), "one key, one owner – a field cannot come from both halves"

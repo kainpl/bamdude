@@ -179,6 +179,10 @@ class User(Base):
                 permissions.update(group.permissions)
         return permissions
 
+    def holds(self, permission: str) -> bool:
+        """Does the account itself have the right, whatever is left of it from afar."""
+        return self.is_administrator or permission in self.granted_permissions()
+
     def get_permissions(self) -> set[str]:
         """The rights of the person's groups; from afar, what the list leaves of them (of all, for an administrator)."""
         limits = self._limits()
@@ -196,7 +200,7 @@ class User(Base):
         limits = self._limits()
         if limits is not None and not limits.allows(permission):
             return False
-        return self.is_administrator or permission in self.granted_permissions()
+        return self.holds(permission)
 
     def has_all_permissions(self, *permissions: str) -> bool:
         """Check if user has ALL specified permissions.

@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal, NamedTuple
 
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import ASGIApp
 
@@ -24,7 +23,7 @@ from backend.app.core.auth import has_any_admin
 from backend.app.models.cloud_link import CLOUD_LINK_ROW_ID, CloudLink
 from backend.app.services import notification_inbox
 from backend.app.services.preview_protocol import PreviewError
-from backend.app.services.remote_access import notices, rules
+from backend.app.services.remote_access import notices, rules, switch
 from backend.app.services.remote_access.entrance import RemoteEntrance
 from backend.app.services.remote_access.groups import ACTIONS
 from backend.app.services.remote_access.page import own_page
@@ -190,10 +189,14 @@ class RemoteAccess:
         """The switch or the pairing may have changed: read them now, not within half a minute."""
         self._changed.set()
 
-    async def open(self, order: OpenOrder) -> str | None:
-        """The portal opens the farm. Why not, if not: the switch is a person's, and only here."""
+    async def read_switch(self) -> None:
+        """What is said from now on is by the switch as it stands. What runs is brought to it by :meth:`look`."""
         if self._task is not None:
             await self._read_wanted()
+
+    async def open(self, order: OpenOrder) -> str | None:
+        """The portal opens the farm. Why not, if not: the switch is a person's, and only here."""
+        await self.read_switch()
         if self._off is not None or self._enough is not None:
             self._changed.set()
             return self._off if self._off in ("no_program", "no_administrator") else "remote_off"
@@ -444,7 +447,7 @@ class RemoteAccess:
         batches: list[Any] = []
         try:
             async with self._sessions()() as db:
-                row = await self._own_row(db)
+                row = await switch.own_row(db)
                 if row.remote_actions != now:
                     if wider := rules.widened(row.remote_actions, now):
                         what = notices.groups_of(wider)
@@ -469,12 +472,11 @@ class RemoteAccess:
         """Somebody else answers at the farm's address, or the page is not ours: only a person at home opens again."""
         logger.error("The access from afar is turned off: %s", reason)
         async with self._sessions()() as db:
-            row = await self._own_row(db)
-            row.remote_enabled, row.remote_off_reason = False, reason
+            await switch.turn_off(db, reason)
             await db.commit()
         try:
             async with self._sessions()() as db:
-                await self._own_row(db)
+                await switch.own_row(db)
                 what = notices.problem(reason)
                 batch = await notices.stage(db, notices.STOPPED, _now(), mandatory=True, what=what)
                 await db.commit()
@@ -482,12 +484,6 @@ class RemoteAccess:
             logger.warning("The notice of it could not be written – %s", type(exc).__name__)
             return
         await notification_inbox.dispatch_staged(batch)
-
-    @staticmethod
-    async def _own_row(db: AsyncSession) -> CloudLink:
-        """The row, held: SQLite's one writer is taken before anything is read."""
-        await db.execute(update(CloudLink).where(CloudLink.id == CLOUD_LINK_ROW_ID).values(id=CloudLink.id))
-        return await db.get_one(CloudLink, CLOUD_LINK_ROW_ID, populate_existing=True)
 
 
 # The process's one.

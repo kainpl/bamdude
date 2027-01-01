@@ -1917,6 +1917,10 @@ async def _restore_backup(
         from backend.app.services.drukarmy_restore import hold_in_prepared_copy
 
         await _file_work(hold_in_prepared_copy, prepared.path)
+        # Nor is it open from afar: its address and package were given to the farm the copy was made of.
+        from backend.app.services.remote_access_restore import close_in_prepared_copy
+
+        await _file_work(close_in_prepared_copy, prepared.path)
         # What lay on the printers when the backup was taken is not what lies there now (reprint spec §10).
         from backend.app.services.printer_file_reuse import clear_in_prepared_copy
 
@@ -1972,6 +1976,11 @@ async def _restore_backup(
                 if not await drukarmy_sync_runtime.quiesce_for_restore():
                     raise HTTPException(409, "PrintArmy takes are still being read; retry restore in a minute")
 
+                # Nobody from afar meets a farm whose doors are closing. It opens again with the restart that every
+                # refusal from here on asks for.
+                from backend.app.services.remote_access.service import remote_access
+
+                await remote_access.stop()
                 # Close all admission before yielding to any shutdown/drain.
                 # A failed drain refuses replacement and stays held until restart.
                 auth_runtime.close_admission()

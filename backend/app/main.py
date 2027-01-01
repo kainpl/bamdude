@@ -14759,11 +14759,13 @@ async def _application_lifespan(app: FastAPI):
         await octoeverywhere_detection_service.start()
     except Exception as e:
         logging.getLogger(__name__).warning("Failed to start OctoEverywhere detection service: %s", e)
-    # A restore that turned OctoEverywhere off, or DrukArmy's sync, tells the administrators on this first start.
-    from backend.app.services import drukarmy_restore, failure_detection_restore
+    # A restore that turned OctoEverywhere, DrukArmy's sync or the access from afar off tells the administrators
+    # on this first start.
+    from backend.app.services import drukarmy_restore, failure_detection_restore, remote_access_restore
 
     spawn_background_task(failure_detection_restore.deliver_restore_notice(), name="octoeverywhere-restore-notice")
     spawn_background_task(drukarmy_restore.deliver_restore_notice(), name="drukarmy-restore-notice")
+    spawn_background_task(remote_access_restore.deliver_restore_notice(), name="remote-access-restore-notice")
 
     # Daily archive 3MF cleanup loop (gated internally by the
     # ``archive_3mf_retention_enabled`` setting; always launched so a

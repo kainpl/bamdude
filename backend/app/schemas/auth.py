@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -98,6 +99,16 @@ class UserUpdate(IgnoresNullForRequiredColumns):
         return v
 
 
+class RemoteView(BaseModel):
+    """The page opened from afar: what the list leaves of each group of actions, and until when."""
+
+    groups: dict[str, str]
+    until: datetime | None
+    seconds_left: float | None
+    # Whether this person may turn the access off.
+    may_close: bool
+
+
 class UserResponse(BaseModel):
     id: int
     username: str
@@ -112,6 +123,8 @@ class UserResponse(BaseModel):
     # pages say why a farm-wide action (adding a printer) is not theirs.
     printers_restricted: bool = False
     created_at: str
+    # None at home.
+    remote: RemoteView | None = None
 
     class Config:
         from_attributes = True
