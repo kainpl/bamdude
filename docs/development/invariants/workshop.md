@@ -205,3 +205,11 @@ Whoever prints a product for the first time shows one kit of it to DrukArmy's cu
 **One kit** (`services/drukarmy_kit.py`): the plates are what the planner would cover one kit of the take's line with, from the same recipes, printers and materials as the order's plan; its time is theirs, divided by the whole kits on them. «Only one kit» is an ordinary edit of the plan's draft and queues nothing. Nothing is forbidden either: a person may print the batch before the answer.
 
 Rejected: sending while a person waits in the window; the time of day to tell an old file from a new one; freeing what was left behind; a printer field of its own (the model goes into the comment); cutting a long video for its person; taking a photo back at DrukArmy (its API cannot). Spec and plan: vault `60-specs/drukarmy-quality-spec.md`, `60-specs/drukarmy-quality-implementation-plan.md`.
+
+## A parcel sticker uses the dispatch note and the matching live report
+
+A shipper asks explicitly for a PDF. `services/drukarmy_sticker.py` uses the sealed note's recipient and the original batch quantity, even after a quality assessment. It respects the restore hold and reads the take through its owner's connection to check the report and get the product code and report time.
+
+The note, saved report and live parcel must refer to the same Nova Post waybill. Compare all three with `drukarmy_shipping.key(number, "np")` as synchronisation does. Require exactly 14 ASCII digits on that key and use it for both the barcode and the text. Keep the original spelling in the note and report. A mismatch refuses the PDF. Drawing one never issues goods or sends a report.
+
+Every box gets a copy of the same batch sticker. The carrier's marking for each box is a separate document. Guard: `test_drukarmy_shipping_api.py`. Vault: `inv-parcel-sticker-from-the-note`.
