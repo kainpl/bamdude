@@ -54,6 +54,20 @@ async def collect(session: AsyncSession, manager: Connections) -> list[PrinterCl
     ]
 
 
+async def slot_words(session: AsyncSession) -> dict[int, str]:
+    """Beside each opened printer: the portal's word for its place, or why there is none yet.
+
+    ``unproven`` – not told to the portal, it has not answered under its number; ``waiting`` – the portal has not
+    answered about it.
+    """
+    rows = await session.execute(
+        select(Printer.id, Printer.serial_number, CloudLinkPrinter.proven_serial, CloudLinkPrinter.slot)
+        .join(CloudLinkPrinter, CloudLinkPrinter.printer_id == Printer.id)
+        .where(Printer.archived.is_(False))
+    )
+    return {row.id: "unproven" if row.proven_serial != row.serial_number else row.slot or "waiting" for row in rows}
+
+
 def _answers_under(client: Any | None, serial: str) -> bool:
     return (
         client is not None

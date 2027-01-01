@@ -1,4 +1,4 @@
-"""Cloud Link settings API — the six calls the settings page makes.
+"""Cloud Link settings API — the seven calls the settings page makes.
 
 Thin by design. The store owns persistence, ``pairing`` owns the one outward
 HTTPS call, the service owns the task. What is decided *here* is four things,
@@ -47,7 +47,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import RequirePermission
@@ -64,9 +64,11 @@ from backend.app.schemas.cloud_link import (
     CloudLinkPublishSetRequest,
     CloudLinkStatus,
 )
+from backend.app.services.cloud_link.claims import slot_words
 from backend.app.services.cloud_link.pairing import PairingError, pair
 from backend.app.services.cloud_link.service import cloud_link_service
 from backend.app.services.cloud_link.store import (
+    agree_serials,
     clear_credentials,
     get_config,
     get_publish_set,
@@ -103,10 +105,11 @@ async def _status(db: AsyncSession) -> CloudLinkStatus:
     """The one response shape, assembled from the service and the store.
 
     ``service.status`` answers the six fields that are the link's *state*;
-    the three added here are configuration the service has no business
-    reading through a request session. ``published_printer_ids`` is the raw
-    allowlist — the uplink's availability filter belongs to what is
-    published, not to what the user chose.
+    the ones added here are configuration and the portal's answer about
+    places, which the service has no business reading through a request
+    session. ``published_printer_ids`` is the raw allowlist — the uplink's
+    availability filter belongs to what is published, not to what the user
+    chose.
     """
     state = await cloud_link_service.status(db)
     config = await get_config(db)
@@ -116,6 +119,9 @@ async def _status(db: AsyncSession) -> CloudLinkStatus:
         portal_url=config.portal_url,
         instance_id=config.instance_id,
         published_printer_ids=sorted(published),
+        serials_agreed=config.serials_agreed_at is not None,
+        places=config.places,
+        printer_slots=await slot_words(db) if config.places is not None else {},
     )
 
 
@@ -166,11 +172,28 @@ async def pair_instance(
 
     config.enabled = True
     await db.commit()
+    # The form tells them what goes to the portal beside its button.
+    await agree_serials(db)
 
     # A fresh credential is only useful once the link is rebuilt around it —
     # and a restart rather than a start because a farm that was already
     # connected on the previous credential has a socket to let go of.
     await cloud_link_service.restart()
+    return await _status(db)
+
+
+@router.post("/agree-serials", response_model=CloudLinkStatus)
+async def agree_to_serials(
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.CLOUD_LINK_MANAGE),
+):
+    """A farm paired before the portal counted places: its person agrees now.
+
+    The link is restarted, because the handshake is what tells the portal.
+    """
+    await agree_serials(db)
+    await cloud_link_service.restart()
+    logger.info("Cloud Link: agreed to tell the portal the serials of the opened printers")
     return await _status(db)
 
 
@@ -248,7 +271,9 @@ async def update_publish_set(
     Validation lives here and nowhere else (see the module docstring). Both
     halves of availability are checked — ``is_active AND NOT archived``, the
     same definition the uplink publishes by — so a box the user ticks is a box
-    that does something.
+    that does something. A printer that is on the list already may stay there
+    in maintenance mode: nothing of it is published, but its place is kept, and
+    saving the other boxes must not give it up.
 
     The whole save is refused when any id is bad, and the ids are named. A
     partial save would leave the page showing a set the database does not hold,
@@ -256,12 +281,13 @@ async def update_publish_set(
     """
     wanted = sorted(set(body.printer_ids))
     if wanted:
+        saved = await get_publish_set(db)
         available = set(
             (
                 await db.execute(
                     select(Printer.id)
                     .where(Printer.id.in_(wanted))
-                    .where(Printer.is_active.is_(True))
+                    .where(or_(Printer.is_active.is_(True), Printer.id.in_(saved)))
                     .where(Printer.archived.is_(False))
                 )
             )

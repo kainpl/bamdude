@@ -116,7 +116,8 @@ async def save_credentials(session: AsyncSession, instance_id: str, secret: str)
     fresh start.** Both fields describe the credential that was just replaced,
     and left standing they would tell the settings page the farm is revoked
     while it holds a brand-new working credential — sending the user off to
-    re-pair a link that is already paired.
+    re-pair a link that is already paired. The portal's answer about places
+    goes too: this may be another account.
 
     ``enabled`` is deliberately untouched. Holding a credential and choosing to
     use it are two decisions, and pairing must not be a back door into the one
@@ -127,6 +128,7 @@ async def save_credentials(session: AsyncSession, instance_id: str, secret: str)
     row.instance_secret_encrypted = mfa_encrypt(secret)
     row.revoked = False
     row.last_error = None
+    await _forget_slots(session, row)
     await session.commit()
     return row
 

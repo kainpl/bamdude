@@ -157,3 +157,12 @@ async def test_a_person_agrees_once_and_a_new_pairing_starts_afresh(db_session, 
     row = await store.clear_credentials(db_session)
     assert (row.serials_agreed_at, row.slots_at, row.places) == (None, None, None)
     assert one.id in await store.get_visible_set(db_session)
+
+
+async def test_a_new_pairing_does_not_go_by_the_answer_to_the_old_one(db_session, opened):
+    """A revoked farm is paired again without unpairing, and maybe with another account."""
+    one, two, _ = opened
+    count = {"taken": 0, "of": 0}
+    await store.set_slots(db_session, {str(one.id): "ok"}, {"total": count, "farm": count, "frees_at": None})
+    await store.save_credentials(db_session, "inst_2", "s3cr3t")
+    assert await store.get_visible_set(db_session) == {one.id, two.id}

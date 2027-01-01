@@ -1770,15 +1770,15 @@ async def test_a_printer_without_a_place_is_off_the_uplink_before_the_next_snaps
 
 async def test_the_last_answer_holds_until_the_next_one(session_factory, portal, farm):
     one, *others = farm.ids
-    async with session_factory() as session:
-        count = {"taken": 1, "of": 1}
-        await store.set_slots(session, {str(one): "ok"}, {"total": count, "farm": count, "frees_at": None})
 
     async def script(ws, self, index):
         await self.accept(ws, index, accepts=["printer_claims"])
 
     instance, url = await portal(script)
     await pair_with(session_factory, url)
+    async with session_factory() as session:
+        count = {"taken": 1, "of": 1}
+        await store.set_slots(session, {str(one): "ok"}, {"total": count, "farm": count, "frees_at": None})
     async with running(make_client(session_factory, farm.uplink)):
         first = await instance.expect(is_type("snapshot_chunk"))
     assert claimed(first) == [one]
