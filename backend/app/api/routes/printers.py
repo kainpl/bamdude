@@ -34,6 +34,8 @@ from backend.app.core.credential_config import lock_credential_config
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import in_request_scope
+from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import refused_from_afar
 from backend.app.core.tasks import spawn_background_task
 from backend.app.models.ams_label import AmsLabel
 from backend.app.models.archive import PrintArchive
@@ -188,10 +190,16 @@ _may_change_stock_policy = require_permission(Permission.INVENTORY_UPDATE)
 def _caller_can_view_printer_secrets(user: User | None) -> bool:
     """Fail-closed. Always-on auth: only a JWT user holding PRINTERS_UPDATE (Admin /
     Operator) may see access_code. API keys resolve to None and can never hold
-    PRINTERS_UPDATE (admin-only), so they never see it."""
-    if user is None:
+    PRINTERS_UPDATE (admin-only), so they never see it. Nobody sees it from afar."""
+    if user is None or arrived_remote():
         return False
     return user.has_permission(Permission.PRINTERS_UPDATE.value)
+
+
+def _addresses_called(config: dict) -> tuple[str | None, ...]:
+    """Where BamDude itself calls for a printer, its camera and its lights: changed at home alone."""
+    lights = config.get("wled_config") or {}
+    return (*(config.get(key) or None for key in sorted(CAMERA_SECRET_FIELDS)), lights.get("base_url") or None)
 
 
 def _serialize_printer(printer: Printer, *, include_secret: bool):
@@ -271,6 +279,8 @@ async def create_printer(
                 "message": "Only an administrator can add a printer to a limited group",
             },
         )
+    if arrived_remote() and any(_addresses_called(printer_data.model_dump())):
+        raise refused_from_afar()
     await ensure_reach_unchanged(db, current_user, [printer_data.location_id])
     # Bootstrap/restore must publish the anchor before any configuration probe.
     # Release this transaction before MQTT and reacquire before INSERT.
@@ -711,6 +721,10 @@ async def update_printer(
     )
     for key in CAMERA_SECRET_FIELDS & (update_data.keys() | (camera_actions or {}).keys()):
         update_data[key] = resolved_camera.get(key)
+    if arrived_remote():
+        stored = {key: getattr(printer, key) for key in (*CAMERA_SECRET_FIELDS, "wled_config")}
+        if _addresses_called({**stored, **update_data}) != _addresses_called(stored):
+            raise refused_from_afar()
     if "tag_ids" in update_data:
         # ``or []`` because the field is optional and an explicit null is a
         # thing a GET → edit → PATCH client sends. It reads as "no tags", the

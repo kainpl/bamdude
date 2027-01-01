@@ -50,6 +50,7 @@ from backend.app.core.auth_runtime import auth_runtime
 from backend.app.core.database import async_session, get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import ONLY_AT_HOME, Asks, asking
 from backend.app.models.api_key import APIKey
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
@@ -1993,7 +1994,7 @@ def require_admin():
             )
         return current_user
 
-    return admin_checker
+    return asking(admin_checker, ONLY_AT_HOME)
 
 
 def RequireAdmin():
@@ -2081,7 +2082,7 @@ def require_permission(*permissions: str | Permission):
             remember_live_authority(request, authority, perm_strings)
             return authority.user
 
-    return permission_checker
+    return asking(permission_checker, Asks(tuple(perm_strings)))
 
 
 def RequirePermission(*permissions: str | Permission):
@@ -2164,7 +2165,7 @@ def require_energy_cost_update():
                 )
             return authority.user
 
-    return permission_checker
+    return asking(permission_checker, Asks((Permission.SETTINGS_UPDATE.value,)))
 
 
 def require_external_message_sender():
@@ -2216,7 +2217,7 @@ def require_external_message_sender():
                 owner_name=owner.username,
             )
 
-    return sender_checker
+    return asking(sender_checker, ONLY_AT_HOME)
 
 
 def require_any_permission(*permissions: str | Permission):
@@ -2296,7 +2297,7 @@ def require_any_permission(*permissions: str | Permission):
             request.state.live_descriptor = replace(request.state.live_descriptor, any_permissions=tuple(perm_strings))
             return authority.user
 
-    return permission_checker
+    return asking(permission_checker, Asks(tuple(perm_strings), any_of=True))
 
 
 def RequireAnyPermission(*permissions: str | Permission):
@@ -2360,7 +2361,7 @@ def require_camwall_token():
 
         set_request_scope(request, owner_scope, "person")
 
-    return checker
+    return asking(checker, ONLY_AT_HOME)
 
 
 async def verify_overlay_token(token: str) -> bool:
@@ -2407,7 +2408,7 @@ def require_overlay_token():
         if raw is not None and not allows(owner_scope, int(raw)):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Printer not found")
 
-    return checker
+    return asking(checker, ONLY_AT_HOME)
 
 
 def require_camera_stream_token():
@@ -2434,7 +2435,7 @@ def require_camera_stream_token():
                 ),
             )
 
-    return checker
+    return asking(checker, Asks((Permission.CAMERA_VIEW.value,)))
 
 
 @dataclass(frozen=True, repr=False)
@@ -2495,7 +2496,7 @@ def require_camera_token_or_headers():
         await token_checker(token=token, request=request)
         return CameraAccess(via="token")
 
-    return checker
+    return asking(checker, Asks(tuple(perm_strings)))
 
 
 async def _media_token_person_scope(request: Request, user: User) -> None:
@@ -2535,7 +2536,7 @@ def require_media_permission(*permissions: str | Permission):
             return authority.user
         return await header_checker(request=request, credentials=credentials, x_api_key=x_api_key)
 
-    return media_checker
+    return asking(media_checker, Asks(tuple(perm_strings)))
 
 
 def require_media_any_permission(*permissions: str | Permission):
@@ -2564,7 +2565,7 @@ def require_media_any_permission(*permissions: str | Permission):
             return authority.user
         return await header_checker(request=request, credentials=credentials, x_api_key=x_api_key)
 
-    return media_checker
+    return asking(media_checker, Asks(tuple(perm_strings), any_of=True))
 
 
 def require_media_ownership_permission(all_permission: str | Permission, own_permission: str | Permission):
@@ -2602,7 +2603,7 @@ def require_media_ownership_permission(all_permission: str | Permission, own_per
             )
         return await header_checker(request=request, credentials=credentials, x_api_key=x_api_key)
 
-    return media_checker
+    return asking(media_checker, Asks((all_perm, own_perm), any_of=True))
 
 
 RequireOverlayToken = Depends(require_overlay_token())
@@ -2749,7 +2750,7 @@ def require_ownership_permission(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    return checker
+    return asking(checker, Asks((all_perm, own_perm), any_of=True))
 
 
 @dataclass(frozen=True)

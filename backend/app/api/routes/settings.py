@@ -30,6 +30,8 @@ from backend.app.core.config import settings as app_settings
 from backend.app.core.credential_config import canonical_url, lock_credential_config, merge_secret_fields
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import refused_from_afar
 from backend.app.core.schema_repair_state import SchemaRepairPending
 from backend.app.core.tasks import spawn_background_task
 from backend.app.i18n.api_errors import json_error
@@ -133,6 +135,10 @@ ADMIN_SETTING_FIELDS = frozenset(
 )
 
 
+def _not_the_callers() -> HTTPException:
+    return refused_from_afar() if arrived_remote() else HTTPException(403, "Requires admin role for protected settings")
+
+
 async def _enforce_admin_settings(db: AsyncSession, changes: dict, user: User | None) -> None:
     protected = ADMIN_SETTING_FIELDS & changes.keys()
     if not protected or (user is not None and user.is_admin):
@@ -140,12 +146,12 @@ async def _enforce_admin_settings(db: AsyncSession, changes: dict, user: User | 
     # A write-only value has no legitimate equal-value full-form baggage.
     # Refuse before reading/comparing it, including empty and null guesses.
     if protected & SETTINGS_SECRETS:
-        raise HTTPException(status_code=403, detail="Requires admin role for protected settings")
+        raise _not_the_callers()
     current = (await _load_settings(db, effective_env=False)).model_dump()
     if any(key in protected and opaque_service_url(current.get(key)) for key in SERVICE_CREDENTIAL_URL_FIELDS):
-        raise HTTPException(status_code=403, detail="Requires admin role for protected settings")
+        raise _not_the_callers()
     if any(changes[key] != current.get(key) for key in protected):
-        raise HTTPException(status_code=403, detail="Requires admin role for protected settings")
+        raise _not_the_callers()
     # Equal protected fields are accepted as read-only full-form baggage. Do
     # not persist them: another administrator may change policy after our read.
     for key in protected:
@@ -155,7 +161,7 @@ async def _enforce_admin_settings(db: AsyncSession, changes: dict, user: User | 
 async def _refuse_by_role(db: AsyncSession, changes: dict, actions, user: User | None) -> None:
     """A save's refusals that depend on the caller's role alone (403); equal protected baggage is dropped."""
     if actions and not (user is not None and user.is_admin):
-        raise HTTPException(403, "Requires admin role for protected settings")
+        raise _not_the_callers()
     await _enforce_admin_settings(db, changes, user)
 
 

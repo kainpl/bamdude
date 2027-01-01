@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, or_, select, text, update
@@ -127,6 +127,7 @@ from backend.app.api.routes.support import init_debug_logging
 from backend.app.core import process_gc, process_resources, query_timing
 from backend.app.core.config import APP_VERSION, settings as app_settings
 from backend.app.core.database import async_session, engine, init_db
+from backend.app.core.remote_gate import remote_gate
 from backend.app.core.tasks import spawn_background_task
 from backend.app.core.websocket import ws_manager
 from backend.app.i18n.api_errors import install as install_api_error_translation
@@ -15407,6 +15408,7 @@ app = FastAPI(
     description="Archive and manage Bambu Lab 3MF files",
     version=APP_VERSION,
     lifespan=lifespan,
+    dependencies=[Depends(remote_gate)],
 )
 
 app.add_middleware(FarmReadyMiddleware)

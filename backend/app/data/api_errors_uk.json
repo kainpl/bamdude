@@ -1834,6 +1834,7 @@
   "This HMS code is already on the list": "Цей код HMS уже є в списку",
   "This installation does not include this file.": "Ця установка не містить цього файла.",
   "This is already commissioned. Revalue it instead.": "Це вже введено в експлуатацію. Переоцініть натомість.",
+  "This is not available when BamDude is opened from afar.": "Це недоступно, коли BamDude відкрито здалеку.",
   "This issue already has its dispatch note": "Ця видача вже має накладну",
   "This job cannot be moved. Review its source and state.": "Це завдання не можна перенести. Перевірте його джерело та стан.",
   "This job cannot be stopped": "Це завдання не можна зупинити",
