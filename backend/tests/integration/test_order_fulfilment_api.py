@@ -116,6 +116,28 @@ async def test_the_dialog_reads_the_orders_state_and_its_recipient(committing_cl
 
 
 @pytest.mark.asyncio
+async def test_packing_is_part_of_the_batch(committing_client, db_session, order):
+    size = {"name": "Small parcel", "length_mm": 210, "width_mm": 145, "height_mm": 85, "tare_g": 50}
+    group = {**size, "gross_g": 8000, "count": 2, "units": 3, "remember": True}
+    body = {
+        "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],
+        "packing": {"groups": [group]},
+    }
+    assert (await committing_client.post(_url(order), json=body)).status_code == 422
+    group["units"] = 2
+    response = await committing_client.post(_url(order), json=body)
+    assert response.status_code == 200, response.text
+    issue = await db_session.get(StockIssue, response.json()["issue_id"])
+    assert issue.units == 4
+    assert issue.packing["groups"][0]["gross_g"] == 8000
+    note = await committing_client.get(f"/api/v1/stock-issues/{issue.id}")
+    assert note.json()["packing"]["groups"][0]["units"] == 2
+    presets = (await committing_client.get("/api/v1/stock-issues/packing/boxes")).json()
+    assert size in presets
+    assert any(box["height_mm"] == 285 for box in presets)
+
+
+@pytest.mark.asyncio
 async def test_a_batch_is_performed_and_answers_its_issue(committing_client, db_session, order):
     body = {
         "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],

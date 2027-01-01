@@ -5247,7 +5247,23 @@ export interface FulfilmentLineBody {
 }
 
 /** `POST /projects/{id}/fulfilment` — one «Виконати». */
+export interface BoxSize {
+  name: string;
+  length_mm: number;
+  width_mm: number;
+  height_mm: number;
+  tare_g: number;
+}
+
+export interface BoxGroup extends BoxSize {
+  count: number;
+  gross_g: number;
+  units: number | null;
+  remember?: boolean;
+}
+
 export interface FulfilmentBody {
+  packing?: { groups: BoxGroup[] };
   lines: FulfilmentLineBody[];
   recipient: FulfilmentRecipient;
   waybill: string | null;
@@ -5396,6 +5412,7 @@ export interface DispatchNoteLine {
 
 /** `GET /stock-issues/{id}` — the document, drawn only from its snapshot. */
 export interface DispatchNote extends StockIssueRow {
+  packing?: { groups: BoxGroup[] };
   supplier: DispatchNoteSupplier;
   lines: DispatchNoteLine[];
 }
@@ -16017,6 +16034,17 @@ export const api = {
   /** Reports a dispatch note that has no report. */
   drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
     request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
+  drukarmySticker: (reportId: number) => fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/sticker.pdf`),
+  parcelDocuments: (reportId: number) =>
+    request<{ id: number; kind: string; place: number | null; version: number; created_at: string; current: boolean }[]>(
+      `/drukarmy/reports/${reportId}/documents`,
+    ),
+  saveParcelSticker: (reportId: number, waybill: string) =>
+    request<{ id: number }>(`/drukarmy/reports/${reportId}/documents/sticker`, {
+      method: 'POST', body: JSON.stringify({ waybill }),
+    }),
+  parcelDocument: (reportId: number, documentId: number) =>
+    fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/documents/${documentId}`),
   drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
   /** A `waybill` left out stays as it is. */
   drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null }) =>
@@ -18391,6 +18419,7 @@ export const api = {
   /** What each line of the order can assemble, receive and issue now. */
   getFulfilment: (orderId: number) => request<FulfilmentState>(`/projects/${orderId}/fulfilment`),
   /** One batch of the issue dialog; a refusal is the server's sentence and nothing is written. */
+  shippingBoxes: () => request<BoxSize[]>('/stock-issues/packing/boxes'),
   fulfilOrder: (orderId: number, body: FulfilmentBody) =>
     request<FulfilmentResult>(`/projects/${orderId}/fulfilment`, { method: 'POST', body: JSON.stringify(body) }),
   getStockOffers: (orderId: number) => request<StockOffer[]>(`/projects/${orderId}/stock-offers`),

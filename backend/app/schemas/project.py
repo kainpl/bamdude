@@ -11,6 +11,7 @@ from backend.app.schemas.drukarmy_report import DrukArmyReportIn
 from backend.app.schemas.order_auto_eject import AutoEjectSelection, AutoEjectSettings
 from backend.app.schemas.part_image import PartImageRef
 from backend.app.schemas.plate_fit import PlateFitConfirmation
+from backend.app.schemas.shipping_boxes import Packing
 from backend.app.schemas.version_lag import VersionLagOut
 
 #: The most one request may put on a line or move on a shelf. Far above any
@@ -1165,6 +1166,7 @@ class DocumentsSeenOut(DocumentsSeen):
 
 
 class FulfilmentIn(BaseModel):
+    packing: Packing | None = None
     lines: list[FulfilmentLineIn] = Field(default_factory=list, max_length=500)
     recipient: RecipientIn = Field(default_factory=RecipientIn)
     waybill: str | None = Field(default=None, max_length=WAYBILL_MAX)
