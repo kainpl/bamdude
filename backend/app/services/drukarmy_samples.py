@@ -231,12 +231,17 @@ async def _put(db: AsyncSession, row: DrukArmySample, **values: Any) -> None:
 # --- The press ---------------------------------------------------------------------------------------
 
 
-async def press(db: AsyncSession, take: DrukArmyTake, data: DrukArmySampleIn, *, actor: User) -> DrukArmySample:
-    """Write down that these files are to go to the take's curator. In the caller's transaction, the order's row
-    held. They join the sample the curator looks at now; else it is a new one."""
+async def is_wanted(db: AsyncSession, take: DrukArmyTake) -> None:
+    """Raises when nobody waits for a test print of this take, or for more of one."""
     status = await db.scalar(select(Project.status).where(Project.id == take.project_id))
     if take.da_state not in OPEN or status != "active":
         raise _refusal(409, "drukarmy_sample_not_needed", "PrintArmy does not wait for a test print of this order.")
+
+
+async def press(db: AsyncSession, take: DrukArmyTake, data: DrukArmySampleIn, *, actor: User) -> DrukArmySample:
+    """Write down that these files are to go to the take's curator. In the caller's transaction, the order's row
+    held. They join the sample the curator looks at now; else it is a new one."""
+    await is_wanted(db, take)
     rows, quality, now = await of_take(db, take.da_id), take.quality, drukarmy_takes._now()
     if _going(rows) is not None:
         raise _refusal(

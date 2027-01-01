@@ -1731,7 +1731,11 @@ async def _quiesce_library_previews() -> None:
     if not await downtime_photo_writes.quiesce():
         raise HTTPException(409, "Downtime photo writers have not stopped; retry restore after they finish")
     from backend.app.services.drukarmy_photos import photo_writes as batch_photo_writes
+    from backend.app.services.drukarmy_videos import videos as test_print_videos
 
+    # A video of a test print is stopped, its encoder with it (services/drukarmy_videos), before what it writes to.
+    if not await test_print_videos.quiesce_for_restore():
+        raise HTTPException(409, "PrintArmy videos have not stopped; retry restore after they finish")
     # And the photos of a batch (services/drukarmy_photos).
     if not await batch_photo_writes.quiesce():
         raise HTTPException(409, "PrintArmy photo writers have not stopped; retry restore after they finish")

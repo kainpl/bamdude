@@ -3,7 +3,8 @@ and drukarmy-quality).
 
 A parcel's report needs photos of the batch, and they are taken before it: with a telephone, over the
 packed box. So a photo is the order's from the moment it is added, and a report's or a test print's once one is
-written with it. A row may be a video too (``video``): a test print's, never a report's.
+written with it. A row may be a video too (``video``): a test print's, never a report's. What is sent for one is
+taken in and made by ``drukarmy_videos``, which writes its row and puts its files here through this module.
 
 * **It is never kept as sent.** PNG, JPEG and WebP are decoded (the header is asked first), turned upright,
   made at most 2000 px and saved as a JPEG with nothing but the colour profile. What is kept is what goes to
@@ -25,9 +26,10 @@ import asyncio
 import io
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Protocol
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile
@@ -38,6 +40,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
 from backend.app.core.database import take_write_lock
+from backend.app.i18n.api_errors import refusal_language, translate_sentence
 from backend.app.models.drukarmy import (
     FINISHED_REPORTS,
     FINISHED_SAMPLES,
@@ -61,7 +64,7 @@ MAX_PHOTO_BYTES = 20 * 1024 * 1024
 #: Asked of the header, before a pixel is decoded.
 MAX_PHOTO_PIXELS = 40_000_000
 #: Of one order, and with no report or test print yet.
-MAX_WAITING = 30
+MAX_WAITING, MAX_WAITING_VIDEOS = 30, 3
 SIDE, SMALL_SIDE = 2000, 480
 DECODES_AT_ONCE = 2
 
@@ -85,16 +88,30 @@ def _small(stored_name: str) -> str:
     return f"{stored_name.rpartition('.')[0]}.sm.jpg"
 
 
-def _paths(stored_name: str) -> list[Path]:
+def paths_of(stored_name: str) -> list[Path]:
     """The file and its small picture; nothing for a name that is not the writer's."""
     if not _STORED_NAME.fullmatch(stored_name or ""):
         return []
     return [safe_join_under(photos_root(), name, http=False) for name in (stored_name, _small(stored_name))]
 
 
+class Making(Protocol):
+    """A video being made."""
+
+    #: None – it waits for its turn.
+    percent: int | None
+
+    async def drop(self) -> None:
+        """Its row is gone: stop, and leave nothing of it."""
+
+
+#: The videos being made now, by their files' names. ``drukarmy_videos`` keeps it.
+making: dict[str, Making] = {}
+
+
 def file_of(photo: DrukArmyPhoto, *, small: bool = False) -> Path | None:
     """Of a video: the MP4, and its picture when ``small``."""
-    paths = _paths(photo.stored_name)
+    paths = paths_of(photo.stored_name)
     return paths[small] if paths else None
 
 
@@ -109,6 +126,14 @@ def _unlink_all(paths: Iterable[Path]) -> None:
             path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("PrintArmy: photo file %s was not removed: %s", path.name, type(exc).__name__)
+
+
+async def _clear(paths: Sequence[Path]) -> None:
+    """Their rows are gone. A video still being made is stopped first: it would put its files there again."""
+    for path in paths:
+        if (video := making.get(path.name)) is not None:
+            await video.drop()
+    await disk(_unlink_all, paths)
 
 
 # --- after the commit ------------------------------------------------------------------------
@@ -176,7 +201,7 @@ def _remove_after_commit(db: AsyncSession, names: Iterable[str]) -> None:
     if state is None:
         state = info[_STATE] = _Pending()
     for name in names:
-        state.paths += _paths(name)
+        state.paths += paths_of(name)
 
 
 @event.listens_for(Session, "after_transaction_create")
@@ -209,7 +234,7 @@ def _committed(session) -> None:
     except RuntimeError:
         logger.warning("PrintArmy: photo files were not removed after their commit: no running event loop")
         return
-    task = loop.create_task(disk(_unlink_all, list(state.paths)))
+    task = loop.create_task(_clear(list(state.paths)))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 
@@ -286,7 +311,7 @@ def _encoded(content: bytes) -> tuple[bytes, bytes, tuple[int, int]]:
 def _write(content: bytes, stored_name: str) -> tuple[int, int]:
     photo, small, size = _encoded(content)
     photos_root().mkdir(parents=True, exist_ok=True)
-    for path, data in zip(_paths(stored_name), (photo, small), strict=True):
+    for path, data in zip(paths_of(stored_name), (photo, small), strict=True):
         path.write_bytes(data)
     return size
 
@@ -311,7 +336,13 @@ def _out(photo: DrukArmyPhoto, report: str | None = None, sample: str | None = N
     """``report``, ``sample`` – the state of the one it goes with."""
     video = None
     if photo.video is not None:
-        video = DrukArmyVideo(state=photo.video, seconds=photo.seconds, percent=None, failure=photo.failure)
+        job = making.get(photo.stored_name)
+        video = DrukArmyVideo(
+            state=photo.video,
+            seconds=photo.seconds,
+            percent=job.percent if job is not None else None,
+            failure=translate_sentence(photo.failure, refusal_language()) if photo.failure else None,
+        )
     return DrukArmyPhotoOut(
         id=photo.id,
         name=photo.original_name,
@@ -350,6 +381,7 @@ async def shown(db: AsyncSession, photo_id: int) -> DrukArmyPhoto:
 
 #: With no report and no test print.
 _FREE = and_(DrukArmyPhoto.report_id.is_(None), DrukArmyPhoto.sample_id.is_(None))
+_UNMADE = (DrukArmyPhoto.video == "processing", DrukArmyPhoto.project_id.is_not(None))
 
 
 # --- adding ----------------------------------------------------------------------------------
@@ -372,6 +404,16 @@ async def _with_room(db: AsyncSession, project_id: int) -> None:
         raise HTTPException(409, f"An order may have at most {MAX_WAITING} photos that belong to no parcel yet")
 
 
+async def room_for_video(db: AsyncSession, project_id: int) -> None:
+    waiting = await db.scalar(
+        select(func.count())
+        .select_from(DrukArmyPhoto)
+        .where(DrukArmyPhoto.project_id == project_id, _FREE, DrukArmyPhoto.video.is_not(None))
+    )
+    if waiting >= MAX_WAITING_VIDEOS:
+        raise HTTPException(409, f"An order may have at most {MAX_WAITING_VIDEOS} videos that belong to no test print")
+
+
 async def add(db: AsyncSession, project_id: int, upload: UploadFile, actor: User) -> DrukArmyPhotoOut:
     """Keep one photo of an order made of a request, and commit it. All or nothing."""
     uploader = actor.id
@@ -380,39 +422,77 @@ async def add(db: AsyncSession, project_id: int, upload: UploadFile, actor: User
         content = await upload.read(MAX_PHOTO_BYTES + 1)
         if len(content) > MAX_PHOTO_BYTES:
             raise HTTPException(413, f"A photo may be at most {MAX_PHOTO_BYTES} bytes")
-        stored_name = f"{uuid4().hex}.jpg"
-        sent = False
-        try:
+        photo = DrukArmyPhoto(
+            project_id=project_id,
+            stored_name=f"{uuid4().hex}.jpg",
+            original_name=_display_name(upload.filename),
+            uploaded_by_id=uploader,
+        )
+
+        async def made() -> None:
             try:
-                width, height = await _decoded(content, stored_name)
+                photo.width, photo.height = await _decoded(content, photo.stored_name)
             except _Refused as refused:
                 raise HTTPException(422, str(refused)) from refused
-            await take_write_lock(db, Project.__table__, project_id)
-            await db.execute(select(Project.id).where(Project.id == project_id).with_for_update())
-            await _with_room(db, project_id)
-            photo = DrukArmyPhoto(
-                project_id=project_id,
-                stored_name=stored_name,
-                original_name=_display_name(upload.filename),
-                width=width,
-                height=height,
-                uploaded_by_id=uploader,
-            )
-            db.add(photo)
-            await db.flush()
-            out = _out(photo)
-            sent = True
-            await db.commit()
-        except BaseException as error:
-            if not await _landed(db, stored_name, sent):
-                raise
-            if not isinstance(error, Exception):
-                raise
-            logger.warning("PrintArmy: a photo was kept although its commit raised %s", type(error).__name__)
+
+        return await _kept(db, photo, paths_of(photo.stored_name), _with_room, made)
+
+
+async def add_video(
+    db: AsyncSession,
+    project_id: int,
+    *,
+    stored_name: str,
+    received: Path,
+    name: str | None,
+    seconds: int,
+    size: tuple[int, int],
+    uploader: int,
+) -> DrukArmyPhotoOut:
+    """Keep the row of a video that is to be made of ``received``, and commit it. All or nothing."""
+    photo = DrukArmyPhoto(
+        project_id=project_id,
+        stored_name=stored_name,
+        original_name=_display_name(name),
+        width=size[0],
+        height=size[1],
+        video="processing",
+        seconds=seconds,
+        uploaded_by_id=uploader,
+    )
+    return await _kept(db, photo, [received], room_for_video)
+
+
+async def _kept(
+    db: AsyncSession,
+    photo: DrukArmyPhoto,
+    files: Sequence[Path],
+    has_room: Callable[[AsyncSession, int], Awaitable[None]],
+    made: Callable[[], Awaitable[None]] | None = None,
+) -> DrukArmyPhotoOut:
+    """Write the row of ``files``, which ``made`` makes, and commit it. Without the row they go."""
+    stored_name, project_id, sent = photo.stored_name, photo.project_id, False
+    try:
+        if made is not None:
+            await made()
+        await take_write_lock(db, Project.__table__, project_id)
+        await db.execute(select(Project.id).where(Project.id == project_id).with_for_update())
+        await has_room(db, project_id)
+        db.add(photo)
+        await db.flush()
+        out = _out(photo)
+        sent = True
+        await db.commit()
+    except BaseException as error:
+        if not await _landed(db, stored_name, files, sent):
+            raise
+        if not isinstance(error, Exception):
+            raise
+        logger.warning("PrintArmy: a photo was kept although its commit raised %s", type(error).__name__)
     return out
 
 
-async def _landed(db: AsyncSession, stored_name: str, sent: bool) -> bool:
+async def _landed(db: AsyncSession, stored_name: str, files: Sequence[Path], sent: bool) -> bool:
     """After a failure: is the row there all the same? If it is not, its files go. An answer nobody can give
     leaves them: a file no row names is never shown, a row without its file is a photo lost."""
     try:
@@ -422,8 +502,36 @@ async def _landed(db: AsyncSession, stored_name: str, sent: bool) -> bool:
     except BaseException as error:
         logger.warning("PrintArmy: what became of a photo is not known (%s); its files stay", type(error).__name__)
         return False
-    await disk(_unlink_all, _paths(stored_name))
+    await disk(_unlink_all, files)
     return False
+
+
+# --- a video is made ---------------------------------------------------------------------------
+
+
+async def unmade(db: AsyncSession) -> list[DrukArmyPhoto]:
+    """The videos still to be made, in the order they came."""
+    return list(await db.scalars(select(DrukArmyPhoto).where(*_UNMADE).order_by(DrukArmyPhoto.id)))
+
+
+async def order_of_video(db: AsyncSession, photo_id: int) -> int | None:
+    """The order of a video still to be made; None – there is no such video any more."""
+    return await db.scalar(select(DrukArmyPhoto.project_id).where(DrukArmyPhoto.id == photo_id, *_UNMADE))
+
+
+async def video_ready(db: AsyncSession, photo_id: int, size: tuple[int, int]) -> bool:
+    """Its files are in their place. False – its row is gone. The caller commits, and holds the order's row."""
+    return await _say_of_video(db, photo_id, video="ready", width=size[0], height=size[1])
+
+
+async def video_failed(db: AsyncSession, photo_id: int, reason: str) -> bool:
+    """It could not be made. The same."""
+    return await _say_of_video(db, photo_id, video="failed", failure=reason)
+
+
+async def _say_of_video(db: AsyncSession, photo_id: int, **values) -> bool:
+    done = await db.execute(update(DrukArmyPhoto).where(DrukArmyPhoto.id == photo_id, *_UNMADE).values(**values))
+    return done.rowcount > 0
 
 
 # --- a report's ------------------------------------------------------------------------------
@@ -446,7 +554,7 @@ async def pictures(db: AsyncSession, report_id: int) -> list[Path]:
     rows = await db.scalars(
         select(DrukArmyPhoto.stored_name).where(DrukArmyPhoto.report_id == report_id).order_by(DrukArmyPhoto.id)
     )
-    return [_paths(name)[0] for name in rows]
+    return [paths_of(name)[0] for name in rows]
 
 
 async def bind(db: AsyncSession, report_id: int, photo_ids: Sequence[int], project_id: int | None) -> None:

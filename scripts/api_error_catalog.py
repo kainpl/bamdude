@@ -122,6 +122,8 @@ FORWARDED_RETURNS = frozenset(
 FORWARDED_EXCEPTIONS = frozenset(
     {
         "AdmissionClosed",
+        # Why a video was not made (services/drukarmy_videos): kept on its row and translated where it is shown.
+        "VideoNotMade",
         # A calibration mode not shipped yet: the session route answers 409 mode_not_implemented with it.
         "CalibModeNotImplementedError",
         # Notify! provider validation (notify_credentials), answered as 422 by the provider routes.

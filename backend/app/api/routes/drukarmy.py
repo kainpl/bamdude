@@ -35,6 +35,7 @@
     POST /drukarmy/reports/{id}/note    which dispatch note a report made on the site is of
     GET  /drukarmy/orders/{id}/photos  the photos of what was printed for it
     POST /drukarmy/orders/{id}/photos  add one
+    POST /drukarmy/orders/{id}/videos  add a video of its test print (the body is the file)
     GET  /drukarmy/photos/{id}        a photo, for an ``<img>``; ``?small=true`` – its small copy
     DELETE /drukarmy/photos/{id}      one no report is waiting for
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
@@ -113,6 +114,7 @@ from backend.app.services import (
     drukarmy_requests,
     drukarmy_sync,
     drukarmy_takes,
+    drukarmy_videos,
 )
 from backend.app.services.drukarmy_connection import Connection
 from backend.app.services.library_folder_access import FolderActor, request_actor
@@ -638,6 +640,21 @@ async def add_photo(
 ):
     """Add a photo (PNG, JPEG or WebP); what is kept says nothing of where it was taken."""
     return await drukarmy_photos.add(db, project_id, file, user)
+
+
+@router.post("/orders/{project_id}/videos", response_model=DrukArmyPhotoOut, status_code=201)
+async def add_video(
+    project_id: Number,
+    request: Request,
+    name: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_editor),
+):
+    """Add a video (MP4, MOV, WebM or MKV), the file itself as the body. It is made into what goes to PrintArmy
+    afterwards; what is kept says nothing of where it was taken."""
+    length = request.headers.get("content-length", "")
+    length = int(length) if length.isdecimal() else None
+    return await drukarmy_videos.receive(db, project_id, name, request.stream(), length, user)
 
 
 @router.delete("/photos/{photo_id}", status_code=204)
