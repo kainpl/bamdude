@@ -8,7 +8,7 @@ from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.user import User
-from backend.app.services import nova_poshta as np
+from backend.app.services import nova_poshta as np, np_quote
 
 router = APIRouter(prefix="/nova-poshta", tags=["stock"])
 
@@ -93,6 +93,24 @@ async def origins(user: User = Depends(shipper), db: AsyncSession = Depends(get_
 async def save_origins(body: np.Origins, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> Status:
     await db.execute(update(User).where(User.id == user.id).values(np_origins=body.model_dump(mode="json")["origins"]))
     return Status(configured=bool(await secret(user, db)), origins=body.origins)
+
+
+async def selected_origin(db: AsyncSession, user: User, name: str) -> np.Origin:
+    settings = await origins(user, db)
+    for item in settings.origins:
+        if item.name == name:
+            return item
+    raise HTTPException(409, "Choose an available origin.")
+
+
+@router.post("/quote")
+async def quote(
+    body: np_quote.Route, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_quote.Estimate:
+    origin = await selected_origin(db, user, body.origin)
+    credential = await secret(user, db)
+    await db.commit()
+    return await np_quote.estimate(credential, origin, body)
 
 
 @router.post("/directory")

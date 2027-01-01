@@ -238,6 +238,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 - **Each shipper owns their key and dispatch locations.** (`services/nova_poshta.py`). Verify a replacement against the saved directory without holding a database transaction. Guard: `test_nova_poshta.py`.
 
+- **One declared value covers the whole waybill.** Use the saved total or the amount entered for this shipment. Guard: `test_np_quote.py`.
+
 ### Filament, AMS, spools and slicing · [full text](docs/development/invariants/filament-and-slicing.md)
 
 - **A tray number is computed in one place** — `utils/tray_ids.py` and its twin `frontend/src/utils/trayIds.ts`. The unit's type comes from its `info` (sticky, else its id); a direct-connected rack (H3C, P3C) from `device.holder.info2`, else `default_nozzle_count > 2`; externals are stored `(255, 0..8)`. On a direct rack the tray decides the PrintTool, no `nozzle_mapping` is sent, and routing checks the spec of the hotend a tray leads to (`utils/direct_rack.py`, Bambu Studio's candidate rule); `tray_now` 255 is PrintTool 1's input only by the toolhead's `snow`. Its slot commands (load / unload, RFID, drying, K-profile, calibration) go out in Studio's rack form, and what a tray takes now has one reader, `direct_rack.slot_actions` (`services/direct_rack_actions.py`: the routes refuse by it, the status carries it, the frontend renders it). Guard: `test_tray_numbers_have_one_home.py` + `trayNumbersHaveOneHome.test.ts`. Vault: `inv-tray-number-one-home`.
