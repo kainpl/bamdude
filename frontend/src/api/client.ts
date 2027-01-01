@@ -16071,6 +16071,16 @@ export const api = {
   drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
     request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
   drukarmySticker: (reportId: number) => fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/sticker.pdf`),
+  parcelDocuments: (reportId: number) =>
+    request<{ id: number; kind: string; place: number | null; version: number; created_at: string; current: boolean }[]>(
+      `/drukarmy/reports/${reportId}/documents`,
+    ),
+  saveParcelSticker: (reportId: number, waybill: string) =>
+    request<{ id: number }>(`/drukarmy/reports/${reportId}/documents/sticker`, {
+      method: 'POST', body: JSON.stringify({ waybill }),
+    }),
+  parcelDocument: (reportId: number, documentId: number) =>
+    fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/documents/${documentId}`),
   drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
   /** A `waybill` left out stays as it is. */
   drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null }) =>

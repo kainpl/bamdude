@@ -16,6 +16,7 @@ import { goesNow } from './parcels';
 import { ReportDialog } from './ReportDialog';
 import { useParcelWords } from './requestText';
 import type { SiteParcel } from './useShipReport';
+import { ParcelDocuments } from './ParcelDocuments';
 
 /** Only an explicit press reads PrintArmy. Keep the PDF out of the query cache. */
 function ParcelSticker({ reportId }: { reportId: number }) {
@@ -203,6 +204,10 @@ function Parcel({ parcel, of, onEdit }: { parcel: DrukArmyShipment; of?: Of; onE
       {of?.block.shipping && !held && parcel.state === 'there' && parcel.method === 'np'
         && reportId !== null && issueId !== null && waybill && /^\d{14}$/.test(waybill) && !waybillThere && (
         <ParcelSticker key={`${reportId}-${waybill}`} reportId={reportId} />
+      )}
+      {of?.block.shipping && reportId !== null && issueId !== null && parcel.method === 'np' && parcel.state === 'there' && (
+        <ParcelDocuments key={`${reportId}-${waybill}-${waybillThere}`} reportId={reportId}
+          waybill={!held && !waybillThere && waybill?.match(/^\d{14}$/) ? waybill : null} />
       )}
       {todo.length > 0 && <div className="flex flex-wrap gap-2">{todo.map((action) => shown[action]())}</div>}
       <BatchPhotoList photos={parcel.photos} canDelete={Boolean(of?.block.shipping)} />
