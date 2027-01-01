@@ -14251,6 +14251,9 @@ export interface NpBooking {
 }
 
 export const api = {
+  submitParcel: (id: number, rule: ParcelRule, waybill: string, operation: string, place?: number) =>
+    request<{ id: number; state: string }[]>(`/nova-poshta/issues/${id}/print`,{method:'POST',body:JSON.stringify({ rule, waybill, operation, place })}),
+  parcelPrintStatus: (operation: string) => request<{ id: number; state: string }[]>(`/nova-poshta/print/${operation}`),
   parcelProfiles: () => request<{ profiles: ParcelProfile[] }>('/nova-poshta/profiles'),
   saveParcelProfiles: (profiles: ParcelProfile[]) => request<{ profiles: ParcelProfile[] }>('/nova-poshta/profiles', {
     method: 'PUT', body: JSON.stringify({ profiles }),

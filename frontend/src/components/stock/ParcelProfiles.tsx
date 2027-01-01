@@ -9,7 +9,7 @@ const field = 'rounded border border-bambu-gray/40 bg-bambu-dark p-2 text-white'
 const blank: ParcelProfile = { name: '', rules: [] };
 
 export function ParcelProfiles({ id, waybill }: { id: number; waybill: string }) {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const [open, setOpen] = useState(false);
   const [edit, change] = useState<ParcelProfile | null>(null);
   const [place, setPlace] = useState('');
@@ -17,6 +17,17 @@ export function ParcelProfiles({ id, waybill }: { id: number; waybill: string })
   const client = useQueryClient();
   const queryKey = ['parcel-profiles', user?.id];
   const prefs = useQuery({queryKey, queryFn: api.parcelProfiles, enabled: open && !!user, retry: false, gcTime: 0});
+  const [op, setOp] = useState('');
+  const devices = useQuery({ queryKey: ['parcel-devices', user?.id], queryFn: api.getLabelDevices,
+    enabled: open && hasPermission('label_jobs:create') && hasPermission('label_devices:read'), retry:false, gcTime:0 });
+  const send = useMutation({ retry:false, mutationFn: async (rule: ParcelRule) => {
+    const code = crypto.randomUUID();
+    setOp(code);
+    return api.submitParcel(id, rule, waybill, code, place ? Number(place) : undefined);
+  } });
+  const status = useQuery({ queryKey:['parcel-status', user?.id,op], queryFn:() => api.parcelPrintStatus(op),
+    enabled:open && !!op && !send.isPending, retry:false, gcTime:0,
+    refetchInterval: query => query.state.data?.some(j => ['claimed','queued'].includes(j.state)) ? 5000 : false });
   const list = prefs.data?.profiles ?? [];
   const profile = edit ?? list[0] ?? blank;
   const save = useMutation({mutationFn: api.saveParcelProfiles, retry: false,
@@ -65,6 +76,15 @@ export function ParcelProfiles({ id, waybill }: { id: number; waybill: string })
           <label><input type="checkbox" checked={rule.landscape} onChange={e => update(i,{landscape:e.target.checked})} /> {t('pp.wide')}</label>
           <label><input type="checkbox" checked={rule.grid} onChange={e => update(i,{grid:e.target.checked})} /> {t('pp.grid')}</label>
         </>}
+        {devices.data && <select aria-label={t('desktop.queue')} className={field} value={rule.destination}
+          onChange={e => update(i,{destination:e.target.value})}>
+          <option value="PDF">PDF</option>
+          {devices.data.filter(d => d.enabled && d.driver === 'windows-queue' && d.cassette_barcode === rule.sheet)
+            .map(d => <option key={d.id} value={d.installation_id}>{d.name || d.model}</option>)}
+        </select>}
+        {rule.destination !== 'PDF' && devices.data?.some(d => d.enabled && d.driver === 'windows-queue' && d.installation_id === rule.destination && d.cassette_barcode === rule.sheet) &&
+          <Button type="button" size="sm" disabled={!!op || !window.isSecureContext}
+            onClick={() => { if (window.confirm(t('desktop.confirm'))) send.mutate(rule); }}>{t('desktop.send')}</Button>}
         <Button type="button" size="sm" disabled={download.isPending} onClick={() => download.mutate(rule)}>PDF</Button>
         <Button type="button" size="sm" variant="secondary" onClick={() => update(i)}>{t('pp.remove')}</Button>
       </div>)}
@@ -80,6 +100,12 @@ export function ParcelProfiles({ id, waybill }: { id: number; waybill: string })
           onClick={() => save.mutate(rest)}>{t('pp.delete')}</Button>}
       </div>
     </>}
+    {op && <div role="status">
+      {status.data?.map(j => <p key={j.id}>#{j.id} · {t(`desktop.${j.state}`, { defaultValue:j.state })}</p>)}
+      {(send.isError || status.isError) && <p>{t('desktop.unknown')}</p>}
+      <Button size="sm" type="button" variant="secondary" disabled={send.isPending}
+        onClick={() => {setOp(''); send.reset();}}>{t('desktop.clear')}</Button>
+    </div>}
     {(prefs.isError || save.isError || download.isError) && <p role="alert">{t('pp.error')}</p>}
   </details>;
 }

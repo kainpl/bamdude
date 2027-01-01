@@ -206,6 +206,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### The Workshop: orders, products, stock · [full text](docs/development/invariants/workshop.md)
 
+- The Windows queue protocol uses one win: installation/slot per adopted destination and fixed paper. Reject changed queue identity and capabilities. A missing result after a claim is uncertain and must never requeue a parcel automatically. A driver receipt means submission only.
+
 - Print preferences are personal and ordered. The first profile is the default. Rendering is explicit and reads current server-generated copies only. The original carrier master must never enter the in-process renderer.
 
 - Only the booking owner may fetch private Nova Poshta markings. Place zero holds the unmodified master. Individual pages follow the carrier's sequence and must be complete, distinct and square. No shipment creation or retries on download.

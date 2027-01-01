@@ -5434,6 +5434,17 @@ export default {
     delete: "Delete profile",
     error: "Check the profile and saved labels for this dispatch.",
   },
+  desktop: {
+    queue: "Desktop queue",
+    confirm: "Submit to this Windows printer? Each label prints on a separate sheet.",
+    send: "Print via Bridge",
+    queued: "Queued",
+    claimed: "Handed to Bridge",
+    submitted: "Submitted to driver",
+    failed: "Check printer",
+    clear: "Close status",
+    unknown: "Check the printer and jobs before printing again.",
+  },
   drukarmyShip: {
     title: 'PrintArmy',
     report: 'Report to PrintArmy',

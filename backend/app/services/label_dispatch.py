@@ -337,6 +337,8 @@ async def enqueue_jobs(
 
     A network printer's queue is woken once the jobs are committed.
     """
+    if device.driver == "windows-queue":
+        raise HTTPException(409, "Use the parcel print profile for this desktop queue.")
     assert_job_size(spec, device, len(contexts) * copies)
     options = render_options(spec, device)
     jobs: list[LabelJob] = []
@@ -416,6 +418,34 @@ async def upsert_device(
 
     barcode = report.cassette.barcode if report.cassette else None
     width, height = cassette if cassette else (None, None)
+    if report.installation_id.startswith("win:") or report.driver == "windows-queue" or report.transport == "windows":
+        import re
+
+        if not (
+            re.fullmatch(r"win:[a-f0-9]{32}:[a-f0-9]{24}", report.installation_id)
+            and report.driver == "windows-queue"
+            and report.transport == "windows"
+            and report.protocol_version == 2
+            and report.sheet in ("101", "A4", "A3")
+            and report.dpi in (203, 300)
+            and report.model
+            and len(report.model) <= 64
+            and report.printable_width_mm
+            and report.printable_height_mm
+            and report.cassette is None
+        ):
+            raise HTTPException(422, "Incomplete Windows queue capabilities.")
+        barcode = report.sheet
+        width, height = report.printable_width_mm, report.printable_height_mm
+        if device and (
+            device.driver != report.driver
+            or device.model != report.model
+            or device.cassette_barcode != barcode
+            or device.cassette_width_mm != width
+            or device.cassette_height_mm != height
+            or round(device_dots_per_mm(device) * 25.4) != report.dpi
+        ):
+            raise HTTPException(409, "Adopt changed media or a different Windows queue with a new identifier.")
 
     reported = {
         "driver": report.driver,

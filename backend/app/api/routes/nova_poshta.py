@@ -12,7 +12,14 @@ from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.stock_issue import NpBooking
 from backend.app.models.user import User
-from backend.app.services import nova_poshta as np, np_booking, np_markings, np_quote, parcel_profiles as profiles
+from backend.app.services import (
+    nova_poshta as np,
+    np_booking,
+    np_markings,
+    np_quote,
+    parcel_bridge,
+    parcel_profiles as profiles,
+)
 
 router = APIRouter(prefix="/nova-poshta", tags=["stock"])
 
@@ -193,6 +200,22 @@ async def print_sheet(
             "Content-Disposition": f'attachment; filename="dispatch-{issue_id}.pdf"',
         },
     )
+
+
+@router.post("/issues/{issue_id}/print")
+async def desktop_print(
+    issue_id: int,
+    body: parcel_bridge.Submit,
+    user: User = Depends(shipper),
+    _: User | None = RequirePermission(Permission.LABEL_JOBS_CREATE, Permission.LABEL_DEVICES_READ),
+    db: AsyncSession = Depends(get_db),
+):
+    return await parcel_bridge.submit(db, user, issue_id, body)
+
+
+@router.get("/print/{operation}")
+async def desktop_status(operation: UUID, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)):
+    return await parcel_bridge.status(db, user, operation)
 
 
 @router.post("/directory")
