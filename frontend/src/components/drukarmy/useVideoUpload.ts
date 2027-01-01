@@ -42,7 +42,7 @@ export function useVideoUpload(orderId: number) {
     setPercent(null);
     void queryClient.invalidateQueries({ queryKey: orderBlockQuery(orderId).queryKey });
   };
-  return { upload, stop: () => sending.current?.abort(), percent, refused };
+  return { upload, stop: () => sending.current?.abort(), percent, refused, forget: () => setRefused(null) };
 }
 
 export type VideoUpload = ReturnType<typeof useVideoUpload>;

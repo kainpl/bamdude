@@ -115,7 +115,10 @@ export function SampleDialog({ order, block, check, sample, video, onClose }: {
       };
       return sample ? api.drukarmySampleChange(sample.id, body) : api.drukarmySample(orderId, body);
     },
-    onSuccess: onClose,
+    onSuccess: () => {
+      video.forget(); // it went without the one that did not come
+      onClose();
+    },
     onSettled: () => {
       sent.current = false;
       invalidateOrderViews(queryClient);

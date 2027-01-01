@@ -259,6 +259,20 @@ async def test_earlier_tries(s):  # noqa: F811
     assert (earlier["reasons"][0]["text"]["uk"], earlier["actions"]) == ("Слабкі шари", [])
 
 
+async def test_the_curator_has_this_try_before_them(s):  # noqa: F811
+    """What they returned stays at PrintArmy, and is not counted with the new kit."""
+    await sends(s, [*await s.photos(3), await s.video()])
+    assert ((shown := await check(s))["photos_there"], shown["videos_there"]) == (3, 1)
+    s.answers("rejected", words="Підсушіть пластик")
+    await s.passes(ROUND)
+    await sends(s, await s.photos(2), comment="Друга")
+    shown = await check(s)
+    assert (shown["state"], shown["photos_there"], shown["videos_there"]) == ("curator", 2, 0)
+    await sends(s, await s.photos(1), comment="Друга")
+    shown = await check(s)
+    assert (shown["photos_there"], shown["at_least"], len(shown["earlier"])) == (3, 1, 1)
+
+
 async def test_handed_in_on_the_site(s):  # noqa: F811
     for name in ("1.jpg", "2.jpg", "3.jpg"):
         s.there.hand_in(s.number, name)

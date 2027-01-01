@@ -495,6 +495,18 @@ describe('a video of the kit', () => {
     expect(names(shown)).toEqual(expect.arrayContaining(['Delete kit 1.mov', 'Delete kit 2.mov', 'Delete kit 3.mov']));
   });
 
+  it('says no more of a refused one once the test print has gone without it', async () => {
+    serve(checked({}, { photos: [photo(1), photo(2)] }));
+    show();
+    await press('Send a test print…');
+    const shown = await sample();
+    choose(shown, 500 * 1024 * 1024 + 1);
+    expect(await within(shown).findByRole('alert')).toHaveTextContent('kit.mov: A video may be at most 500 MB.');
+    fireEvent.click(submit(shown));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText(/^kit\.mov: /)).toBeNull();
+  });
+
   it('refuses a large video before it goes', async () => {
     const calls = uploads();
     show();

@@ -363,7 +363,7 @@ class DrukArmyCheck(BaseModel):
     #: Whose turn it is: ``needed`` and ``rejected`` – the maker's, ``curator`` – the curator's. ``over`` – the
     #: take ended, and only the tries are left to look at.
     state: Literal["needed", "going", "curator", "rejected", "accepted", "over"]
-    #: What DrukArmy has, however it got there.
+    #: What the curator looks at, however it got there; a kit they returned is not counted.
     photos_there: int
     videos_there: int
     #: Of a take that is returned; an older refusal is with its own try.

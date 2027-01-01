@@ -26,7 +26,7 @@ from backend.app.models.user import User
 from backend.app.schemas.drukarmy import DrukArmyCheck, DrukArmyPhotoOut, DrukArmyReason, DrukArmySampleOut
 from backend.app.schemas.drukarmy_sample import DrukArmySampleWindow
 from backend.app.services import drukarmy_photos, drukarmy_samples, drukarmy_videos
-from backend.app.services.drukarmy_reading import Check, Reason, read_check, read_reasons
+from backend.app.services.drukarmy_reading import Check, CheckFile, Reason, read_check, read_reasons
 from backend.app.services.drukarmy_sampling import OPEN, at_least, fresh_words
 from backend.app.utils.printer_configs import load_printer_config
 
@@ -55,7 +55,7 @@ async def of_order(
     status = await db.scalar(select(Project.status).where(Project.id == row.project_id))
     action = {"needed": "send", "rejected": "send", "curator": "more"}.get(state)
     returned = check if state == "rejected" else None
-    there = check.files if check is not None else ()
+    there = _before_the_curator(check, current)
     return DrukArmyCheck(
         state=state,
         photos_there=sum(not file.video for file in there),
@@ -93,6 +93,14 @@ def _is_about(state: str, last: DrukArmySample, files: Sequence[DrukArmyPhotoOut
     if state == "rejected":
         return last.verdict == state and check is not None and read_reasons(last.reasons) == check.reasons
     return state == "going" or last.verdict == state
+
+
+def _before_the_curator(check: Check | None, current: DrukArmySample | None) -> Sequence[CheckFile]:
+    """What they look at now. A kit they returned stays at PrintArmy beside the new one."""
+    if check is None:
+        return ()
+    returned = current.known or () if current is not None and current.rejected_then else ()
+    return [file for file in check.files if file.number not in returned]
 
 
 def _at_least(row: DrukArmyTake, check: Check | None) -> int:
