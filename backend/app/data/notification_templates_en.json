@@ -324,6 +324,26 @@
     "title_template": "PrintArmy sync paused by a restore",
     "body_template": "The restored backup holds connections to PrintArmy. BamDude does not ask PrintArmy by itself now: were two farms to use one connection, PrintArmy would close it for both. If the old farm no longer runs, press \"Resume the sync\" in Settings → Network → PrintArmy."
   },
+  "remote_access_widened": {
+    "name": "More is allowed from afar",
+    "title_template": "More is allowed from afar",
+    "body_template": "BamDude Cloud opened more for the work from afar: {groups}. If nobody of yours asked for it, turn the access off in Settings → Network → BamDude Cloud."
+  },
+  "remote_access_ending": {
+    "name": "The access from afar is ending",
+    "title_template": "The access from afar is ending",
+    "body_template": "The farm can be opened from afar until {when}. At home nothing changes."
+  },
+  "remote_access_unreachable": {
+    "name": "The farm does not answer at its address",
+    "title_template": "The farm does not answer at its address",
+    "body_template": "{address} does not lead to this farm, though the tunnel is connected. BamDude keeps trying; at home everything works."
+  },
+  "remote_access_stopped": {
+    "name": "The access from afar was turned off",
+    "title_template": "The access from afar was turned off",
+    "body_template": "{what} BamDude turned the access off. It can be turned on again only at home, in Settings → Network → BamDude Cloud."
+  },
   "git_backup_not_admitted": {
     "name": "Git backup paused",
     "title_template": "Git backup paused",

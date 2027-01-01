@@ -79,8 +79,12 @@ class CloudLink(Base):
     places: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     #: A person's own switch: this farm may be opened from afar (m345). Off until somebody turns it on.
     remote_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    #: Why BamDude turned it off by itself: ``someone_else``, ``page_differs``. NULL – a person did, or nobody.
+    remote_off_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
     #: The portal's last list of what may be done from afar, to say what a new one widens. It opens nothing.
     remote_actions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: The last notice that the package is ending: ``<its end>/<how long before it>``.
+    remote_end_told: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class CloudLinkPrinter(Base):

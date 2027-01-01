@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from backend.app.services.remote_access.groups import ACTIONS, CLOSED, DEFAULT_STATES, HIDDEN, RANK, RemoteLimits
+from backend.app.services.remote_access.groups import ACTIONS, CLOSED, DEFAULT_STATES, RANK, RemoteLimits
 
 _MAX_TOLD = 20
 
@@ -33,12 +33,10 @@ class Term:
     until: datetime | None
 
 
-@dataclass(frozen=True)
-class Taken:
-    """What a new list changed: the groups where more became possible, and what this release does not know."""
-
-    widened: tuple[str, ...]
-    ignored: tuple[str, ...]
+def widened(before: object, after: object) -> tuple[str, ...]:
+    """The groups where ``after`` allows more than ``before``, in the order of the release."""
+    was, now = _read(before)[0], _read(after)[0]
+    return tuple(key for key in ACTIONS if RANK[now[key]] > RANK[was[key]])
 
 
 def _read(actions: object) -> tuple[dict[str, str], tuple[str, ...]]:
@@ -64,8 +62,8 @@ class RemoteRules:
         self._ends: float | None = None
         self.term: Term | None = None
 
-    def take(self, actions: object, seconds_left: float | None, term: Term | None) -> Taken:
-        before = self._limits.states if self._limits else DEFAULT_STATES
+    def take(self, actions: object, seconds_left: float | None, term: Term | None) -> tuple[str, ...]:
+        """In force from now on. Returns what of the list this release does not know."""
         states, ignored = _read(actions)
         self._limits = RemoteLimits(states)
         self.term = term
@@ -74,12 +72,7 @@ class RemoteRules:
         if seconds_left is not None:
             sane = isinstance(seconds_left, (int, float)) and not isinstance(seconds_left, bool)
             self._ends = self._clock() + (seconds_left if sane and math.isfinite(seconds_left) else 0)
-        widened = tuple(key for key in ACTIONS if RANK[states[key]] > RANK[before.get(key, HIDDEN)])
-        return Taken(widened, ignored)
-
-    def restore(self, actions: object) -> None:
-        """The last list this farm was given, from the database: to compare the next one with, not to open anything."""
-        self._limits = RemoteLimits(_read(actions)[0])
+        return ignored
 
     def close(self) -> None:
         self._open = False

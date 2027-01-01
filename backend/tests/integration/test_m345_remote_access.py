@@ -36,7 +36,7 @@ async def old_db(db_session, test_engine, monkeypatch):
     await db_session.commit()
     async with test_engine.begin() as conn:
         await conn.exec_driver_sql("ALTER TABLE auth_sessions DROP COLUMN remote")
-        for column in ("remote_enabled", "remote_actions"):
+        for column in ("remote_enabled", "remote_off_reason", "remote_actions", "remote_end_told"):
             await conn.exec_driver_sql(f"ALTER TABLE cloud_link DROP COLUMN {column}")
     return test_engine
 
@@ -51,6 +51,7 @@ async def test_what_was_there_stays_as_it_was(old_db):
         assert session.remote is False
         link = await db.get(CloudLink, CLOUD_LINK_ROW_ID)
         assert (link.enabled, link.remote_enabled, link.remote_actions) == (True, False, None)
+        assert (link.remote_off_reason, link.remote_end_told) == (None, None)
         rights = {g.name: g.permissions for g in (await db.execute(select(Group))).scalars()}
     assert rights["Keepers"] == ["settings:read", "settings:update", "updates:apply"]
     assert rights["Viewers"] == ["settings:read"]

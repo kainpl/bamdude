@@ -14794,6 +14794,15 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:
         logging.getLogger(__name__).warning("Failed to start archive auto-purge sweeper: %s", e)
 
+    # The access from afar, before the link that opens it. Nothing opens until a person has turned it on and the
+    # portal has given a key.
+    try:
+        from backend.app.services.remote_access.service import remote_access
+
+        await remote_access.start(app)
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to start the access from afar: %s", e)
+
     # Cloud Link (opt-in, off by default). ``start()`` reads the pairing row
     # and returns having done nothing unless the link is enabled, paired and
     # not revoked — so an upgrade never connects a farm to anything.
@@ -14888,6 +14897,10 @@ async def _application_lifespan(app: FastAPI):
     yield
 
     # Shutdown
+    # Nobody comes from afar any more: what they would ask of goes next, and the tunnel program ends with its proof.
+    from backend.app.services.remote_access.service import remote_access
+
+    await remote_access.stop()
     # Worker group spec §3: nothing restarts from here on; a cycle still running past 10 s goes on owned.
     if not await worker_group.close("shutdown", within=10):
         logging.getLogger(__name__).warning("Worker group restart cycle was still running at shutdown")

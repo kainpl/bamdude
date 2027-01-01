@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from backend.app.services.remote_access.groups import ACTIONS, CLOSED
-from backend.app.services.remote_access.rules import RemoteRules, Term, steady_clock
+from backend.app.services.remote_access.rules import RemoteRules, Term, steady_clock, widened
 
 DEFAULTS = {key: action.default for key, action in ACTIONS.items()}
 
@@ -34,31 +34,32 @@ def test_what_the_portal_does_not_name_is_as_by_default(rules):
 
 
 def test_what_the_release_does_not_know_changes_nothing(rules):
-    taken = rules.take(
+    ignored = rules.take(
         {"people": "full", "teleport": "full", "camera": "view", "plugs": 7, "files": "view"}, None, None
     )
     assert rules.limits().states == {**DEFAULTS, "files": "view"}
-    assert sorted(taken.ignored) == ["camera=view", "people=full", "plugs=7", "teleport=full"]
+    assert sorted(ignored) == ["camera=view", "people=full", "plugs=7", "teleport=full"]
     assert not rules.limits().allows("users:create")
 
 
 def test_a_list_that_is_no_list_is_the_default_one(rules):
-    assert rules.take(None, None, None).ignored == ("None",)
+    assert rules.take(None, None, None) == ("None",)
     assert rules.limits().states == DEFAULTS
 
 
-def test_a_wider_list_is_told_and_a_narrower_one_is_not(rules):
-    assert rules.take({"settings": "full", "workshop": "hidden"}, None, None).widened == ("settings",)
-    assert rules.take({"settings": "full", "workshop": "hidden"}, None, None).widened == ()
-    assert rules.take({"settings": "full", "workshop": "view"}, None, None).widened == ("workshop",)
-    assert rules.take({}, None, None).widened == ("workshop",)
-
-
-def test_a_list_widened_while_the_farm_was_off_is_told_as_well(rules):
-    rules.restore({**DEFAULTS, "files": "view"})
-    assert not rules.open_now()
-    assert not rules.limits().allows("library:upload")
-    assert rules.take({}, None, None).widened == ("files",)
+@pytest.mark.parametrize(
+    ("before", "after", "wider"),
+    [
+        (None, {"settings": "full", "workshop": "hidden"}, ("settings",)),
+        ({"workshop": "hidden"}, {"workshop": "hidden"}, ()),
+        ({"workshop": "hidden"}, {"workshop": "view"}, ("workshop",)),
+        ({"settings": "full", "workshop": "view"}, {}, ("workshop",)),
+        ({"files": "view", "people": "full"}, {"people": "full"}, ("files",)),
+        ({}, {"camera": "hidden"}, ()),
+    ],
+)
+def test_what_a_new_list_widens(before, after, wider):
+    assert widened(before, after) == wider
 
 
 def test_before_the_first_list_nothing_is_possible(rules):

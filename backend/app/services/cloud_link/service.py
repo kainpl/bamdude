@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app.services.cloud_link.client import CloudLinkClient
 from backend.app.services.cloud_link.store import get_config, get_visible_set, prune_audit
 from backend.app.services.cloud_link.uplink import Uplink
+from backend.app.services.remote_access.service import remote_access
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,11 @@ class CloudLinkService:
         return self._lock
 
     @property
+    def connected(self) -> bool:
+        """Whether the portal is on the line now."""
+        return self.running and self._client is not None and self._client.connected
+
+    @property
     def running(self) -> bool:
         """Whether a client task is live. A task that ended by itself is not."""
         return self._task is not None and not self._task.done()
@@ -190,7 +196,7 @@ class CloudLinkService:
             # successful hello — that is the set ``flush`` must end up with,
             # and only a session can tell which of these printers are active.
             uplink.set_publish_set(published)
-            client = CloudLinkClient(session_factory=sessions, uplink=uplink)
+            client = CloudLinkClient(session_factory=sessions, uplink=uplink, remote=remote_access)
             hub = self._hub()
             hub.add_internal_listener(uplink.feed)
 
@@ -348,7 +354,7 @@ class CloudLinkService:
         return {
             "enabled": bool(config.enabled),
             "paired": bool(config.instance_id),
-            "connected": bool(self._client.connected) if self.running and self._client else False,
+            "connected": self.connected,
             "revoked": bool(config.revoked),
             "last_error": config.last_error,
             "last_connected_at": config.last_connected_at,

@@ -36,6 +36,11 @@ EVENT_CATALOG: dict[str, EventMeta] = {
     "git_backup_not_admitted": _e("warning", "system"),
     "octoeverywhere_restore_off": _e("warning", "system"),
     "drukarmy_sync_held": _e("warning", "system"),
+    # The farm opened from afar (``services/remote_access/notices.py``).
+    "remote_access_widened": _e("warning", "system"),
+    "remote_access_ending": _e("warning", "system"),
+    "remote_access_unreachable": _e("warning", "system"),
+    "remote_access_stopped": _e("error", "system"),
     "credentials_reissue_required": _e("warning", "system"),
     # The worker group (worker group spec §5): a service stopped until BamDude restarts, a broker that needs recovery.
     "worker_services_blocked": _e("error", "system"),
@@ -129,6 +134,10 @@ IN_APP_ONLY_EVENTS: frozenset[str] = frozenset(
         "git_backup_not_admitted",
         "octoeverywhere_restore_off",
         "drukarmy_sync_held",
+        "remote_access_widened",
+        "remote_access_ending",
+        "remote_access_unreachable",
+        "remote_access_stopped",
         "vp_upload_not_queued",
         "worker_services_blocked",
         "worker_broker_recovery_required",
