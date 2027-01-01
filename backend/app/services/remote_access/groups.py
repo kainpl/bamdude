@@ -210,6 +210,7 @@ _ROWS: tuple[tuple[tuple[Need, ...], tuple[Permission, ...]], ...] = (
             _P.EXTERNAL_LINKS_DELETE,
         ),
     ),
+    ((do("update"),), (_P.UPDATES_APPLY,)),
     ((do("firmware"),), (_P.FIRMWARE_UPDATE,)),
     (
         (do("people"),),

@@ -1,7 +1,7 @@
 """Immutable principals and short caller-owned credential transactions (G01 C)."""
 
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
@@ -11,11 +11,14 @@ from sqlalchemy.exc import DisconnectionError, InterfaceError, OperationalError,
 from sqlalchemy.orm import selectinload
 
 from backend.app.core.auth_runtime import auth_runtime
+from backend.app.core.remote_arrival import arrived_remote
 from backend.app.models.api_key import APIKey
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
 from backend.app.models.long_lived_token import LongLivedToken
-from backend.app.models.user import User
+from backend.app.models.user import AS_THE_REQUEST, User
+from backend.app.services.remote_access import rules
+from backend.app.services.remote_access.groups import RemoteLimits
 
 CREDENTIAL_CONTRACT_VERSION = 1
 
@@ -48,6 +51,9 @@ class FrozenAuthority:
     sid: str | None = None
     key_identity: str | None = None
     token_identity: str | None = None
+    # From afar: the list this authority was checked under. What it begins is finished by that list, so a narrower
+    # one, or the end of the term, never loses a result half-way. Not part of who it is.
+    limits: RemoteLimits | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,7 @@ class FreshPrincipal:
     api_key: APIKey | None = None
     long_lived_token: LongLivedToken | None = None
     auth_source: str | None = None
+    remote: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,13 @@ class IssuedSession:
     capture: FrozenAuthority
     user: User
     refresh_max_age: int | None = None
+
+
+def check_side(principal: FreshPrincipal) -> None:
+    """Asked where a credential is presented, never of work already begun: a session opens the side it was made on,
+    and keys and long-lived tokens are for the farm's own network."""
+    if principal.remote is not arrived_remote():
+        raise refused()
 
 
 def capture_account(user: User, *, independent: bool = False) -> AccountCapture:
@@ -280,6 +294,7 @@ def validate_loaded(capture, user, *, session=None, key=None, record=None, requi
     if not capture.account_identity or user.account_identity != capture.account_identity:
         raise refused()
     source = None
+    remote = False
     now = utcnow()
     if capture.kind in {"session", "pending"}:
         if capture.generation is None or capture.generation != user.session_generation:
@@ -296,6 +311,7 @@ def validate_loaded(capture, user, *, session=None, key=None, record=None, requi
             ):
                 raise refused()
             source = session.auth_source
+            remote = session.remote
     elif capture.kind == "key":
         if (
             key is None
@@ -330,6 +346,9 @@ def validate_loaded(capture, user, *, session=None, key=None, record=None, requi
             raise refused()
     else:
         raise refused()
+    limits = (capture.limits or rules.current.in_force()) if remote else None
+    # A sign-in that is not finished yet has no side of its own.
+    user.remote_limits = AS_THE_REQUEST if capture.kind == "pending" else limits
     if key is None:
         for permission in required_permissions:
             if not user.has_permission(getattr(permission, "value", permission)):
@@ -342,8 +361,9 @@ def validate_loaded(capture, user, *, session=None, key=None, record=None, requi
         capture.sid,
         capture.key_identity,
         capture.token_identity,
+        limits,
     )
-    return FreshPrincipal(user, actual, key, record, source)
+    return FreshPrincipal(user, actual, key, record, source, remote)
 
 
 @_database_boundary
@@ -364,7 +384,9 @@ async def validate_restore_actor(db, capture: FrozenAuthority) -> FreshPrincipal
     return principal
 
 
-async def stage_session(db, verified: VerifiedOutcome, *, remember_me: bool, existing_sid=None, issue_refresh=True):
+async def stage_session(
+    db, verified: VerifiedOutcome, *, remember_me: bool, remote: bool, existing_sid=None, issue_refresh=True
+):
     from backend.app.core.auth import (
         ACCESS_TOKEN_EXPIRE_MINUTES,
         create_access_token,
@@ -394,6 +416,7 @@ async def stage_session(db, verified: VerifiedOutcome, *, remember_me: bool, exi
             or session.revoked_at is not None
             or session.account_identity != pending.account_identity
             or session.generation != pending.generation
+            or session.remote is not remote
             or utc_naive(session.expires_at) <= now
         ):
             raise refused()
@@ -409,11 +432,16 @@ async def stage_session(db, verified: VerifiedOutcome, *, remember_me: bool, exi
             generation=pending.generation,
             auth_source=source,
             remember_me=remember_me,
+            remote=remote,
             created_at=now,
             expires_at=expires,
         )
         db.add(session)
-    capture = FrozenAuthority("session", pending.account_identity, principal.user.id, pending.generation, sid)
+    limits = rules.current.in_force() if remote else None
+    principal.user.remote_limits = limits
+    capture = FrozenAuthority(
+        "session", pending.account_identity, principal.user.id, pending.generation, sid, limits=limits
+    )
     raw = None
     if issue_refresh:
         raw = secrets.token_urlsafe(48)

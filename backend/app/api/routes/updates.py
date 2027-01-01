@@ -913,7 +913,7 @@ async def apply_update(
     background_tasks: BackgroundTasks,
     body: ApplyUpdateRequest | None = None,
     db: AsyncSession = Depends(get_db),
-    _: User | None = RequirePermission(Permission.SETTINGS_UPDATE),
+    _: User | None = RequirePermission(Permission.UPDATES_APPLY),
 ):
     """Apply available update (git fetch --tags + reset to target tag)."""
     global _update_status

@@ -64,6 +64,7 @@ from backend.app.core.auth_lifetime import (
 from backend.app.core.auth_runtime import auth_runtime
 from backend.app.core.oidc_env import env_bool
 from backend.app.core.permissions import DEFAULT_GROUPS
+from backend.app.core.remote_arrival import arrived_remote
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
 from backend.app.models.group import Group
@@ -122,7 +123,7 @@ def _user_to_response(user: User) -> UserResponse:
 
 
 async def _issue_refresh_cookie(db, response, request, *, verified: VerifiedOutcome, remember_me: bool, family_id=None):
-    issued = await stage_session(db, verified, remember_me=remember_me, existing_sid=family_id)
+    issued = await stage_session(db, verified, remember_me=remember_me, existing_sid=family_id, remote=arrived_remote())
     kwargs = {
         "key": REFRESH_TOKEN_COOKIE_NAME,
         "value": issued.raw_refresh,
@@ -474,7 +475,11 @@ async def setup_auth(request: SetupRequest, db: AsyncSession = Depends(get_auth_
         admin_user = result.scalar_one()
 
         issued = await stage_session(
-            db, VerifiedOutcome(capture_account(admin_user), "local"), remember_me=False, issue_refresh=False
+            db,
+            VerifiedOutcome(capture_account(admin_user), "local"),
+            remember_me=False,
+            remote=arrived_remote(),
+            issue_refresh=False,
         )
         await db.commit()
         access_token = issued.access_token

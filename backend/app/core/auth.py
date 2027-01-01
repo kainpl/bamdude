@@ -38,6 +38,7 @@ from backend.app.core.auth_lifetime import (
     capture_account,
     capture_ephemeral,
     capture_key,
+    check_side,
     guard_accounts,
     refused,
     stage_session,
@@ -48,6 +49,7 @@ from backend.app.core.auth_lifetime import (
 from backend.app.core.auth_runtime import auth_runtime
 from backend.app.core.database import async_session, get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.remote_arrival import arrived_remote
 from backend.app.models.api_key import APIKey
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
@@ -466,6 +468,7 @@ async def redeem_media_download_grant(raw: str, requirements):
         principal = await validate_captured(
             db, capture, required_permissions=required_permissions, printer_id=printer_id, proof=proof
         )
+        check_side(principal)
         result = await db.execute(
             delete(AuthEphemeralToken)
             .where(
@@ -635,6 +638,7 @@ async def create_refresh_token(db, *, authority: FrozenAuthority, remember_me: b
         db,
         VerifiedOutcome(capture_account(principal.user), principal.auth_source),
         remember_me=remember_me,
+        remote=principal.remote,
         existing_sid=authority.sid,
     )
     return issued.raw_refresh, issued.sid, issued.expires_at
@@ -670,7 +674,7 @@ async def verify_and_consume_refresh_token(db, raw_token: str):
     try:
         capture = capture_ephemeral(row)
         proof = await guard_accounts(db, [capture])
-        await validate_captured(db, capture, proof=proof)
+        check_side(await validate_captured(db, capture, proof=proof))
     except HTTPException as exc:
         if exc.status_code != 401:
             raise
@@ -1019,6 +1023,8 @@ async def _scan_api_key(credential: str, candidates: list[tuple[int, str]]) -> t
 
 
 async def _validate_api_key_authority(credential: str) -> APIKeyAuthority:
+    if arrived_remote():
+        raise APIKeyValidationFailure("invalid")  # a key is for programs on the farm's own network
     async with async_session() as db:
         auth_runtime.track_transaction(db)
         rows = (
@@ -1174,6 +1180,7 @@ async def _validate_jwt_authority(token: str) -> JWTAuthority:
             raise JWTValidationFailure("revoked")
         try:
             principal = await validate_captured(db, capture)
+            check_side(principal)
         except HTTPException as exc:
             if exc.status_code != 401:
                 raise
@@ -1631,6 +1638,8 @@ _APIKEY_DENIED_PERMISSIONS: frozenset[Permission] = frozenset(
         Permission.DRUKARMY_AUTH,
         # Settings administration (cred storage; rewriting these reaches SMTP/LDAP/MQTT).
         Permission.SETTINGS_UPDATE,
+        # Installing an update of BamDude restarts the farm's server: a person's decision.
+        Permission.UPDATES_APPLY,
         Permission.SETTINGS_BACKUP,
         Permission.SETTINGS_RESTORE,
         # User / group / API-key administration.
@@ -2895,6 +2904,7 @@ async def resolve_ephemeral_authority(
         principal = await validate_captured(
             db, capture, required_permissions=required_permissions, printer_id=printer_id, proof=proof
         )
+        check_side(principal)
         # An initial SELECT is only a candidate. Guard/authority reads can
         # suspend past expiry, deletion or numeric-PK reuse by another token.
         criteria = [

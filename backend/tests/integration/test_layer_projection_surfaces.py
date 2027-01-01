@@ -262,7 +262,9 @@ async def test_f22_actual_websocket_bootstrap_uses_file_projection(live, db_sess
     owner = User(username="layer-bootstrap-owner", role="admin", is_active=True)
     db_session.add(owner)
     await db_session.flush()
-    issued = await stage_session(db_session, VerifiedOutcome(capture_account(owner), "local"), remember_me=False)
+    issued = await stage_session(
+        db_session, VerifiedOutcome(capture_account(owner), "local"), remember_me=False, remote=False
+    )
     await db_session.commit()
     principal = SimpleNamespace(
         capture=issued.capture,

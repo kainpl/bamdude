@@ -60,10 +60,10 @@ def _user_to_response(user: User) -> UserResponse:
         email=user.email,
         role=user.role,
         is_active=user.is_active,
-        is_admin=user.is_admin,
+        is_admin=user.is_administrator,
         auth_source=getattr(user, "auth_source", "local"),
         groups=[GroupBrief(id=g.id, name=g.name) for g in user.groups],
-        permissions=sorted(user.get_permissions()),
+        permissions=sorted(user.granted_permissions()),
         created_at=user.created_at.isoformat(),
     )
 
@@ -308,7 +308,7 @@ async def update_user(
 
     stays_active = user.is_active if user_data.is_active is None else user_data.is_active
     stays_admin = new_role == "admin" or any(g.name == ADMIN_GROUP_NAME for g in new_groups)
-    if user.is_active and user.is_admin and not (stays_active and stays_admin):
+    if user.is_active and user.is_administrator and not (stays_active and stays_admin):
         await require_other_active_admin(
             db,
             user.id,
@@ -471,7 +471,7 @@ async def delete_user(
 
 
 async def _check_delete_target(db, user, current_user):
-    if user.is_active and user.is_admin:
+    if user.is_active and user.is_administrator:
         await require_other_active_admin(db, user.id, "Cannot delete the last admin user")
 
     # Prevent deleting yourself (only if auth is enabled and we have a current user)

@@ -12,7 +12,6 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from backend.app.core.credential_config import lock_credential_config
-from backend.app.core.permissions import Permission
 from backend.app.models.git_backup import GitBackupConfig, GitBackupLog
 from backend.app.models.user import User
 
@@ -48,7 +47,7 @@ async def approval_reason(db, config: GitBackupConfig, *, lock=False) -> str | N
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if user is None or not user.is_active or not user.is_admin or not user.has_permission(Permission.GIT_BACKUP):
+    if user is None or not user.is_active or not user.is_administrator:
         return "approver_not_authorized"
     return None
 

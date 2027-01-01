@@ -87,6 +87,10 @@ class RemoteRules:
     def limits(self) -> RemoteLimits:
         return self._limits or CLOSED
 
+    def in_force(self) -> RemoteLimits:
+        """What is allowed this minute: the list, or nothing once the access is closed or its time is out."""
+        return self.limits() if self.open_now() else CLOSED
+
     def open_now(self) -> bool:
         return self._open and (self._ends is None or self._clock() < self._ends)
 
@@ -95,3 +99,7 @@ class RemoteRules:
         if not self._open or self._ends is None:
             return None
         return max(0.0, self._ends - self._clock())
+
+
+# The process's one.
+current = RemoteRules()

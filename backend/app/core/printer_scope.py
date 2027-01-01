@@ -369,7 +369,7 @@ async def _restricted_group_ids(db: AsyncSession, user: Any) -> list[int]:
 def user_restricted(user: Any) -> bool:
     """Is this person limited to some printers? From the loaded groups, no database — for an
     answer that only says whether (``/auth/me``), never which."""
-    if user is None or user.is_admin:
+    if user is None or user.is_administrator:
         return False
     return any(g.restrict_printers for g in user.groups)
 
@@ -458,7 +458,7 @@ async def user_scope(db: AsyncSession, user: Any) -> Scope:
         return None
     if not user.is_active:
         return frozenset()
-    if user.is_admin:
+    if user.is_administrator:
         return None
     restricted = await _restricted_group_ids(db, user)
     if not restricted:
@@ -527,7 +527,7 @@ async def users_outside(db: AsyncSession, user_ids: Iterable[int], printer_id: i
     reach: dict[frozenset[int], frozenset[int]] = {}
     outside: set[int] = set()
     for user in (await db.execute(select(User).where(User.id.in_(limited)))).scalars():
-        if user.is_admin:
+        if user.is_administrator:
             continue
         groups = frozenset(g.id for g in user.groups if g.restrict_printers)
         if groups not in reach:

@@ -18,7 +18,7 @@ printer without a place does not show up each time the portal is out of reach.
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -77,6 +77,10 @@ class CloudLink(Base):
     slots_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     #: ``{total: {taken, of}, farm: {taken, of}, frees_at}`` of that answer.
     places: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: A person's own switch: this farm may be opened from afar (m345). Off until somebody turns it on.
+    remote_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    #: The portal's last list of what may be done from afar, to say what a new one widens. It opens nothing.
+    remote_actions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class CloudLinkPrinter(Base):
