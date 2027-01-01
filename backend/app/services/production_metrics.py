@@ -219,16 +219,8 @@ async def queue_metrics(db, emit, manager, now):
         )
 
 
-async def order_metrics_snapshot(db, emit):
-    order_ids = list(
-        (
-            await db.scalars(
-                select(Project.id).where(Project.status == "active").order_by(Project.id).limit(MAX_ORDERS + 1)
-            )
-        ).all()
-    )
-    active_count = await db.scalar(select(func.count()).select_from(Project).where(Project.status == "active"))
-    emit("active_orders", "Active order records, including any omitted by the bounded detail reader", active_count)
+async def orders_fit(db, order_ids):
+    """Bound Workshop hydration before loading the selected orders."""
     counts = [len(order_ids)]
     for statement in (
         select(func.count()).select_from(ProjectLine).where(ProjectLine.project_id.in_(order_ids)),
@@ -241,9 +233,22 @@ async def order_metrics_snapshot(db, emit):
         .where(PrintArchive.project_id.in_(order_ids), *live_archive_conditions()),
     ):
         counts.append(await db.scalar(statement))
-    bounded = all(
+    return all(
         n <= limit for n, limit in zip(counts, (MAX_ORDERS, MAX_LINES, MAX_ARCHIVES, MAX_PART_ROWS), strict=True)
     )
+
+
+async def order_metrics_snapshot(db, emit):
+    order_ids = list(
+        (
+            await db.scalars(
+                select(Project.id).where(Project.status == "active").order_by(Project.id).limit(MAX_ORDERS + 1)
+            )
+        ).all()
+    )
+    active_count = await db.scalar(select(func.count()).select_from(Project).where(Project.status == "active"))
+    emit("active_orders", "Active order records, including any omitted by the bounded detail reader", active_count)
+    bounded = await orders_fit(db, order_ids)
     emit(
         "order_details_available",
         "All active orders fit the documented hydration limits; 0 means detail metrics are omitted, not zero production",
@@ -446,8 +451,8 @@ async def print_cost_metrics(db, emit, now):
             )
 
 
-async def print_loss_metrics(db, emit, now):
-    """Filament only. Keep an interrupted run's unverified plate estimate separate."""
+def print_losses(*conditions):
+    """One row per loss for both rolling metrics and a scoped calendar-day digest."""
     # Same evidence as the archive card. Membership, not a join: a print can use many spools.
     booked = PrintArchive.id.in_(
         select(SpoolUsageHistory.archive_id).where(
@@ -467,7 +472,7 @@ async def print_loss_metrics(db, emit, now):
     # Zero means unknown except for an observed stop before the first layer.
     weight = case(((~outcomes.completed()) & (progress == 0), 0.0), (grams > 0, grams))
     # Missing weight and missing price are independent. A free spool is a known price.
-    losses = (
+    return (
         select(
             reason.label("reason"),
             basis.label("basis"),
@@ -478,10 +483,15 @@ async def print_loss_metrics(db, emit, now):
         .where(
             *live_archive_conditions(),
             rejected | outcomes.physical_failure() | outcomes.stopped(),
-            PrintArchive.completed_at.between(now - timedelta(days=max(WINDOW_DAYS.values())), now),
+            *conditions,
         )
         .subquery()
     )
+
+
+async def print_loss_metrics(db, emit, now):
+    """Filament only. Keep an interrupted run's unverified plate estimate separate."""
+    losses = print_losses(PrintArchive.completed_at.between(now - timedelta(days=max(WINDOW_DAYS.values())), now))
     columns = []
     for days in WINDOW_DAYS.values():
         within = losses.c.completed_at >= now - timedelta(days=days)

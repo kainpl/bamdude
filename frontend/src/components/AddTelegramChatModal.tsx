@@ -28,6 +28,8 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
   const [isActive, setIsActive] = useState(chat?.is_active ?? false);
   const [notifyEvents, setNotifyEvents] = useState<string[] | null>(chat?.notify_events ?? null);
   const [dailyDigest, setDailyDigest] = useState(chat?.daily_digest ?? false);
+  const [digestFormat, setDigestFormat] = useState(chat?.digest_format ?? 'full');
+  const [digestFinance, setDigestFinance] = useState(chat?.digest_finance ?? false);
   // Per-chat progress-milestone floor (#28): '' = inherit the global value,
   // '0' = always send, N = mute prints estimated shorter than N minutes.
   const [progressMinDuration, setProgressMinDuration] = useState<string>(
@@ -108,6 +110,8 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
       is_active: isActive,
       notify_events: notifyEvents,
       daily_digest: dailyDigest,
+      digest_format: digestFormat,
+      digest_finance: digestFinance,
       quiet_hours_enabled: quietHoursEnabled,
       quiet_hours_start: quietHoursEnabled ? quietHoursStart : null,
       quiet_hours_end: quietHoursEnabled ? quietHoursEnd : null,
@@ -374,10 +378,36 @@ export function AddTelegramChatModal({ chat, providerId, onClose }: AddTelegramC
           <div className="flex items-center justify-between">
             <label className="text-sm text-white">{t('telegram.dailyDigest')}</label>
             <Toggle
+              label={t('telegram.dailyDigest')}
               checked={dailyDigest}
               onChange={setDailyDigest}
             />
           </div>
+          {dailyDigest && (
+            <div className="space-y-2 py-2">
+              <label className="block text-sm text-bambu-gray">
+                {t('telegram.digestFormat')}
+                <Select
+                  className="mt-1 w-full"
+                  value={digestFormat}
+                  onChange={(e) => setDigestFormat(e.target.value as typeof digestFormat)}
+                >
+                  <option value="full">{t('telegram.digestFull')}</option>
+                  <option value="compact">{t('telegram.digestCompact')}</option>
+                  <option value="production">{t('telegram.digestProduction')}</option>
+                </Select>
+              </label>
+              {digestFormat === 'production' && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm text-white">{t('telegram.digestFinance')}</span>
+                  <Toggle label={t('telegram.digestFinance')} checked={digestFinance} onChange={setDigestFinance} />
+                </div>
+              )}
+              {digestFormat !== 'full' && (
+                <p className="text-xs text-bambu-gray">{t('telegram.digestHelp')}</p>
+              )}
+            </div>
+          )}
           {dailyDigest && telegramProvider && providerDigestOn && telegramProvider.daily_digest_time && (
             <p className="text-xs text-bambu-gray">
               {t('telegram.dailyDigestProviderTime', { time: telegramProvider.daily_digest_time })}

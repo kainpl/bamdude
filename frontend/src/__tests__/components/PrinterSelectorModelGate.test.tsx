@@ -24,6 +24,36 @@ const X1C = printer(3, 'Farm X1C', 'X1C');
 const MATRIX = { A1: [], P1S: [], X1C: ['P1S'] };
 
 describe('PrinterSelector – a file sliced for another model', () => {
+  it('orders rows naturally without changing the selection or the source array', async () => {
+    const printers = [10, 2, 11, 1, 12, 9].map((id) => ({
+      ...printer(id, `Mini-${id}`, 'A1'),
+      swap_mode_enabled: id !== 1,
+    }));
+    const onMultiSelect = vi.fn();
+    const names = () => screen.getAllByText(/^Mini-/).map((el) => el.textContent);
+    render(
+      <PrinterSelector
+        printers={printers}
+        selectedPrinterIds={[10]}
+        onMultiSelect={onMultiSelect}
+        allowMultiple
+        swapCompatible
+        showInactive
+        slicedForModel="A1"
+        modelMatrix={MATRIX}
+      />,
+    );
+
+    expect(names()).toEqual(['Mini-2', 'Mini-9', 'Mini-10', 'Mini-11', 'Mini-12']);
+    await userEvent.click(screen.getByText('Mini-2'));
+    expect(onMultiSelect).toHaveBeenLastCalledWith([10, 2]);
+    await userEvent.click(screen.getByText('show all'));
+    expect(names()).toEqual(['Mini-1', 'Mini-2', 'Mini-9', 'Mini-10', 'Mini-11', 'Mini-12']);
+    await userEvent.click(screen.getByText('Select all'));
+    expect(onMultiSelect).toHaveBeenLastCalledWith([10, 2, 11, 1, 12, 9]);
+    expect(printers.map((p) => p.id)).toEqual([10, 2, 11, 1, 12, 9]);
+  });
+
   it('marks the printer that cannot run it and keeps it out of Select all', async () => {
     const onMultiSelect = vi.fn();
     render(
