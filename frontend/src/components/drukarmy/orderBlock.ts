@@ -10,6 +10,12 @@ export const orderBlockQuery = (orderId: number) => ({
   queryFn: () => api.drukarmyOrder(orderId),
 });
 
+/** One kit of what the take is of, as the order's plan would print it: for the window of a test print and the plan. */
+export const sampleKitQuery = (orderId: number) => ({
+  queryKey: ['drukarmySampleKit', orderId] as const,
+  queryFn: () => api.drukarmySampleKit(orderId),
+});
+
 /** An answer that carries the block: a reading that started before it does not come over it. */
 export async function keepOrderBlock(queryClient: QueryClient, orderId: number, answer: DrukArmyOrder | null) {
   await queryClient.cancelQueries({ queryKey: queryKey(orderId) });

@@ -5370,6 +5370,12 @@ export default {
     },
     inNameOf: 'It goes in the name of {{name}}.',
     submit: 'Send',
+    plan: {
+      first: 'PrintArmy has not accepted a test print yet. Print one kit first.',
+      curator: 'The curator has the test print. It is too early to print the whole batch.',
+      going: 'The curator has not seen the test print yet. It is too early to print the whole batch.',
+      oneKit: 'Only one kit',
+    },
     video: {
       label: 'Video',
       limits: 'optional, up to 3 minutes and 500 MB',

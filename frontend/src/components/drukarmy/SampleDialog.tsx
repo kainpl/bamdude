@@ -10,7 +10,7 @@ import { FailureNote } from '../FailureNote';
 import { WorkshopDialog } from '../workshop/WorkshopDialog';
 import { AddVideo } from './AddVideo';
 import { AddPhotos } from './BatchPhotos';
-import { orderBlockQuery } from './orderBlock';
+import { orderBlockQuery, sampleKitQuery } from './orderBlock';
 import { PhotoTile } from './PhotoTile';
 import { useVariantWords } from './requestText';
 import { useBatchUpload } from './useBatchUpload';
@@ -80,7 +80,7 @@ export function SampleDialog({ order, block, check, sample, video, onClose }: {
     },
     ...once,
   });
-  const kit = useQuery({ queryKey: ['drukarmySampleKit', orderId], queryFn: () => api.drukarmySampleKit(orderId), ...once });
+  const kit = useQuery({ ...sampleKitQuery(orderId), ...once });
 
   // Its files as they are now: one may have got there since the window opened.
   const live = check.sample?.id === sample?.id ? check.sample : sample;
