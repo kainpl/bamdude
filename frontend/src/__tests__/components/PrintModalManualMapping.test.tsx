@@ -220,13 +220,14 @@ describe('who chose the trays', () => {
     const picks = await findAllByHint('Auto-matched');
     // Server assignment wins over the local tray-0 provisional preference.
     await waitFor(() => expect(picks[0]).toHaveAttribute('data-value', '1'));
+    // The rows stand by name: the first one is «Second printer», though it was picked second.
     chooseSlot(picks[0], 0);
     const submit = screen.getByRole('button', { name: /queue to 2 printers/i });
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[0]).toMatchObject({ queue_id: 1, manual_mapping: true, ams_mapping: [0] });
-    expect(posts[1]).toMatchObject({ queue_id: 2, manual_mapping: false, ams_mapping: [1] });
+    expect(posts[0]).toMatchObject({ queue_id: 1, manual_mapping: false, ams_mapping: [1] });
+    expect(posts[1]).toMatchObject({ queue_id: 2, manual_mapping: true, ams_mapping: [0] });
   });
 
   it('undoing the only slot set by hand makes the add automatic again (G03 R7-L2)', async () => {
