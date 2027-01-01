@@ -60,6 +60,9 @@ FORWARDED_CALL_ARG_INDEX = {
     # ``MixRefusal(code, sentence, **facts)`` (services/mix_edits, G01·Н): built by helpers and raised
     # later; the slice job's sentence, and at the slice door ``{"error": code, "message": sentence, **facts}``.
     "MixRefusal": 1,
+    # ``_refusal(status, code, message)`` (services/drukarmy_connection, services/product_variants): returned by
+    # helpers as well (``_changed()``), so every call is scanned.
+    "_refusal": 2,
     # ``_refuse_dispatch(job, reason)`` (services/background_dispatch): a print refused before its runner.
     "_refuse_dispatch": 1,
 }
@@ -67,13 +70,11 @@ FORWARDED_CALL_ARG_INDEX = {
 # Domain exceptions that routes forward verbatim (``detail=str(exc)``). Their
 # messages are API-facing by construction, so the guard demands a translation.
 # Forwarded refusals whose sentence is NOT the first argument: ``VariantError(status,
-# detail)`` and its builder ``_refusal(status, code, message)`` (services/product_variants,
-# WS-13 E1) — the index of the argument that carries the sentence (or ``{"message": …}``).
+# detail)`` (services/product_variants, WS-13 E1) — the index of the argument that carries the sentence (or ``{"message": …}``).
 # ``DownloadRefused(status, code, message)`` (services/media_downloads, G10 D) is answered
 # as ``{"error": code, "message": message}``.
 FORWARDED_ARG_INDEX = {
     "VariantError": 1,
-    "_refusal": 2,
     "ConnectorRefusal": 2,
     "DownloadRefused": 2,
     # ``EditRefused(status, code, message)`` (services/timelapse_editor, G10 E), answered the same way.

@@ -1951,7 +1951,8 @@ async def delete_project(
                 raise HTTPException(status_code=e.status, detail=str(e)) from e
         early_state.update(project=fresh, owns=owns)
 
-    async with claim_lanes(db, sorted(lanes), before_db=early):
+    # A file of its test print may be going to DrukArmy: it is cut off, and no other one is opened until it is gone.
+    async with drukarmy_samples.no_files_of(db, project_id), claim_lanes(db, sorted(lanes), before_db=early):
         response = await _delete_project_in_lanes(
             db,
             project_id,

@@ -384,7 +384,8 @@ async def read_order(
     else:
         take_id = await drukarmy_takes.own_take(db, user, project_id)
         try:
-            await drukarmy_sync.settle(db, take_id, by_person=True)
+            if not drukarmy_sync.sync_runtime.sends_sample(take_id):  # it goes for minutes, and is read there
+                await drukarmy_sync.settle(db, take_id, by_person=True)
         except HTTPException as e:
             if drukarmy_connection.code_of(e) != "drukarmy_busy":  # its photos are going there now
                 raise
