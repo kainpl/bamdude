@@ -215,10 +215,11 @@ async def test_unknown_booking_holds_photos_even_on_refresh(ships):
     assert await ships.states() == ["waiting"]
     assert ships.sent() == []
     note = await ships.db.get(StockIssue, ships.issue)
-    booking.waybill = note.waybill = WAYBILL
+    # Confirmed carrier bookings store the canonical 14 digits, without display spacing.
+    booking.waybill = note.waybill = THERE
     await ships.db.commit()
     await ships.passes(2 * ROUND)
-    assert [r["ttn"] for r in ships.sent()] == [WAYBILL]
+    assert [r["ttn"] for r in ships.sent()] == [THERE]
 
 
 async def test_one_note_one_report(ships):
