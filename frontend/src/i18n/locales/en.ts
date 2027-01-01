@@ -5322,7 +5322,7 @@ export default {
     deleteKey: 'Remove key',
     confirm: 'Confirm removal',
     stored: 'Key stored. The first location is the default.',
-    tls: 'Open BamDude over HTTPS or on localhost to enter a key.',
+    tls: 'HTTP sends the key without encryption. Use a trusted network.',
     keyError: 'Could not update the key. Check its format and server encryption.',
     title: "Nova Poshta · dispatch locations",
     off: "Personal server key missing. You can still dispatch manually.",
