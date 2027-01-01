@@ -63,7 +63,6 @@ it('requires a choice even for a single branch and clears stale matches', async 
   const search = vi.spyOn(api, 'npDirectory').mockResolvedValue([{ ref: 'one', name: 'Example' }]);
   const choose = vi.fn();
   render(<NpLookup kind="branches" parent="city" value="" choose={choose} />);
-  fireEvent.click(screen.getByRole('button'));
   const select = await screen.findByRole('combobox');
   expect(search).toHaveBeenCalledWith('branches', 'city', '', 1);
   expect(choose).not.toHaveBeenCalledWith('one');
@@ -72,4 +71,19 @@ it('requires a choice even for a single branch and clears stale matches', async 
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'new' } });
   expect(choose).toHaveBeenLastCalledWith('');
   search.mockRestore();
+});
+
+it('shows account choices and fills the contact phone without a search', async () => {
+  const status = vi.spyOn(api, 'npOrigins').mockResolvedValue({configured:true, origins:[]});
+  const search = vi.spyOn(api,'npDirectory').mockImplementation(async kind => kind==='senders'
+    ? [{ref:'one',name:'Test sender'}] : [{ref:'contact', name:'Test person', phone:'380000000000'}]);
+  try {
+    render(<Origins userId={245} />);
+    fireEvent.click(await screen.findByRole('button',{name:/Add .*|Додати місце/i}));
+    fireEvent.click(await screen.findByText('Test sender'));
+    expect(search).toHaveBeenCalledWith('senders',undefined,'',1);
+    fireEvent.click(await screen.findByText('Test person'));
+    expect(screen.getByDisplayValue('380000000000')).toBeVisible();
+    expect(search).toHaveBeenCalledWith('contacts','one','',1);
+  } finally {status.mockRestore();search.mockRestore();}
 });

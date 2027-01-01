@@ -14179,7 +14179,7 @@ export interface NpOrigin {
   payment: 'Cash' | 'NonCash';
   declared_per_unit: number;
 }
-export interface NpEntry { ref: string; name: string; city?: string | null }
+export interface NpEntry { ref: string; name: string; phone?: string | null; city?: string | null }
 export interface NpKeyCheck {
   status: 'ok' | 'missing' | 'unreadable' | 'denied' | 'refused' | 'unavailable';
   senders: number | null;

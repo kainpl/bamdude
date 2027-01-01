@@ -168,3 +168,57 @@ async def test_never_expose_key_or_auto_select(monkeypatch):
     with pytest.raises(np.Unavailable) as caught:
         await np.lookup(identity, request)
     assert key not in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_rotation_retains_key_on_incompatible_contact_and_outage(committing_client, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from backend.app.core import encryption
+
+    monkeypatch.setattr(encryption, "_fernet_instance", Fernet(Fernet.generate_key()))
+    url = ROOT + "/key"
+    old, new = uuid4().hex, uuid4().hex
+    origin = dict(
+        name="Depot",
+        phone="380000000000",
+        payer="Sender",
+        payment="Cash",
+        declared_per_unit=1,
+        kind="Doors",
+        **{k: str(uuid4()) for k in ["sender", "contact", "city", "address"]},
+    )
+    client = committing_client
+    assert (await client.put(url, json={"key": old})).is_success
+    assert (await client.put(ROOT + "/origins", json={"origins": [origin]})).is_success
+    seen = []
+
+    async def sender(self, endpoint, *, json):
+        seen.append(json["apiKey"])
+        method = json["calledMethod"]
+        if mode == "down" and seen[-1] == new:
+            raise httpx.ConnectTimeout("test")
+        if method == "getCounterparties":
+            assert "FindByString" not in json["methodProperties"]
+            data = [{"Ref": origin["sender"], "Description": "Person"}]
+        elif method == "getCounterpartyContactPersons":
+            data = [
+                {
+                    "Ref": origin["contact"],
+                    "FirstName": "Person",
+                    "Phones": "380000000001" if mode == "wrong" else origin["phone"],
+                }
+            ]
+        else:
+            assert method == "getCounterpartyAddresses"
+            data = [{"Ref": origin["address"], "Description": "Street", "CityRef": origin["city"]}]
+        return httpx.Response(200, json={"success": True, "data": data}, request=httpx.Request("POST", endpoint))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", sender)
+    for case, code in [("wrong", 409), ("down", 503), ("ok", 200)]:
+        mode = case
+        response = await client.request("PUT", url, json={"key": new})
+        assert response.status_code == code and new not in response.text and old not in response.text
+        await client.request("POST", url + "/check")
+        assert seen[-1] == (new if code == 200 else old)
+        assert (await client.get(ROOT + "/origins")).json()["origins"] == [origin]

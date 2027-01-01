@@ -44,7 +44,7 @@ class DirectoryRequest(BaseModel):
 
     def request(self):
         props = {"Page": str(self.page), "Limit": "50"}
-        if self.query:
+        if self.query and self.kind not in ("senders", "contacts", "addresses"):
             props["FindByString"] = self.query
         if self.kind == "senders":
             return "Counterparty", "getCounterparties", {**props, "CounterpartyProperty": "Sender"}
@@ -64,6 +64,7 @@ class Entry(BaseModel):
     ref: UUID
     name: str
     city: UUID | None = None
+    phone: str | None = None
 
 
 class Unavailable(Exception):
@@ -176,6 +177,8 @@ async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entr
     for row in rows[:50]:
         try:
             title = row.get("Description") or row.get("DescriptionUA")
+            if not title and request.kind in ("senders", "contacts"):
+                title = " ".join(str(row.get(field) or "") for field in ("LastName", "FirstName", "MiddleName")).strip()
             if not title:
                 continue
             if request.kind == "cities":
@@ -183,9 +186,40 @@ async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entr
                     filter(None, [title, row.get("AreaDescription"), row.get("SettlementTypeDescription")])
                 )
             entry = Entry(ref=row["Ref"], name=title, city=row.get("CityRef") or None)
+            if request.kind == "contacts":
+                number = str(row.get("Phones") or row.get("Phone") or "").strip().removeprefix("+")
+                if len(number) == 12 and number.startswith("380") and number.isascii() and number.isdigit():
+                    entry.phone = number
             if request.kind == "branches" and entry.city != request.parent:
                 continue
             result.append(entry)
         except (KeyError, ValueError, TypeError):
             continue
     return result
+
+
+async def verify_replacement(encrypted: str, origins: list[Origin]) -> bool:
+    """Verify before writing. An incomplete directory must not orphan saved origins."""
+    senders = await lookup(encrypted, DirectoryRequest(kind="senders"))
+    if not senders:
+        return False
+    contacts = {}
+    addresses = {}
+    for origin in origins:
+        if not any(sender.ref == origin.sender for sender in senders):
+            return False
+        if origin.sender not in contacts:
+            contacts[origin.sender] = await lookup(encrypted, DirectoryRequest(kind="contacts", parent=origin.sender))
+        if not any(
+            c.ref == origin.contact and (not c.phone or c.phone == origin.phone) for c in contacts[origin.sender]
+        ):
+            return False
+        # Public warehouses are independent of the sender. Door addresses belong to that account.
+        if origin.kind == "Doors":
+            if origin.sender not in addresses:
+                addresses[origin.sender] = await lookup(
+                    encrypted, DirectoryRequest(kind="addresses", parent=origin.sender)
+                )
+            if not any(a.ref == origin.address and a.city == origin.city for a in addresses[origin.sender]):
+                return False
+    return True
