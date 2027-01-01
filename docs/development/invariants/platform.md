@@ -40,6 +40,50 @@ The owner's choice (2026-12-09): the em dash `—` is hard to read in an interfa
 
 The parent runtime that owns a child process/RPC logs service readiness, loss and restart, then wraps each meaningful operation with a start and terminal outcome (success, failure, timeout or cancellation), elapsed time, a correlation ID and a safe result summary or sanitized failure reason. A child's stdout/stderr may only reach a bounded diagnostic buffer; an HTTP 200, queued task or `health=ready` is not proof of completed work. Aggregate hot paths such as camera frames, scan pages and polling instead of logging every event; never log credentials, raw payloads or sensitive paths. Verify success and failure visibility in the parent logger with a real worker test. Vault: `40-invariants/inv-local-microservice-parent-log.md`.
 
+## A printer's serial goes to the portal in one frame only, after a person agreed and the printer answered under it
+
+The portal of BamDude Cloud counts places in a package by a printer's serial: a
+farm's own identity can be wiped, and a printer number on a farm says nothing.
+So the farm tells it serials, and this is the only thing of the farm that does.
+
+**One frame.** `printer_claims` is built by `services/cloud_link/claims.collect`
+and sent by `client._tell_claims`. No state, event, command result, log line,
+audit row or answer of the API carries a serial for it; the page is told words
+(`claims.slot_words`), not numbers.
+
+**After an agreement.** `cloud_link.serials_agreed_at` is set by pairing, whose
+form says what goes to the portal beside its button, and by *Send the serials*
+for a farm paired earlier. Only then does `hello` offer `printer_claims`. An
+unpair clears it: the next pairing may be with another account, and asks again.
+
+**After a proof.** A person can type any number on the printer's card. A number
+counts once the printer has reported on a connection made with it, because a
+printer publishes only on the topic of its own serial. The proof is kept
+(`cloud_link_printers.proven_serial`): after a start no printer is on the line
+yet, and a list without them would read as «all taken off» and give up their
+places. A changed serial is proven anew.
+
+**The list is whole.** What is not on it was taken off, and its place comes free
+in 24 hours. Hence a switched-off printer, and one in maintenance mode, stays on
+it, and the page keeps a published printer in maintenance mode in its list – a
+save of another box must not give its place up. An archived one is off it.
+
+**Who has a place is the portal's answer.** `printer_slots` is stored whole
+(`store.set_slots`) and holds until the next one, also without a connection and
+after a restart. `ok` is the only word that means yes; the portal may learn new
+ones. What is published is `store.get_visible_set`: the publish set by itself is
+what a person ticked, and only the page reads it. A printer that lost its place
+leaves the uplink at once, one that got a place comes with the next snapshot.
+
+**An older portal stays served.** Without `printer_claims` in the `accepts` of
+its `hello_ok`, or without an agreement, the exchange is what it was, the kept
+answer is forgotten and everything published is shown. The portal is deployed
+before the farms.
+
+Guards: `test_cloud_link_claims.py`, `test_cloud_link_client.py` (the exchange
+with a stand-in portal), `test_cloud_link_routes.py`. Vault:
+`40-invariants/inv-cloud-serial-in-one-frame.md`.
+
 ## Every worker on the shared broker is a member of one group, and the group has one protocol
 
 `services/worker_group.py` is the registry of every worker that uses the local worker broker: the broker itself, the preview runtime, the library preview jobs, 3MF analysis, assembly, the library file service and part thumbnails. A member is an entry with its modules, its `/system/info` field, `start`, a one-time `stop` that answers whether its processes are proven gone, `current` and `health`. The lifespan starts the group in its start order and stops it in its shutdown order; a restore closes the group before it reads the first worker and stops part render and the previews through their members; shutdown closes it first. Nothing else starts or stops a member, and every reader of a member's health — `/system/info`, MCP `bamdude_get_system_health`, the support bundle — takes it through `worker_group.member_health`.
