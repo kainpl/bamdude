@@ -4,6 +4,8 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Added
 
+- Choose a personal print profile for PDF reprints, including a no-print option, 101 mm labels and A4/A3 sheets.
+
 - Save the carrier's original PDF and a separate printable marking for each place on a confirmed dispatch.
 
 - Let a shipper opt into one Nova Poshta booking with a partial dispatch and an optional PrintArmy photo report.

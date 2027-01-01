@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
+import { ParcelProfiles } from './ParcelProfiles';
 import { Markings } from './Markings';
 import { Button } from '../Button';
 
@@ -26,6 +27,8 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
   });
   if (!user) return null;
   return (
+    <>
+    {(query.data?.waybill || waybill) && <ParcelProfiles id={id} waybill={query.data?.waybill || waybill || ''} />}
     <details className="my-2 space-y-2 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">{t('npBill.title')}</summary>
       {query.data?.needs_check && <p role="alert">{t('npBill.unknown')}</p>}
@@ -39,5 +42,6 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
         </div>}
       {(query.isError || link.isError) && <p role="alert">{t('npBill.error')}</p>}
     </details>
+    </>
   );
 }

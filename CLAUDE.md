@@ -206,6 +206,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### The Workshop: orders, products, stock · [full text](docs/development/invariants/workshop.md)
 
+- Print preferences are personal and ordered. The first profile is the default. Rendering is explicit and reads current server-generated copies only. The original carrier master must never enter the in-process renderer.
+
 - Only the booking owner may fetch private Nova Poshta markings. Place zero holds the unmodified master. Individual pages follow the carrier's sequence and must be complete, distinct and square. No shipment creation or retries on download.
 
 - A carrier booking commits with the issue and optional report before the sole external save. A missing waybill holds the report, including on a full refresh. Reconcile by operation and issue instead of creating a second issue.

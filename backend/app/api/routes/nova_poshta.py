@@ -12,7 +12,7 @@ from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.stock_issue import NpBooking
 from backend.app.models.user import User
-from backend.app.services import nova_poshta as np, np_booking, np_markings, np_quote
+from backend.app.services import nova_poshta as np, np_booking, np_markings, np_quote, parcel_profiles as profiles
 
 router = APIRouter(prefix="/nova-poshta", tags=["stock"])
 
@@ -159,6 +159,38 @@ async def download_marking(
             "Cache-Control": "private, no-store",
             "Content-Disposition": f'attachment; filename="marking-{issue_id}-{place}.pdf"',
             "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/profiles")
+async def get_profiles(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> profiles.Preferences:
+    saved = await db.scalar(select(User.parcel_profiles).where(User.account_identity == user.account_identity))
+    return profiles.Preferences(profiles=saved or [])
+
+
+@router.put("/profiles")
+async def set_profiles(
+    body: profiles.Preferences, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> profiles.Preferences:
+    await db.execute(
+        update(User)
+        .where(User.account_identity == user.account_identity)
+        .values(parcel_profiles=body.model_dump(mode="json")["profiles"])
+    )
+    return body
+
+
+@router.post("/issues/{issue_id}/sheet.pdf", response_class=Response)
+async def print_sheet(
+    issue_id: int, body: profiles.PrintRequest, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+):
+    return Response(
+        await profiles.export(db, user, issue_id, body),
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'attachment; filename="dispatch-{issue_id}.pdf"',
         },
     )
 

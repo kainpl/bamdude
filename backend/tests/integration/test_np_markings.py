@@ -62,5 +62,21 @@ async def test_private_offline_per_place(committing_client, db_session, monkeypa
     assert calls == [row.carrier_ref]
     assert (await committing_client.get(url + "/0.pdf")).content == original
     assert (await committing_client.get(url + "/6.pdf")).status_code == 404
+    profile_url = "/api/v1/nova-poshta/profiles"
+    rule = {"kind": "nova_poshta", "sheet": "A4", "copies": 2}
+    prefs = {"profiles": [{"name": "desk", "rules": [rule]}, {"name": "none", "rules": []}]}
+    stored = await committing_client.put(profile_url, json=prefs)
+    assert stored.status_code == 200
+    assert stored.json() == (await committing_client.get(profile_url)).json()
+    request = {"rule": rule, "waybill": issue.waybill}
+    sheet = url.removesuffix("/markings") + "/sheet.pdf"
+    stale = await committing_client.post(sheet, json={**request, "waybill": "20450000000002"})
+    assert stale.status_code == 409
+    assert (await committing_client.post(sheet, json={**request, "place": 6})).status_code == 422
+    for paper in ["101", "A4", "A3"]:
+        rule["sheet"] = paper
+        result = await committing_client.post(sheet, json=request)
+        assert result.status_code == 200 and result.content.startswith(b"%PDF")
+    assert calls == [row.carrier_ref]
     pages = [(await committing_client.get(url + f"/{i}.pdf")).content for i in range(1, 6)]
     assert len(set(pages)) == 5 and all(b.startswith(b"%PDF") for b in pages)
