@@ -211,11 +211,16 @@ async def _resolve_bundled_content(db: AsyncSession, base_name: str) -> dict | N
     return resolved.values if resolved.reason == "ok" else None
 
 
-async def _resolve_source_preset(db: AsyncSession, user, source: str, source_id: str) -> dict | None:
+async def _resolve_source_preset(
+    db: AsyncSession, user, source_mode: str, source: str | None, source_id: str | None
+) -> dict | None:
     """Full content for 'from an existing preset' — flattened, because the
-    clone becomes a root (inherits cleared)."""
+    clone becomes a root (inherits cleared). One content for every printer, and
+    asked for before anything is written: its parents may have to be downloaded."""
+    if source_mode != "preset" or not source or not source_id:
+        return None
     from backend.app.schemas.slicer import PresetRef
-    from backend.app.services.orca_profiles import fetch_and_cache_base_profile, resolve_preset as flatten
+    from backend.app.services.orca_profiles import resolve_preset as flatten
     from backend.app.services.preset_resolver import resolve_preset_ref
 
     try:
@@ -227,11 +232,11 @@ async def _resolve_source_preset(db: AsyncSession, user, source: str, source_id:
     if inherits:
         if set(content) <= _STUB_KEYS:  # a standard-tier stub — content lives in the sidecar
             return await _resolve_bundled_content(db, str(inherits))
-        base = await fetch_and_cache_base_profile(str(inherits), "filament", db)
-        if base is None:
-            return None  # dangling diff — clearing inherits would break it
-        content = {**(await flatten(base, "filament", db)), **content}
-    return content
+        content["inherits"] = str(inherits)
+    whole = await flatten(content, "filament")
+    if inherits and whole is content:  # its parent is nowhere: a dangling diff — clearing inherits would break it
+        return None
+    return whole
 
 
 def _apply_root_overrides(
@@ -301,7 +306,7 @@ async def _clone_roots(
     source_mode: str,
     source: str | None,
     source_id: str | None,
-    user,
+    source_content: dict | None,
     persist: bool = True,
 ) -> tuple[list[ClonedRoot], list[str], list[dict]]:
     """Clone one root per target. ``persist=False`` (cloud-only creation)
@@ -321,7 +326,7 @@ async def _clone_roots(
             roots.append(ClonedRoot(pid, None, None, None, "printer not found"))
             continue
         if source_mode == "preset" and source and source_id:
-            content = await _resolve_source_preset(db, user, source, source_id)
+            content = source_content
             failure = "source preset content unavailable"
         else:
             content = await _resolve_bundled_content(db, base_preset.name) if base_preset else None
@@ -399,6 +404,7 @@ async def create_family(
 ) -> CreateFamilyResult:
     v = validate_vendor(vendor)
     family_name = build_family_name(vendor, filament_type, serial)
+    source_content = await _resolve_source_preset(db, user, source_mode, source, source_id)
     fid, attached = await mint_filament_id(db, family_name)
     await _ensure_family_row(db, fid=fid, family_name=family_name, vendor=v, filament_type=filament_type)
     roots, warnings, blobs = await _clone_roots(
@@ -412,7 +418,7 @@ async def create_family(
         source_mode=source_mode,
         source=source,
         source_id=source_id,
-        user=user,
+        source_content=source_content,
         persist=save_local,
     )
     await db.commit()
@@ -460,7 +466,7 @@ async def add_printers_to_family(
         source_mode=source_mode,
         source=source,
         source_id=source_id,
-        user=user,
+        source_content=await _resolve_source_preset(db, user, source_mode, source, source_id),
     )
     await db.commit()
     return CreateFamilyResult(filament_id=filament_id, name=fam.alias, attached=True, roots=roots, warnings=warnings)

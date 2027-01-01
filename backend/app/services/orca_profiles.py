@@ -12,10 +12,12 @@ import json
 import logging
 import urllib.parse
 import zipfile
+from collections.abc import Container, Mapping
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.local_preset import LocalPreset
@@ -153,12 +155,30 @@ async def get_cached_base_profile(name: str, db: AsyncSession, *, allow_stale: b
 
 
 async def fetch_and_cache_base_profile(name: str, profile_type: str, db: AsyncSession) -> dict | None:
-    """Fetch a base profile from OrcaSlicer GitHub and cache it."""
-    # Check cache first
+    """A base profile from the cache, else from OrcaSlicer's GitHub into it.
+
+    ⚠️ What was fetched is written on ``db``: on SQLite that holds the database's one write lock until the
+    caller commits. Whoever needs more than one profile goes through :func:`resolve_preset`.
+    """
     cached = await get_cached_base_profile(name, db)
     if cached is not None:
         return cached
+    data = await _download_base_profile(name, profile_type)
+    if data is None:
+        # An expired copy is still the profile: a farm without internet must not lose its presets a week
+        # after it last reached GitHub. The TTL says when to look for a newer one, not when to forget.
+        stale = await get_cached_base_profile(name, db, allow_stale=True)
+        if stale is not None:
+            logger.info("Using the cached copy of base profile '%s': GitHub could not be reached", name)
+            return stale
+        logger.warning("Could not fetch base profile '%s' from GitHub", name)
+        return None
+    await _cache_base_profile(name, profile_type, data, db)
+    return data
 
+
+async def _download_base_profile(name: str, profile_type: str) -> dict | None:
+    """A base profile as OrcaSlicer's GitHub has it now; None when it does not give one. Touches no database."""
     # Map profile_type to GitHub subdirectory
     type_dirs = {
         "filament": "filament",
@@ -198,18 +218,10 @@ async def fetch_and_cache_base_profile(name: str, profile_type: str, db: AsyncSe
                 continue
             data = candidate
             break
+    return data
 
-    if data is None:
-        # An expired copy is still the profile: a farm without internet must not lose its presets a week
-        # after it last reached GitHub. The TTL says when to look for a newer one, not when to forget.
-        stale = await get_cached_base_profile(name, db, allow_stale=True)
-        if stale is not None:
-            logger.info("Using the cached copy of base profile '%s': GitHub could not be reached", name)
-            return stale
-        logger.warning("Could not fetch base profile '%s' from GitHub", name)
-        return None
 
-    # Cache in DB
+async def _cache_base_profile(name: str, profile_type: str, data: dict, db: AsyncSession) -> None:
     setting_json = json.dumps(data)
     result = await db.execute(select(OrcaBaseProfile).where(OrcaBaseProfile.name == name))
     existing = result.scalar_one_or_none()
@@ -226,7 +238,31 @@ async def fetch_and_cache_base_profile(name: str, profile_type: str, db: AsyncSe
         )
         db.add(cache_entry)
 
-    return data
+
+async def _built_on(preset_data: dict, profile_type: str) -> dict[str, dict | None]:
+    """Every parent and every ``include`` template of a preset, and theirs, by name; None for one that nobody has.
+
+    Each is asked for once, in a transaction of its own that begins to write when its download is over.
+    """
+    from backend.app.core import database  # read at call time: the session factory is replaced under test
+
+    levels: list[dict] = [preset_data]
+    bases: dict[str, dict | None] = {}
+    while levels:
+        level = levels.pop()
+        for name in (level.get("inherits"), *_include_names(level)):
+            if not isinstance(name, str) or not name or name in bases:
+                continue
+            async with database.async_session() as own:
+                found = await fetch_and_cache_base_profile(name, profile_type, own)
+                try:
+                    await own.commit()
+                except SQLAlchemyError as e:  # e.g. another request has just cached the same one
+                    logger.debug("Base profile '%s' was not cached: %s", name, e)
+            bases[name] = found if isinstance(found, dict) else None
+            if bases[name]:
+                levels.append(bases[name])
+    return bases
 
 
 # What a template contributes is its settings, never its own bookkeeping.
@@ -247,17 +283,23 @@ class MissingBaseProfile(Exception):
         self.name = name
 
 
-async def resolve_preset(
-    preset_data: dict, profile_type: str, db: AsyncSession, depth: int = 0, *, strict: bool = False
-) -> dict:
-    """Recursively resolve inheritance chain, merging parent into child.
+async def resolve_preset(preset_data: dict, profile_type: str, *, strict: bool = False) -> dict:
+    """The preset whole: its inheritance chain resolved, each parent merged into its child.
 
     OrcaSlicer uses shallow merge: child keys fully replace parent keys.
 
-    By default a parent that cannot be fetched leaves the child as it is (import and editing must not fail
-    on a missing base). ``strict=True`` raises :class:`MissingBaseProfile` instead — for callers that must
+    By default a parent that cannot be fetched leaves the child as it is, the very ``preset_data`` (import and
+    editing must not fail on a missing base). ``strict=True`` raises :class:`MissingBaseProfile` instead — for callers that must
     not act on half a preset.
+
+    ⚠️ Called before the caller's own transaction writes anything: what is not cached yet is downloaded here, and
+    nobody may wait for SQLite's one writer while GitHub answers. It is cached apart from that transaction, which
+    would keep it from being written at all.
     """
+    return _merge(preset_data, await _built_on(preset_data, profile_type), 0, strict=strict)
+
+
+def _merge(preset_data: dict, bases: Mapping[str, dict | None], depth: int, *, strict: bool) -> dict:
     if depth >= MAX_INHERITANCE_DEPTH:
         logger.warning("Inheritance depth limit reached for preset")
         if strict:
@@ -265,14 +307,13 @@ async def resolve_preset(
         return preset_data
 
     inherits = preset_data.get("inherits")
-    templates = await _include_settings(preset_data, profile_type, db, depth, strict=strict)
+    templates = _include_settings(preset_data, bases, depth, strict=strict)
     if not inherits:
         if templates is None:
             return preset_data
         return _without_include({**templates, **preset_data})
 
-    # Fetch the base profile
-    base = await fetch_and_cache_base_profile(inherits, profile_type, db)
+    base = bases.get(inherits) if isinstance(inherits, str) else None
     if base is None:
         logger.warning("Cannot resolve inherits='%s' - base profile not found", inherits)
         if strict:
@@ -280,16 +321,19 @@ async def resolve_preset(
         return preset_data
 
     # Recursively resolve the base first
-    resolved_base = await resolve_preset(base, profile_type, db, depth + 1, strict=strict)
+    resolved_base = _merge(base, bases, depth + 1, strict=strict)
 
     # Shallow merge: start with base, then this level's include templates, override with child
     merged = {**resolved_base, **(templates or {}), **preset_data}
     return _without_include(merged) if templates is not None else merged
 
 
-async def _include_settings(
-    level: dict, profile_type: str, db: AsyncSession, depth: int, *, strict: bool
-) -> dict | None:
+def _include_names(level: dict) -> list[str]:
+    raw = level.get("include")
+    return [n for n in (raw if isinstance(raw, list) else [raw]) if isinstance(n, str) and n]
+
+
+def _include_settings(level: dict, bases: Mapping[str, dict | None], depth: int, *, strict: bool) -> dict | None:
     """The settings ``level``'s ``include`` templates lay over its parent, or None when it names none.
 
     As the slicer's loader (OrcaSlicer ``PresetBundle.cpp`` 7849-7860; Bambu Studio
@@ -298,19 +342,18 @@ async def _include_settings(
     has no option for is left out. A template that cannot be fetched is reported and
     skipped — ``strict`` refuses with :class:`MissingBaseProfile`, as for a missing parent.
     """
-    raw = level.get("include")
-    names = [n for n in (raw if isinstance(raw, list) else [raw]) if isinstance(n, str) and n]
+    names = _include_names(level)
     if not names:
         return None
     settings: dict = {}
     for name in names:
-        template = await fetch_and_cache_base_profile(name, profile_type, db)
+        template = bases.get(name)
         if template is None:
             logger.warning("Cannot resolve include='%s' - template profile not found", name)
             if strict:
                 raise MissingBaseProfile(name)
             continue
-        template = await resolve_preset(template, profile_type, db, depth + 1, strict=strict)
+        template = _merge(template, bases, depth + 1, strict=strict)
         for key, value in template.items():
             if key in _TEMPLATE_IDENTITY_KEYS:
                 continue
@@ -487,11 +530,13 @@ def _guess_profile_type(data: dict, path_hint: str | None = None) -> str:
 async def import_orca_file(filename: str, content: bytes, db: AsyncSession) -> dict:
     """Import presets from a file (.json, .orca_filament, .bbscfg, .bbsflmt, .zip).
 
+    Every preset is resolved, which may download its parents, before the first one is written.
     Returns dict with keys: success, imported, skipped, errors.
     """
     imported = 0
     skipped = 0
     errors: list[str] = []
+    presets: dict[str, tuple[str, LocalPreset]] = {}  # by name: where it came from, and the preset
 
     # Determine file type
     lower_name = filename.lower()
@@ -499,14 +544,13 @@ async def import_orca_file(filename: str, content: bytes, db: AsyncSession) -> d
     if lower_name.endswith(".json"):
         # Single JSON preset
         try:
-            data = json.loads(content)
-            result = await _import_single_preset(data, db, path_hint=filename)
-            if result == "imported":
-                imported += 1
-            elif result == "skipped":
+            read = await _read_preset(json.loads(content), db, presets, path_hint=filename)
+            if isinstance(read, LocalPreset):
+                presets[read.name] = (filename, read)
+            elif read == "skipped":
                 skipped += 1
             else:
-                errors.append(result)
+                errors.append(read)
         except json.JSONDecodeError as e:
             errors.append(f"Invalid JSON: {e}")
     elif lower_name.endswith((".orca_filament", ".zip", ".bbscfg", ".bbsflmt")):
@@ -516,15 +560,13 @@ async def import_orca_file(filename: str, content: bytes, db: AsyncSession) -> d
                 for entry in zf.namelist():
                     if entry.endswith(".json") and "bundle_structure" not in entry:
                         try:
-                            raw = zf.read(entry)
-                            data = json.loads(raw)
-                            result = await _import_single_preset(data, db, path_hint=entry)
-                            if result == "imported":
-                                imported += 1
-                            elif result == "skipped":
+                            read = await _read_preset(json.loads(zf.read(entry)), db, presets, path_hint=entry)
+                            if isinstance(read, LocalPreset):
+                                presets[read.name] = (entry, read)
+                            elif read == "skipped":
                                 skipped += 1
                             else:
-                                errors.append(f"{entry}: {result}")
+                                errors.append(f"{entry}: {read}")
                         except json.JSONDecodeError:
                             errors.append(f"{entry}: Invalid JSON")
                         except Exception as e:
@@ -534,6 +576,20 @@ async def import_orca_file(filename: str, content: bytes, db: AsyncSession) -> d
     else:
         errors.append(f"Unsupported file type: {filename}")
 
+    from backend.app.services.filament_preset_sync import absorb_local_preset
+
+    for entry, preset in presets.values():
+        try:
+            if await _is_stored(db, preset.name):  # by another import, while this one waited for GitHub
+                skipped += 1
+                continue
+            db.add(preset)
+            await db.flush()
+            await absorb_local_preset(db, preset)  # identity mirror (family catalog)
+            imported += 1
+        except Exception as e:
+            errors.append(f"{entry}: {e}")
+
     return {
         "success": imported > 0 or (imported == 0 and skipped > 0 and not errors),
         "imported": imported,
@@ -542,15 +598,17 @@ async def import_orca_file(filename: str, content: bytes, db: AsyncSession) -> d
     }
 
 
-async def _import_single_preset(data: dict, db: AsyncSession, path_hint: str | None = None) -> str:
-    """Import a single preset dict. Returns 'imported', 'skipped', or error string."""
+async def _is_stored(db: AsyncSession, name: str) -> bool:
+    return await db.scalar(select(LocalPreset.id).where(LocalPreset.name == name).limit(1)) is not None
+
+
+async def _read_preset(data: dict, db: AsyncSession, others: Container[str], path_hint: str) -> LocalPreset | str:
+    """The preset of a single dict, not written yet; else 'skipped' (there is one of this name, here or among the
+    ``others`` of the file) or an error string."""
     name = data.get("name")
     if not name:
         return "Preset has no name"
-
-    # Check for duplicate by name
-    result = await db.execute(select(LocalPreset).where(LocalPreset.name == name))
-    if result.scalar_one_or_none():
+    if name in others or await _is_stored(db, name):
         return "skipped"
 
     profile_type = _guess_profile_type(data, path_hint)
@@ -558,7 +616,7 @@ async def _import_single_preset(data: dict, db: AsyncSession, path_hint: str | N
 
     # Resolve inheritance
     try:
-        resolved = await resolve_preset(data, profile_type, db)
+        resolved = await resolve_preset(data, profile_type)
     except Exception as e:
         logger.warning("Failed to resolve inheritance for '%s': %s", name, e)
         resolved = data
@@ -569,7 +627,7 @@ async def _import_single_preset(data: dict, db: AsyncSession, path_hint: str | N
     # The material may be read from the name; the vendor never is (utils/slicer_strings.preset_vendor).
     filament_type = core.get("filament_type") or filament_type_in_name(name)
 
-    preset = LocalPreset(
+    return LocalPreset(
         name=name,
         preset_type=profile_type,
         source="orcaslicer",
@@ -586,32 +644,30 @@ async def _import_single_preset(data: dict, db: AsyncSession, path_hint: str | N
         inherits=inherits_value,
         version=data.get("version"),
     )
-    db.add(preset)
-    await db.flush()
-    from backend.app.services.filament_preset_sync import absorb_local_preset
-
-    await absorb_local_preset(db, preset)  # identity mirror (family catalog)
-    return "imported"
 
 
 async def refresh_base_cache(db: AsyncSession) -> dict:
-    """Force refresh all cached base profiles."""
-    result = await db.execute(select(OrcaBaseProfile))
-    profiles = result.scalars().all()
+    """Fetch every cached base profile anew, each stored in a transaction of its own once it is here. One that
+    GitHub does not give stays as it was, and counts as failed."""
+    from backend.app.core import database
+
+    profiles = (await db.execute(select(OrcaBaseProfile.name, OrcaBaseProfile.profile_type))).all()
 
     refreshed = 0
     failed = 0
 
-    for profile in profiles:
-        # Clear fetched_at to force re-fetch
+    for name, profile_type in profiles:
         try:
-            profile.fetched_at = datetime.min
-            data = await fetch_and_cache_base_profile(profile.name, profile.profile_type, db)
-            if data:
-                refreshed += 1
-            else:
+            data = await _download_base_profile(name, profile_type)
+            if data is None:
                 failed += 1
-        except Exception:
+                continue
+            async with database.async_session() as own:
+                await _cache_base_profile(name, profile_type, data, own)
+                await own.commit()
+            refreshed += 1
+        except Exception as e:
+            logger.warning("Base profile '%s' was not refreshed: %s", name, e)
             failed += 1
 
     return {"refreshed": refreshed, "failed": failed, "total": len(profiles)}

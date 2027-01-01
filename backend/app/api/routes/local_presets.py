@@ -147,9 +147,7 @@ async def update_local_preset(
     if not preset:
         raise HTTPException(404, "Local preset not found")
 
-    if data.name is not None:
-        preset.name = data.name
-
+    resolved = None
     if data.setting is not None:
         try:
             current = json.loads(preset.setting or "{}")
@@ -163,10 +161,13 @@ async def update_local_preset(
             for key in ("filament_id", "filament_vendor", "filament_type"):
                 if key in current:
                     data.setting[key] = current[key]
+        # Before the first write: its parents may have to be downloaded.
+        resolved = await resolve_preset(data.setting, preset.preset_type)
 
-    if data.setting is not None:
-        # Re-resolve and extract core fields
-        resolved = await resolve_preset(data.setting, preset.preset_type, db)
+    if data.name is not None:
+        preset.name = data.name
+
+    if resolved is not None:
         core = extract_core_fields(resolved)
         preset.setting = json.dumps(resolved)
         preset.filament_type = core.get("filament_type") or (

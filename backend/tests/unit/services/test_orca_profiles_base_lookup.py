@@ -134,7 +134,7 @@ async def test_a_user_preset_made_from_a_subfolder_preset_flattens_whole(db_sess
     # What "Assemble project" asks: strict, because it must not embed half a preset.
     github()
     flat = await orca_profiles.resolve_preset(
-        {"name": "My ABS", "inherits": P1P, "fan_max_speed": ["30"]}, "filament", db_session, strict=True
+        {"name": "My ABS", "inherits": P1P, "fan_max_speed": ["30"]}, "filament", strict=True
     )
     assert flat["nozzle_temperature"] == ["270"]
     assert flat["filament_type"] == ["ABS"]
@@ -195,7 +195,7 @@ async def test_without_the_manifest_a_file_of_another_name_is_not_taken(db_sessi
 
 async def test_the_manifest_is_fetched_once_for_a_whole_chain(db_session, github):
     fake = github()
-    await orca_profiles.resolve_preset({"name": "My ABS", "inherits": P1P}, "filament", db_session, strict=True)
+    await orca_profiles.resolve_preset({"name": "My ABS", "inherits": P1P}, "filament", strict=True)
     assert fake.asked.count(MANIFEST_URL) == 1
 
 

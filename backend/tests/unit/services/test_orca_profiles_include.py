@@ -42,7 +42,7 @@ def tree(monkeypatch):
 
 
 async def resolve(preset: dict, *, strict: bool = False) -> dict:
-    return await orca_profiles.resolve_preset(preset, "filament", None, strict=strict)
+    return await orca_profiles.resolve_preset(preset, "filament", strict=strict)
 
 
 async def test_own_key_beats_template_beats_parent(tree):

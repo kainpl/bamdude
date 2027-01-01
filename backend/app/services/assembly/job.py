@@ -247,7 +247,7 @@ async def _prepare_rows(plan: Plan) -> tuple[list[Row], list]:
                 row.corners = blocked_corners(geometry, composed)
                 if "brim_type" in overrides or "brim_width" in overrides:
                     row.zone = reserve_overridden_brim(row.zone, composed, overrides)
-                await db.commit()  # the walker cached the parents it fetched
+                await db.commit()
             except PresetUnresolved as error:
                 await db.rollback()
                 row.fail("preset_unresolved", f"{error.name} ({error.missing})")

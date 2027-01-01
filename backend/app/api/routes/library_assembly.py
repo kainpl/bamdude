@@ -198,7 +198,6 @@ async def assembly_printer_info(
         raise HTTPException(422, "Unknown preset reference") from error
     try:
         printer = await flatten(db, current_user or api_key_cloud_owner, ref, "printer", credential_snapshots=[])
-        await db.commit()  # the walker cached the parents it fetched
         geometry = printer_geometry(printer.flat)
     except PresetUnresolved as error:
         await db.rollback()
