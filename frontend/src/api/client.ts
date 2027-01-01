@@ -537,6 +537,57 @@ async function sendForm<T>(
   return response.json();
 }
 
+/** How an upload that takes minutes is followed, and given up. */
+export interface FollowedUpload {
+  onProgress: (percent: number) => void;
+  signal: AbortSignal;
+}
+
+/**
+ * POST a file as the body itself and say how much of it has gone. The one call that is no `fetch`: that one
+ * does not tell. Its headers, its one retry after a 401 and its errors are `request()`'s – a connection that
+ * broke is a `TypeError`, a stopped one an `AbortError`.
+ */
+async function sendFile<T>(endpoint: string, file: File, on: FollowedUpload, __isRetry = false): Promise<T> {
+  on.signal.throwIfAborted();
+  if (authToken && !__isRetry && isTokenNearExpiry()) {
+    await refreshAccessToken();
+    on.signal.throwIfAborted();
+  }
+  const interfaceLanguage = getInterfaceLanguage();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/octet-stream',
+    ...(clientTimeZone ? { 'X-Client-Timezone': clientTimeZone } : {}),
+    ...(interfaceLanguage ? { 'X-BamDude-Language': interfaceLanguage } : {}),
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+  };
+  const response = await new Promise<Response>((resolve, reject) => {
+    const sending = new XMLHttpRequest();
+    const stop = () => sending.abort();
+    const settled = (settle: () => void) => () => {
+      on.signal.removeEventListener('abort', stop);
+      settle();
+    };
+    sending.open('POST', `${API_BASE}${endpoint}`);
+    sending.withCredentials = true;
+    for (const [name, value] of Object.entries(headers)) sending.setRequestHeader(name, value);
+    sending.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable && total > 0) on.onProgress(Math.floor((loaded / total) * 100));
+    };
+    sending.onload = settled(() => resolve(new Response(sending.responseText || null, { status: sending.status })));
+    sending.onerror = settled(() => reject(new TypeError('Failed to fetch')));
+    sending.onabort = settled(() => reject(new DOMException('The upload was stopped.', 'AbortError')));
+    on.signal.addEventListener('abort', stop);
+    sending.send(file);
+  });
+  if (!response.ok) {
+    // Either throws, or says "refreshed — send it again".
+    await handleErrorResponse(response, __isRetry, on.signal);
+    return sendFile<T>(endpoint, file, on, true);
+  }
+  return response.json();
+}
+
 /**
  * POST a JSON body and take a file back (a PDF, a PNG, a ZIP), with the headers every call
  * carries: the time zone and the interface language, as `request()` sends them, and the
@@ -6953,16 +7004,115 @@ export interface DrukArmyUnorderedTake {
   shipments: DrukArmyShipment[];
 }
 
-/** A photo of what was printed for an order; `report_id` null – it belongs to no parcel yet. */
+/** A photo or a video of what was printed for an order; it belongs to one report, to one test print or to none. */
 export interface DrukArmyPhoto {
   id: number;
   name: string | null;
   width: number;
   height: number;
+  /** The report it goes with; null – no parcel yet. */
   report_id: number | null;
-  /** False while DrukArmy does not have that report. */
+  /** The test print it goes with. */
+  sample_id: number | null;
+  /** DrukArmy has it, as a file of that test print. */
+  arrived: boolean;
+  /** False while that report or that test print is on its way. */
   removable: boolean;
+  /** Null – a photo. */
+  video: {
+    state: 'processing' | 'ready' | 'failed';
+    seconds: number | null;
+    /** How much of it is processed; null – it waits for its turn, or is not being processed. */
+    percent: number | null;
+    /** Why it was not made. */
+    failure: string | null;
+  } | null;
   created_at: string;
+}
+
+/** Why a test print was returned, and where DrukArmy writes how to put it right. */
+export interface DrukArmyReason {
+  text: DrukArmyText;
+  article: DrukArmyText;
+}
+
+/** One test print of an order: what was sent, how far it is, and what the curator said of it. */
+export interface DrukArmySample {
+  id: number;
+  state: 'waiting' | 'refused' | 'there' | 'ended';
+  created_at: string;
+  created_by: string | null;
+  minutes: number | null;
+  comment: string;
+  /** With those that did not go: they are not `arrived`. */
+  files: DrukArmyPhoto[];
+  /** What of it is being sent now; of photos – which of how many. */
+  going: 'fields' | 'video' | 'photo' | null;
+  number: number | null;
+  of: number | null;
+  waits_for_video: boolean;
+  reason: string | null;
+  verdict: 'accepted' | 'rejected' | null;
+  reasons: DrukArmyReason[];
+  words: string | null;
+  answered_at: string | null;
+  actions: ('retry' | 'change' | 'drop')[];
+}
+
+/** Where the quality check of an order's take stands, as it was last read. */
+export interface DrukArmyCheck {
+  /** Whose turn it is: `needed` and `rejected` – the maker's, `curator` – the curator's. `over` – the take ended. */
+  state: 'needed' | 'going' | 'curator' | 'rejected' | 'accepted' | 'over';
+  /** What DrukArmy has, however it got there. */
+  photos_there: number;
+  videos_there: number;
+  /** Of a take that is returned; an older refusal is with its own try. */
+  reasons: DrukArmyReason[];
+  words: string | null;
+  /** The product itself is passed already: a returned take of it opens with one photo. */
+  passed: boolean;
+  /** The curator has shown what is looked at. */
+  has_video: boolean;
+  /** How many photos a new test print needs; 1 – one file of any kind. */
+  at_least: number;
+  /** The one the state is about: on its way, before the curator, or answered last. */
+  sample: DrukArmySample | null;
+  earlier: DrukArmySample[];
+  /** `full` – the order has as many as may wait; `unavailable` – the server cannot make them. */
+  videos: 'yes' | 'full' | 'unavailable';
+  actions: ('send' | 'more')[];
+}
+
+/** What goes to the curator: photos and a video among them. The comment takes the place of what is written there. */
+export interface DrukArmySampleBody {
+  photos: number[];
+  minutes: number | null;
+  comment: string;
+}
+
+/** What the window of a test print opens with. */
+export interface DrukArmySampleWindow {
+  /** Why what is written on the site was not read just now: it will be replaced. */
+  not_read: 'held' | 'no_answer' | null;
+  comment: string;
+  minutes: number | null;
+  passed: boolean;
+  at_least: number;
+  /** The model the order was last printed on. */
+  printer: string | null;
+}
+
+/** One kit of what the take is of, as the order's plan would print it. */
+export interface DrukArmySampleKit {
+  /** The take's line; null – it is gone. */
+  line_id: number | null;
+  /** The order's other lines of the same product. */
+  others: number[];
+  /** Nothing when a part of it has no sliced plate. */
+  rows: PlanRow[];
+  minutes: number | null;
+  /** Something of the line is queued or printing already. */
+  busy: boolean;
 }
 
 /** `np` – Nova Post, `datn` – any other way. */
@@ -7219,10 +7369,12 @@ export interface DrukArmyOrder {
   /** The take on DrukArmy's site, which shows it to its maker only. */
   take_url: string | null;
   shipments: DrukArmyShipment[];
-  /** The photos that belong to no parcel yet. */
+  /** What belongs to no parcel and no test print yet. */
   photos: DrukArmyPhoto[];
   /** Null – the reader may not issue the order's goods. */
   shipping: DrukArmyShipping | null;
+  /** Null – nobody checks it, and nothing of it went from here. */
+  check: DrukArmyCheck | null;
 }
 
 export interface DrukArmyRequestFilters {
@@ -16003,6 +16155,19 @@ export const api = {
     formData.append('file', file);
     return sendForm<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/photos`, formData);
   },
+  /** What comes back is being processed: the page reads how far it is. */
+  drukarmyAddVideo: (orderId: number, file: File, on: FollowedUpload) =>
+    sendFile<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/videos?${new URLSearchParams({ name: file.name })}`, file, on),
+  /** Reads the take at DrukArmy first. Refused with `drukarmy_sample_not_needed` when nobody waits for one. */
+  drukarmySampleWindow: (orderId: number) => request<DrukArmySampleWindow>(`/drukarmy/orders/${orderId}/sample`),
+  drukarmySampleKit: (orderId: number) => request<DrukArmySampleKit>(`/drukarmy/orders/${orderId}/sample-kit`),
+  drukarmySample: (orderId: number, body: DrukArmySampleBody) =>
+    request<{ sample_id: number }>(`/drukarmy/orders/${orderId}/samples`, { method: 'POST', body: JSON.stringify(body) }),
+  drukarmySampleRetry: (sampleId: number) => request<void>(`/drukarmy/samples/${sampleId}/retry`, { method: 'POST' }),
+  drukarmySampleChange: (sampleId: number, body: DrukArmySampleBody) =>
+    request<void>(`/drukarmy/samples/${sampleId}/change`, { method: 'POST', body: JSON.stringify(body) }),
+  /** Sends no more of it. When nothing of it went, its files belong to no test print again. */
+  drukarmySampleDrop: (sampleId: number) => request<void>(`/drukarmy/samples/${sampleId}/drop`, { method: 'POST' }),
   drukarmyDeletePhoto: (photoId: number) => request<void>(`/drukarmy/photos/${photoId}`, { method: 'DELETE' }),
   drukarmyPhotoUrl: (photoId: number, small = false) =>
     withMediaToken(`${API_BASE}/drukarmy/photos/${photoId}${small ? '?small=true' : ''}`),

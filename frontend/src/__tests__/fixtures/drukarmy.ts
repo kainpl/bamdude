@@ -1,9 +1,11 @@
 /** A print request, a take of it and its order, as the server answers. */
 import type {
   DrukArmyAsk,
+  DrukArmyCheck,
   DrukArmyOrder,
   DrukArmyPhoto,
   DrukArmyRequest,
+  DrukArmySample,
   DrukArmyShipment,
   DrukArmyShipping,
   DrukArmyUnorderedTake,
@@ -108,6 +110,7 @@ export const ORDER: DrukArmyOrder = {
   shipments: [],
   photos: [],
   shipping: null,
+  check: null,
 };
 
 /** For who may issue the goods of the order: the product of the take is number 70. */
@@ -125,10 +128,54 @@ export const photo = (id: number, over: Partial<DrukArmyPhoto> = {}): DrukArmyPh
   width: 1200,
   height: 900,
   report_id: null,
+  sample_id: null,
+  arrived: false,
   removable: true,
+  video: null,
   created_at: '2026-12-02T10:00:00',
   ...over,
 });
+
+/** A video of the kit, 42 seconds long and ready to go. */
+export const video = (id: number, state: Partial<NonNullable<DrukArmyPhoto['video']>> = {}, over: Partial<DrukArmyPhoto> = {}) =>
+  photo(id, { name: `kit ${id}.mov`, video: { state: 'ready', seconds: 42, percent: null, failure: null, ...state }, ...over });
+
+/** Nothing of the kit was handed in yet. */
+export const CHECK: DrukArmyCheck = {
+  state: 'needed',
+  photos_there: 0,
+  videos_there: 0,
+  reasons: [],
+  words: null,
+  passed: false,
+  has_video: false,
+  at_least: 2,
+  sample: null,
+  earlier: [],
+  videos: 'yes',
+  actions: ['send'],
+};
+
+/** A test print on its way: the first of its photos. */
+export const SAMPLE: DrukArmySample = {
+  id: 3,
+  state: 'waiting',
+  created_at: '2026-12-27T10:00:00',
+  created_by: 'ira',
+  minutes: 95,
+  comment: 'Printer: Bambu Lab P1S',
+  files: [],
+  going: 'photo',
+  number: 1,
+  of: 3,
+  waits_for_video: false,
+  reason: null,
+  verdict: null,
+  reasons: [],
+  words: null,
+  answered_at: null,
+  actions: ['change', 'drop'],
+};
 
 /** Dispatch note DN-0041 for 8, reported and there. */
 export const SHIPMENT: DrukArmyShipment = {

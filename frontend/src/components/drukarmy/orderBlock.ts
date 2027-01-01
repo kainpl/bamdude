@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 
-import { api, type DrukArmyOrder } from '../../api/client';
+import { api, type DrukArmyCheck, type DrukArmyOrder, type DrukArmyPhoto } from '../../api/client';
 
 const queryKey = (orderId: number) => ['drukarmyOrder', orderId] as const;
 
@@ -15,3 +15,14 @@ export async function keepOrderBlock(queryClient: QueryClient, orderId: number, 
   await queryClient.cancelQueries({ queryKey: queryKey(orderId) });
   queryClient.setQueryData(queryKey(orderId), answer);
 }
+
+/** A file that has just come stands in the block at once, whatever a reading started before it says. */
+export const keepPhoto = (queryClient: QueryClient, orderId: number, photo: DrukArmyPhoto) =>
+  queryClient.setQueryData<DrukArmyOrder | null>(
+    queryKey(orderId),
+    (kept) => kept && { ...kept, photos: [...kept.photos.filter(({ id }) => id !== photo.id), photo] },
+  );
+
+/** Whether PrintArmy still waits for the quality check of the order's take. */
+export const isBeingChecked = (check: DrukArmyCheck | null): check is DrukArmyCheck =>
+  check !== null && check.state !== 'accepted' && check.state !== 'over';
