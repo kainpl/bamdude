@@ -92,7 +92,7 @@ export function PackingEditor({ boxes, onChange, units, disabled }: Props) {
       })}
       {!!boxes.length && <p aria-live="polite">
         {t('packing.total', { places, weight: grams / 1000 })}
-        {!validPacking(boxes, units) && <span className="block text-sm text-amber-500">{t('packing.check', { units })}</span>}
+        {!validPacking(boxes, units) && <span className="block text-sm text-amber-700 dark:text-amber-400">{t('packing.check', { units })}</span>}
         {(sizes.isError || forget.isError) && <span className="block text-sm">{t('packing.unavailable')}</span>}
       </p>}
       <Button type="button" size="sm" variant="secondary" disabled={disabled || boxes.length >= 100 || places >= 1000}
