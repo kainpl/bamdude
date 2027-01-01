@@ -13,7 +13,7 @@ from backend.app.core.permissions import Permission
 from backend.app.core.remote_gate import Asks, asked_of, remote_gate, route_open
 from backend.app.main import app
 from backend.app.services.remote_access.groups import ACTIONS, FULL, Need, RemoteLimits, needs_of
-from backend.app.services.remote_access.routes import API, FAMILIES, NEVER, TABLE, row_of
+from backend.app.services.remote_access.routes import API, FAMILIES, NEVER, PAGE, TABLE, row_of
 
 WRITES = {"POST", "PUT", "PATCH", "DELETE"}
 EVERYTHING = RemoteLimits(dict.fromkeys(ACTIONS, FULL))
@@ -68,6 +68,11 @@ def test_what_is_not_the_api_has_no_way_in_but_the_page():
         getattr(route, "path", "") for route in app.routes if not isinstance(route, (APIRoute, APIWebSocketRoute))
     }
     assert not [path for path in gateless if path.startswith("/api")]
+    rest = [(method, route) for method, route in routes_of(app) if not route.path.startswith(API + "/")]
+    opened = {(method, route.path) for method, route in rest if route_open(route, method, EVERYTHING)}
+    assert {path for _, path in opened} == PAGE | {"/{full_path:path}"}
+    assert {method for method, _ in opened} == {"GET", "HEAD"}
+    assert ("GET", "/health") in {(method, route.path) for method, route in rest} - opened
 
 
 def test_the_fence_stands_before_every_route():

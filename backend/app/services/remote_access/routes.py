@@ -308,6 +308,11 @@ _ROWS: tuple[tuple[Answer, str], ...] = (
 
 API = "/api/v1"
 
+# The page itself: the same files for everybody, with nothing of the farm's in them.
+PAGE = frozenset({"/", "/manifest.json", "/favicon.ico", "/sw.js", "/sw-register.js"})
+# It answers an address of a page with ``index.html``, and an address of the API that is not there with 404.
+_ANY_OTHER = "/{full_path:path}"
+
 
 def _expand() -> tuple[dict[tuple[str, str], Answer], tuple[tuple[str, str, Answer], ...]]:
     exact: dict[tuple[str, str], Answer] = {}
@@ -333,6 +338,8 @@ TABLE: Mapping[tuple[str, str], Answer] = MappingProxyType(_exact)
 
 def row_of(method: str, path: str) -> Answer | None:
     """The row of a route: the strictest when both its own and its family's are there."""
+    if path in PAGE or path == _ANY_OTHER:
+        return OPEN
     for named, family, answer in FAMILIES:
         if named in ("*", method) and path.startswith(family):
             return answer
