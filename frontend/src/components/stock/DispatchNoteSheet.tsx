@@ -63,6 +63,12 @@ export function DispatchNoteSheet({ note }: { note: DispatchNote }) {
         </div>
       </div>
 
+      {note.packing?.groups.map((box, index) => (
+        <p className="text-sm" key={index}>
+          {box.name} · {box.length_mm / 10} × {box.width_mm / 10} × {box.height_mm / 10} {t('packing.cm')}
+          {' · '}{box.count} × {box.gross_g / 1000} {t('packing.kg')}
+        </p>
+      ))}
       <DocumentLinesTable lines={note.lines} units={note.units} totalTestId="dispatch-note-total" />
 
       {note.note && <p className="mt-4 text-gray-600">{note.note}</p>}
