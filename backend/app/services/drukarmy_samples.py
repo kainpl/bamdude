@@ -288,11 +288,15 @@ def _anew(row: DrukArmySample) -> None:
 async def _says(
     db: AsyncSession, row: DrukArmySample, data: DrukArmySampleIn, take: DrukArmyTake, *, new: bool
 ) -> None:
-    """The files of a sample and what is said of it. ``new`` – what is chosen now has to be enough by itself."""
+    """The files of a sample and what is said of it. ``new`` – what is chosen now has to be enough by itself. A file
+    that is taken out leaves no pause behind."""
     row.minutes, row.comment, row.fields_there = data.minutes, data.comment.strip(), False
     await db.flush()
     await drukarmy_photos.take_along(db, row.id, data.photos, row.project_id)
     files = await drukarmy_photos.of_sample(db, row.id)
+    went = uploads.last.get(row.id)
+    if went is not None and went not in {file.id for file in files}:
+        row.sent_at = None
     going = [file for file in files if not file.arrived]
     if any(file.video == "failed" for file in going):
         raise HTTPException(422, "This video could not be processed. Choose another one, or none.")
@@ -517,9 +521,6 @@ async def change(db: AsyncSession, sample_id: int, data: DrukArmySampleIn) -> No
         take = await db.get(DrukArmyTake, row.take_id, populate_existing=True)
         _anew(row)
         await _says(db, row, data, take, new=False)
-        went = uploads.last.get(sample_id)
-        if went is not None and went not in {file.id for file in await drukarmy_photos.of_sample(db, sample_id)}:
-            row.sent_at = None
 
 
 async def drop(db: AsyncSession, sample_id: int) -> None:
