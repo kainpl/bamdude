@@ -97,6 +97,28 @@ async def label_pictures(
         raise HTTPException(503, RENDERER_MISSING_DETAIL) from None
 
 
+def parcel_image(data: bytes, dpi: int):
+    """One trusted, server-produced sticker or flattened copy. Never the carrier master."""
+    import pypdfium2 as pdfium
+
+    with _pdfium:
+        document = pdfium.PdfDocument(data)
+        try:
+            page = document[0]
+            try:
+                if len(document) != 1 or max(page.get_size()) > 300 or not 100 <= dpi <= 300:
+                    raise ValueError("Invalid label size")
+                bitmap = page.render(scale=dpi / 72, may_draw_forms=False)
+                try:
+                    return bitmap.to_pil().convert("RGB")
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        finally:
+            document.close()
+
+
 def render_pictures(
     spec: LabelTemplateSpec, contexts: list[dict[str, str]], *, dpi: float
 ) -> tuple[list[bytes], list[str]]:

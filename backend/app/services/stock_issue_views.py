@@ -96,6 +96,7 @@ async def note_out(db: AsyncSession, issue: StockIssue) -> DispatchNoteOut:
     return DispatchNoteOut(
         **row.model_dump(),
         supplier=DispatchNoteSupplier(**(issue.supplier or {})),
+        packing=issue.packing,
         lines=[
             DispatchNoteLine(
                 position=line.position,

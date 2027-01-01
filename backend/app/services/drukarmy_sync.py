@@ -913,6 +913,7 @@ class SyncRuntime:
         self.admitting = False
         self._first = 0.0
         self._due: dict[int, float] = {}  # person → when their round is
+        self._parcel_retries = {}
         self._retried: set[int] = set()
         self._turn = asyncio.Lock()  # held while a pass runs
         self._task: asyncio.Task | None = None
@@ -983,6 +984,15 @@ class SyncRuntime:
                 if self._open() and _monotonic() >= self._due.setdefault(user_id, self._first):
                     self._after(user_id, await self._round(user_id))
             await self._tell_unsent()
+            if self._open():
+                from backend.app.services import np_tracking
+
+                try:
+                    async with database.async_session() as db, asyncio.timeout(15):
+                        if not await held(db) and self._open():
+                            await np_tracking.refresh_due(db, self._parcel_retries)
+                except Exception as exc:
+                    logger.warning("Parcel tracking deferred (%s)", type(exc).__name__)
 
     async def _lines(self) -> set[int]:
         """Settle the takes whose number here has just stood still for long enough, those with a report to send,
