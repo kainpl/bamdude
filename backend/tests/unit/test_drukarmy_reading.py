@@ -15,6 +15,9 @@ import pytest
 from backend.app.schemas.drukarmy import DrukArmyOption, DrukArmyText
 from backend.app.services.drukarmy import DrukArmyError, RefusedFor, RequestsRefused
 from backend.app.services.drukarmy_reading import (
+    Check,
+    CheckFile,
+    Reason,
     SpecFile,
     TakeFacts,
     card_infill,
@@ -250,7 +253,7 @@ def test_when_a_take_last_changed(said, moment):
 
 
 def test_photos_and_the_state_of_the_request():
-    facts = take_facts({**take(), "quality_checks": [{"url": SIGNED}]})
+    facts = take_facts({**take(), "quality_checks": [{"id": 1, "url": SIGNED}]})
     assert (facts.photos, facts.request_state) == (True, "confirmed")
     assert "SECRET" not in repr(facts)
     assert take_facts(take(state=None)).request_state is None
@@ -275,6 +278,73 @@ def test_photos_and_the_state_of_the_request():
 def test_why_a_curator_refused(reasons, comment, uk, en):
     facts = take_facts({**take(), "reject_reasons": reasons, "curator_comment": comment})
     assert facts.verdict == DrukArmyText(uk=uk, en=en)
+
+
+def test_what_a_take_says_of_its_check():
+    raw = {
+        **take(),
+        "quality_checks": [
+            {"id": 5, "filename": "a.jpg", "content_type": "image/jpeg", "url": SIGNED},
+            {"id": 6, "filename": "b.mp4", "content_type": "video/mp4"},
+            {"id": "7", "filename": "c.jpg"},
+            {"id": 8},
+            "рядок",
+        ],
+        "quality_check_passed": True,
+        "product_has_check_video": True,
+        "reject_reasons": [
+            {
+                "value": "Шари",
+                "reason_uk": "Шари",
+                "reason_en": "Layers",
+                "article_uk_url": "/school/shary",
+                "article_en_url": "https://app.drukarmy.org.ua/school/layers",
+            },
+            {
+                "value": "Інше",
+                "article_uk_url": "http://app.drukarmy.org.ua/school/x",
+                "article_en_url": "//evil.test/",
+            },
+            {},
+        ],
+        "curator_comment": "<div>Зніміть <b>ще раз</b></div>",
+        "quality_check_comment": "  Принтер: P1S\nдругий рядок ",
+        "time_to_print": 95,
+    }
+    check = take_facts(raw).check
+    assert check.files == (CheckFile(5, "a.jpg", False), CheckFile(6, "b.mp4", True), CheckFile(8, "", False))
+    assert (check.passed, check.has_video, check.minutes) == (True, True, 95)
+    assert check.reasons == (
+        Reason(
+            DrukArmyText(uk="Шари", en="Layers"),
+            DrukArmyText(uk="https://app.drukarmy.org.ua/school/shary", en="https://app.drukarmy.org.ua/school/layers"),
+        ),
+        Reason(DrukArmyText(uk="Інше", en="Інше"), DrukArmyText()),
+    )
+    assert (check.words, check.comment) == ("Зніміть ще раз", "Принтер: P1S\nдругий рядок")
+    assert "SECRET" not in repr(check)
+
+
+def test_a_take_without_a_check():
+    check = take_facts({**take(), "time_to_print": 0, "quality_check_comment": ""}).check
+    assert check == Check((), False, (), None, None, None, False)
+
+
+@pytest.mark.parametrize(
+    ("said", "words"),
+    [
+        ("<div>Approved by Somebody One</div>", None),
+        ("Auto-accepted because the user is a curator.", None),
+        ("  ", None),
+        (None, None),
+        ("Approved, дякую", "Approved, дякую"),
+        ("Чудово. Approved by me", "Чудово. Approved by me"),
+    ],
+)
+def test_service_phrases_are_nobodys_words(said, words):
+    """PrintArmy writes them itself when the curator writes nothing."""
+    facts = take_facts({**take(), "curator_comment": said})
+    assert (facts.check.words, facts.verdict) == (words, DrukArmyText(uk=words, en=words))
 
 
 def test_a_file():

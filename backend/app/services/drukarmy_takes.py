@@ -547,6 +547,7 @@ async def keep(db: AsyncSession, take_id: int, facts: TakeFacts, asked_at: datet
             shipped=row.shipped,
             request_state=row.request_state,
             reports=_known_reports(row) or {},
+            check=None,
             parcels=None,
         )
         await db.commit()
