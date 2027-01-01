@@ -1,4 +1,4 @@
-"""m342: a database of the version before it gets the test prints and keeps its photos as they were."""
+"""m343: a database of the version before it gets the test prints and keeps its photos as they were."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.core.config import settings
-from backend.app.migrations import m336_drukarmy_shipping as m336, m342_drukarmy_quality as m342
+from backend.app.migrations import m336_drukarmy_shipping as m336, m343_drukarmy_quality as m343
 from backend.app.models.drukarmy import DrukArmyPhoto, DrukArmyReport, DrukArmySample, DrukArmyTake
 from backend.app.models.project import Project
 
@@ -64,9 +64,9 @@ async def old(db_session, test_engine, monkeypatch):
 async def test_fresh_and_upgraded_are_one(old, db_session):
     for _ in range(2):  # a second run changes nothing
         async with old.engine.begin() as conn:
-            await m342.upgrade(conn)
+            await m343.upgrade(conn)
         async with old.engine.begin() as conn:
-            await m342.replay(conn)
+            await m343.replay(conn)
     async with old.engine.connect() as conn:
         assert await conn.run_sync(_shape) == old.fresh
     db_session.expire_all()
@@ -80,7 +80,7 @@ async def test_fresh_and_upgraded_are_one(old, db_session):
 
 async def test_one_on_its_way_for_a_take(old, db_session):
     async with old.engine.begin() as conn:
-        await m342.upgrade(conn)
+        await m343.upgrade(conn)
 
     def sample(state: str) -> DrukArmySample:
         return DrukArmySample(take_id=old.take, project_id=old.order, state=state)

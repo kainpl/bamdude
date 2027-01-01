@@ -276,7 +276,7 @@ class DrukArmyTake(Base):
     #: of those they left as they are. NULL – it never did, as far as is known.
     file_changes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     #: What was last read of its test print (``drukarmy_reading.kept_check``), and ``words_before`` – the curator's
-    #: words as they stood while the take was last with them: nothing takes those away there (m342).
+    #: words as they stood while the take was last with them: nothing takes those away there (m343).
     quality: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     #: What the person should know about how the order was made: ``[{"code", …}]``.
     notes: Mapped[list | None] = mapped_column(JSON, nullable=True)
@@ -353,7 +353,7 @@ FINISHED_SAMPLES = ("there", "ended")
 
 
 class DrukArmySample(Base):
-    """A test print for the take's curator (m342): an intent, like a report. The row is written by the press,
+    """A test print for the take's curator (m343): an intent, like a report. The row is written by the press,
     its files go one by one afterwards, and each is looked for by its name before it goes again."""
 
     __tablename__ = "drukarmy_samples"
@@ -413,7 +413,7 @@ class DrukArmySample(Base):
 
 
 class DrukArmyPhoto(Base):
-    """A photo, or a video (m342), of what was printed for an order. It is the order's; a report or a test print
+    """A photo, or a video (m343), of what was printed for an order. It is the order's; a report or a test print
     takes the ones it goes with, and a video is never a report's."""
 
     __tablename__ = "drukarmy_photos"
@@ -428,7 +428,7 @@ class DrukArmyPhoto(Base):
     report_id: Mapped[int | None] = mapped_column(
         ForeignKey("drukarmy_reports.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    #: The test print it belongs to (m342); never beside a report.
+    #: The test print it belongs to (m343); never beside a report.
     sample_id: Mapped[int | None] = mapped_column(
         ForeignKey("drukarmy_samples.id", ondelete="SET NULL"), nullable=True, index=True
     )

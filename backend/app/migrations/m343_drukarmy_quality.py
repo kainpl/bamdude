@@ -13,7 +13,7 @@ SQLite runs no foreign key action: the door that deletes an order takes its test
 
 from backend.app.migrations.helpers import add_column, json_column_type, table_exists
 
-version = 342
+version = 343
 name = "drukarmy_quality"
 
 _INDEXES = (

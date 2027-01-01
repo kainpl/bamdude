@@ -68,7 +68,7 @@ def test_all_49_user_edges_keep_the_reviewed_literal_policy():
     # m287: downtime_records.opened_by_user_id + handled_by_user_id, downtime_photos.uploaded_by_user_id;
     # m288: spare_part_acts.created_by_user_id; m317: printer_valuations.created_by_user_id (asset_valuations since m318);
     # m331: drukarmy_takes.user_id, drukarmy_settings.user_id, drukarmy_file_copies.user_id;
-    # m336: drukarmy_reports.created_by_id, drukarmy_photos.uploaded_by_id; m342: drukarmy_samples.created_by_id
+    # m336: drukarmy_reports.created_by_id, drukarmy_photos.uploaded_by_id; m343: drukarmy_samples.created_by_id
     assert len(actual) == 49
 
 
@@ -104,7 +104,7 @@ def test_all_146_parent_fk_edges_and_secondaries_have_a_literal_disposition():
     # m331: drukarmy_takes.project_id + user_id, drukarmy_settings.user_id + folder_id,
     # drukarmy_file_copies.user_id + library_file_id, drukarmy_folders.root_folder_id + folder_id;
     # m336: drukarmy_reports.created_by_id, drukarmy_photos.project_id + uploaded_by_id;
-    # m342: drukarmy_samples.project_id + created_by_id
+    # m343: drukarmy_samples.project_id + created_by_id
     assert len(actual) == 146
     assert all(row["policy"] for row in policy.values())
 
