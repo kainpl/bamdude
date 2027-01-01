@@ -1,3 +1,4 @@
+import { newOperationId } from '../../../utils/swapCompatibility';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -61,8 +62,8 @@ export function NpPreview({ boxes, units, confirm }: { boxes: BoxGroup[]; units:
                 </label>
                 <p>{t('npBatch.once')}</p>
                 <Button type="button" variant="secondary" size="sm"
-                  disabled={!contact || description.trim().length < 2 || !globalThis.crypto?.randomUUID}
-                  onClick={() => confirm({ operation: crypto.randomUUID(), route, recipient, contact,
+                  disabled={!contact || description.trim().length < 2}
+                  onClick={() => confirm({ operation: newOperationId(), route, recipient, contact,
                     description: description.trim(), expected_uah: info.cost_uah! })}>
                   {t('npBatch.include', { price: info.cost_uah })}
                 </Button>
