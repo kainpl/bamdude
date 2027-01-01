@@ -34,6 +34,7 @@
     POST /drukarmy/reports/{id}/answer  is the report made on the site this one
     POST /drukarmy/reports/{id}/note    which dispatch note a report made on the site is of
     GET  /drukarmy/orders/{id}/sample   what the window of a test print opens with, once the take is read
+    GET  /drukarmy/orders/{id}/sample-kit  the plates of one kit, and how long it prints
     POST /drukarmy/orders/{id}/samples  send a test print to the curator
     POST /drukarmy/samples/{id}/retry   send one that did not go once more
     POST /drukarmy/samples/{id}/change  send it with what is said now
@@ -62,6 +63,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.api.routes._workshop_rights import GATES
 from backend.app.api.routes.library import file_name_visible
 from backend.app.api.routes.library_thumbnail_jobs import request_authority
+from backend.app.api.routes.projects import plan_row_out
 from backend.app.core.auth import (
     RequestCredentials,
     RequirePermission,
@@ -73,6 +75,7 @@ from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.core.printer_scope import request_printer_scope
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
+from backend.app.models.library import LibraryFile
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
     DrukArmyBringBack,
@@ -108,12 +111,18 @@ from backend.app.schemas.drukarmy_report import (
     DrukArmyReportChange,
     DrukArmyReportRef,
 )
-from backend.app.schemas.drukarmy_sample import DrukArmySampleIn, DrukArmySampleRef, DrukArmySampleWindow
+from backend.app.schemas.drukarmy_sample import (
+    DrukArmySampleIn,
+    DrukArmySampleKit,
+    DrukArmySampleRef,
+    DrukArmySampleWindow,
+)
 from backend.app.services import (
     drukarmy_catalog,
     drukarmy_changes,
     drukarmy_connection,
     drukarmy_folders,
+    drukarmy_kit,
     drukarmy_parcels,
     drukarmy_photos,
     drukarmy_recipient,
@@ -123,6 +132,7 @@ from backend.app.services import (
     drukarmy_sync,
     drukarmy_takes,
     drukarmy_videos,
+    part_images,
 )
 from backend.app.services.drukarmy_connection import Connection
 from backend.app.services.library_folder_access import FolderActor, request_actor
@@ -635,6 +645,34 @@ async def get_sample_window(
 ):
     """What the window of a test print opens with, once the take is read with the connection of who took it."""
     return await drukarmy_sync.sample_window(db, project_id, printers=request_printer_scope(request))
+
+
+@router.get("/orders/{project_id}/sample-kit", response_model=DrukArmySampleKit)
+@part_images.attach
+async def get_sample_kit(
+    project_id: Number,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    """The plates that print one kit of what the take is of, and how long it takes. Nothing is planned by it."""
+    user = _a_person(current_user)
+    scope = await library_name_scope(request, db, user)
+    files: dict[int, str] = {}
+
+    def sees(file: LibraryFile) -> bool:
+        if visible := file_name_visible(file, user, scope):
+            files[file.id] = file.filename
+        return visible
+
+    kit = await drukarmy_kit.of_order(db, await drukarmy_takes.made_of(db, project_id), sees)
+    return DrukArmySampleKit(
+        line_id=kit.line_id,
+        others=kit.others,
+        rows=[plan_row_out(row, kit.part_names, files) for row in kit.rows],
+        minutes=kit.minutes,
+        busy=kit.busy,
+    )
 
 
 @router.post("/orders/{project_id}/samples", response_model=DrukArmySampleRef, status_code=201)
