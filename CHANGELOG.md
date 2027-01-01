@@ -4,6 +4,7 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Added
 
+- **Link a PrintArmy request to an existing order.** If you started printing before connecting PrintArmy, choose an active order with one product. Compare the quantities before linking. Previous dispatches already count, and you keep using your own files. BamDude will not download or track changes to the request’s files for this order. Thanks to @UVCXanth for [PR #192](https://github.com/kainpl/bamdude/pull/192).
 - **Choose a daily digest for each Telegram chat.** In the chat’s settings keep the full event list, group events by type or see yesterday’s production and the farm as it stands now. The production report counts prints when they end. It shows output after recorded defects, filament and losses, orders and full spools where the group can see them. Costs are off until you ask for them. Open the latest event list one page at a time from either short format. Thanks to @UVCXanth for [PR #178](https://github.com/kainpl/bamdude/pull/178).
 
 - **Print a PrintArmy parcel sticker.** Open or download a 101 × 101 mm PDF from an issued Nova Post parcel in the order. Each box takes a copy of the same batch sticker. You can enter the waybill with spaces. The sticker shows just the digits. Keep the carrier's marking on each box. Thanks to @UVCXanth for [PR #180](https://github.com/kainpl/bamdude/pull/180).

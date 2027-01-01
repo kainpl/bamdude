@@ -57,7 +57,10 @@ async def of_order(
     shipments, unreported = [], []
     notes = await _notes(db, row.project_id, product_id)
     asked = await _asked_about(db, [report for _, report, _ in notes if report is not None])
+    previous = await drukarmy_reports.previous_dispatches(db, row)
     for issue, report, units in notes:
+        if issue.id in previous and (report is None or report.state == "dropped"):
+            continue
         if report is None or report.state == "dropped":
             report = None
             unreported.append((issue, units))

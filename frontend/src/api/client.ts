@@ -7021,6 +7021,16 @@ export interface DrukArmyTakeResult {
   own: { take_id: number; reserved: number; shipped: number; project_id: number | null }[];
 }
 
+export interface DrukArmyLinkOption {
+  project_id: number;
+  line_id: number;
+  product_id: number;
+  name: string;
+  product: string;
+  quantity: number;
+  issued: number;
+}
+
 /** A take with something left to ship and no order here. */
 export interface DrukArmyUnorderedTake {
   take_id: number;
@@ -16146,6 +16156,21 @@ export const api = {
   drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number; known: number[] }) =>
     request<DrukArmyTakeResult>(`/drukarmy/requests/${id}/take`, { method: 'POST', body: JSON.stringify(wanted) }),
   drukarmyTakes: () => request<DrukArmyUnorderedTake[]>('/drukarmy/takes'),
+  drukarmyLinkOptions: () => request<DrukArmyLinkOption[]>('/drukarmy/takes/link-options'),
+  drukarmyLink: (take: DrukArmyUnorderedTake, option: DrukArmyLinkOption) =>
+    request<DrukArmyTakeResult>(`/drukarmy/takes/${take.take_id}/link`, {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: take.request_id,
+        reserved: take.reserved,
+        shipped: take.shipped,
+        project_id: option.project_id,
+        line_id: option.line_id,
+        product_id: option.product_id,
+        issued: option.issued,
+        quantity: option.quantity,
+      }),
+    }),
   drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>
     request<DrukArmyTakeResult>(`/drukarmy/takes/${takeId}/order`, { method: 'POST', body: JSON.stringify(wish) }),
   /** Gives back what is not shipped of a take. The order stays. */

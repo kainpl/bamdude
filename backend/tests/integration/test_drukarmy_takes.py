@@ -18,7 +18,7 @@ from sqlalchemy import func, select, update
 
 from backend.app.i18n import set_language_cache
 from backend.app.models.customer import Customer
-from backend.app.models.drukarmy import DrukArmyProductFile, DrukArmySettings, DrukArmyTake
+from backend.app.models.drukarmy import DrukArmyProduct, DrukArmyProductFile, DrukArmySettings, DrukArmyTake
 from backend.app.models.library import LibraryFolder
 from backend.app.models.product import Product
 from backend.app.models.project import Project, ProjectEvent
@@ -855,3 +855,81 @@ async def test_no_address_reaches_the_log_or_an_answer(farm, caplog):
     assert farm.fake.posts and "SECRET" not in caplog.text
     for row in await farm.all(DrukArmyTake):
         assert "SECRET" not in str(vars(row))
+
+
+@pytest.mark.parametrize(
+    "codes,previous",
+    [
+        ((), None),
+        ((), "Earlier feedback"),
+        (("W02453", "W00001"), None),
+        (("W00001", "W02453"), None),
+        (("W00001",), None),
+    ],
+)
+async def test_link_existing_order_with_prior_shipments(farm, codes, previous):
+    from backend.app.services import drukarmy_sync
+
+    farm.shows(card())
+    take = farm.taken_there(20, shipped=5, state="accepted", curator_comment="New feedback")
+    if previous:
+        # An unlinked take already read here can have an earlier answer to a different test print.
+        farm.db.add(
+            DrukArmyTake(
+                da_id=take,
+                request_id=REQUEST,
+                asked=20,
+                user_id=await farm.db.scalar(select(User.id).where(User.username == "test_admin")),
+                account_code="ab12",
+                quality={"words_before": previous},
+            )
+        )
+    project = Project(name="Existing")
+    product = Product(name="Example")
+    farm.db.add_all([project, product])
+    await farm.db.flush()
+    line = ProjectLine(project_id=project.id, product_id=product.id, quantity=22, issued=5)
+    products = {code: DrukArmyProduct(product_id=product.id, code=code) for code in codes}
+    farm.db.add_all([line, *products.values()])
+    await farm.db.commit()
+    path = f"{API}/takes/{take}/link"
+    body = {
+        "project_id": project.id,
+        "line_id": line.id,
+        "product_id": product.id,
+        "quantity": 22,
+        "issued": 5,
+        "request_id": REQUEST,
+        "reserved": 20,
+        "shipped": 5,
+    }
+    options = await farm.client.get(f"{API}/takes/link-options")
+    assert options.is_success and any(x["line_id"] == line.id for x in options.json())
+    for key in ("quantity", "shipped", "issued", "product_id", "line_id", "reserved"):
+        assert (await farm.client.post(path, json={**body, key: 33})).status_code == 409
+    result = await farm.client.post(path, json=body)
+    if codes and "W02453" not in codes:
+        assert result.status_code == 409
+        assert await drukarmy_takes.of_take(farm.db, take) is None
+        return
+    assert result.status_code == 200, result.text
+    assert result.json()["project_id"] == project.id
+    assert farm.said(await farm.client.post(path, json=body)) == result.json()
+    for key in ("project_id", "line_id", "request_id"):
+        assert (await farm.client.post(path, json={**body, key: 33})).status_code == 409
+    (event,) = await farm.all(ProjectEvent, ProjectEvent.project_id == project.id)
+    assert event.kind == "drukarmy_linked"
+    assert (await farm.client.get(f"{API}/takes/link-options")).json() == []
+    row = await drukarmy_takes.of_take(farm.db, take)
+    assert row.da_product_id == (products["W02453"].id if codes else None)
+    assert row.quality["passed"] is True
+    assert (row.quality["words"], row.quality["words_before"]) == ("New feedback", previous)
+    assert row.files is None
+    assert row.project_id == project.id and row.line_id == line.id and row.correction == 0 and row.agreed is None
+    stand = await drukarmy_sync.standing(farm.db, row)
+    choice = await drukarmy_sync._asked(farm.db, row, stand)
+    assert choice.keep and choice.adopt == 20
+    assert (await farm.db.scalar(select(func.count()).select_from(Project))) == 1
+    await farm.db.refresh(line)
+    assert (line.quantity, line.issued) == (22, 5)
+    assert (await farm.client.get(f"{API}/orders/{project.id}")).status_code == 200

@@ -866,6 +866,46 @@ async def test_an_ordinary_order_has_nothing_to_report(ships):
     assert (await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", body)).status_code == 404
 
 
+async def test_a_linked_order_reports_only_the_next_dispatch_once(ships):
+    from backend.tests.integration.test_drukarmy_takes import REQUEST
+
+    # The maker issued five here and reported those five on PrintArmy before linking.
+    (source,) = await ships.lines()
+    original = await ships.db.get(Project, ships.project)
+    existing = Project(name="Existing", customer_id=original.customer_id)
+    ships.db.add(existing)
+    await ships.db.flush()
+    line = ProjectLine(project_id=existing.id, product_id=source.product_id, quantity=20)
+    ships.db.add(line)
+    await ships.db.commit()
+    ships.project = existing.id
+    await ships.issues(5, report=False)
+    old_issue = ships.issue
+    ships.number = ships.farm.taken_there(20, state="accepted")
+    ships.there.ship(ships.number, 5)
+    link = {
+        "project_id": existing.id,
+        "line_id": line.id,
+        "product_id": source.product_id,
+        "quantity": 20,
+        "issued": 5,
+        "request_id": REQUEST,
+        "reserved": 20,
+        "shipped": 5,
+    }
+    ships.farm.said(await ships.pressed("POST", f"{API}/takes/{ships.number}/link", link))
+    await ships.passes(ROUND)
+    assert ships.sent() == [] and await ships.rows() == []
+    body = {"issue_id": old_issue, "method": "np", "photos": await ships.photos()}
+    refused(
+        await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", body), 409, "drukarmy_nothing_to_report"
+    )
+    await ships.goes(3, waybill=WAYBILL)
+    await ships.passes(2 * ROUND)
+    assert [post["quantity_sent"] for post in ships.sent()] == ["3"]
+    assert await ships.states() == ["there"]
+
+
 async def test_a_note_without_a_report_gets_one(ships):
     out = await ships.issues(20, waybill=WAYBILL, report=False, complete=True)
     assert (out["report_id"], await ships.rows()) == (None, [])

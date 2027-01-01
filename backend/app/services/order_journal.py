@@ -15,7 +15,7 @@ from backend.app.models.project import ProjectEvent
 from backend.app.models.user import User
 
 EVENT_KINDS: tuple[str, ...] = (
-    "order_created", "status_changed", "fields_changed", "responsible_changed", "stage_changed",
+    "drukarmy_linked", "order_created", "status_changed", "fields_changed", "responsible_changed", "stage_changed",
     "line_added", "line_changed", "line_removed", "line_configured",
     "prints_filed", "prints_unfiled", "prints_relined", "print_trashed", "print_restored", "defects_recorded",
     "queue_items_filed", "queue_items_unfiled", "plan_enqueued", "plan_submission_cancelled", "line_rebalanced",
@@ -28,6 +28,7 @@ EVENT_KINDS: tuple[str, ...] = (
 # English, for API callers only — the frontend renders each kind in the reader's language.
 TITLES: dict[str, str] = {
     "parts_recounted": "Printed parts recounted",
+    "drukarmy_linked": "Linked an existing order to PrintArmy",
     "order_created": "Order created",
     "status_changed": "Status changed",
     "fields_changed": "Order details changed",
