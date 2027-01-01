@@ -172,7 +172,7 @@ jobs:
           python-version: '3.12'
 
       - name: Download the installer
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: bamdude-windows-installer
           path: installer
@@ -257,19 +257,19 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download the installer
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: bamdude-windows-installer
           path: installer
 
       - name: Download AI client packages
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: bamdude-ai-packages
           path: ai-packages
 
       - name: Download the acceptance
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: bamdude-windows-acceptance
           path: acceptance
