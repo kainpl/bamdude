@@ -632,6 +632,8 @@ async def report_result(
     # than refused. The sweeper may have requeued it while the bridge was
     # printing it perfectly well, and answering 409 to a device that just did
     # the work would leave it retrying something that already came out.
+    if job.parcel_token and job.status != "claimed":
+        return
     if body.ok:
         job.status = "printed"
         job.error = None

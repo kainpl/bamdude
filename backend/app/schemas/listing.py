@@ -19,6 +19,7 @@ from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.part_image import PartImageRef
 from backend.app.schemas.product import PartSourceOut, ProductListItem, ProductPartVariantOut
 from backend.app.schemas.project import LineConfigurationSummaryOut, ProjectListResponse
+from backend.app.schemas.shipping_boxes import Packing
 from backend.app.schemas.stock import StockListItem
 
 
@@ -302,6 +303,7 @@ class DispatchNoteOut(StockIssueRow):
     """The document — drawn only from the snapshot (spec workshop-dispatch-notes, rule 14)."""
 
     supplier: DispatchNoteSupplier
+    packing: Packing | None = Field(default=None, exclude_if=lambda v: v is None)
     lines: list[DispatchNoteLine]
 
 

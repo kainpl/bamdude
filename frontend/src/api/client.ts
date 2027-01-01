@@ -727,9 +727,12 @@ async function refreshAccessToken(): Promise<boolean> {
  * the stored token failed for good an hour into a session until something else refreshed
  * it. Order attachments and product documents both read through it (E9 R07).
  */
-export async function fetchAuthorizedBlob(url: string): Promise<Blob> {
+export async function fetchAuthorizedBlob(url: string, payload?: object): Promise<Blob> {
   if (authToken && isTokenNearExpiry()) await refreshAccessToken();
-  const send = () => fetch(url, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+  const send = () => fetch(url, {
+    headers: { ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}), ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+    ...(payload ? { method: 'POST', body: JSON.stringify(payload) } : {}),
+  });
   let response = await send();
   if (response.status === 401 && (await refreshAccessToken())) response = await send();
   if (!response.ok) {
@@ -5247,7 +5250,24 @@ export interface FulfilmentLineBody {
 }
 
 /** `POST /projects/{id}/fulfilment` — one «Виконати». */
+export interface BoxSize {
+  name: string;
+  length_mm: number;
+  width_mm: number;
+  height_mm: number;
+  tare_g: number;
+}
+
+export interface BoxGroup extends BoxSize {
+  count: number;
+  gross_g: number;
+  units: number | null;
+  remember?: boolean;
+}
+
 export interface FulfilmentBody {
+  create_waybill?: NpCreate;
+  packing?: { groups: BoxGroup[] };
   lines: FulfilmentLineBody[];
   recipient: FulfilmentRecipient;
   waybill: string | null;
@@ -5265,6 +5285,7 @@ export interface FulfilmentBody {
 }
 
 export interface FulfilmentResult {
+  booking?: NpBooking;
   order: Order;
   /** The issue this batch opened; null when it issued nothing. */
   issue_id: number | null;
@@ -5396,6 +5417,7 @@ export interface DispatchNoteLine {
 
 /** `GET /stock-issues/{id}` — the document, drawn only from its snapshot. */
 export interface DispatchNote extends StockIssueRow {
+  packing?: { groups: BoxGroup[] };
   supplier: DispatchNoteSupplier;
   lines: DispatchNoteLine[];
 }
@@ -14167,7 +14189,104 @@ export interface FarmStartupState {
   ready: boolean; can_resume: boolean;
 }
 
+export interface NpOrigin {
+  name: string;
+  sender: string;
+  contact: string;
+  phone: string;
+  city: string;
+  address: string;
+  kind: 'Warehouse' | 'Doors';
+  payer: 'Sender' | 'Recipient';
+  payment: 'Cash' | 'NonCash';
+  declared_per_unit: number;
+}
+export interface NpEntry { ref: string; name: string; phone?: string | null; city?: string | null }
+export interface NpKeyCheck {
+  status: 'ok' | 'missing' | 'unreadable' | 'denied' | 'refused' | 'unavailable';
+  senders: number | null;
+  at_least: boolean;
+}
+export interface NpStatus { creation_enabled?: boolean; configured: boolean; origins: NpOrigin[] }
+export type NpDirectory = 'recipients' | 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
+
+export interface NpRoute {
+  origin: string;
+  city: string;
+  branch: string;
+  units: number;
+  packing: { groups: BoxGroup[] };
+}
+export interface NpEstimate {
+  places: number;
+  gross_g: number;
+  volume_g: number;
+  declared_uah: number;
+  payer: 'Sender' | 'Recipient';
+  cost_uah: string | null;
+  issues: string[];
+}
+
+export interface NpCreate {
+  operation: string;
+  route: NpRoute;
+  recipient: string;
+  contact: string;
+  description: string;
+  expected_uah: string;
+}
+
+export interface ParcelRule {
+  kind: 'drukarmy' | 'nova_poshta';
+  copies: number;
+  per_place: boolean;
+  sheet: '101' | 'A4' | 'A3';
+  landscape: boolean;
+  grid: boolean;
+  destination: string;
+}
+export interface ParcelProfile { name: string; rules: ParcelRule[] }
+
+export interface NpBooking {
+  issue_id: number;
+  operation: string;
+  waybill: string | null;
+  places: number;
+  needs_check: boolean;
+}
+
 export const api = {
+  submitParcel: (id: number, rule: ParcelRule, waybill: string, operation: string, place?: number) =>
+    request<{ id: number; state: string }[]>(`/nova-poshta/issues/${id}/print`,{method:'POST',body:JSON.stringify({ rule, waybill, operation, place })}),
+  parcelPrintStatus: (operation: string) => request<{ id: number; state: string }[]>(`/nova-poshta/print/${operation}`),
+  parcelProfiles: () => request<{ profiles: ParcelProfile[] }>('/nova-poshta/profiles'),
+  saveParcelProfiles: (profiles: ParcelProfile[]) => request<{ profiles: ParcelProfile[] }>('/nova-poshta/profiles', {
+    method: 'PUT', body: JSON.stringify({ profiles }),
+  }),
+  parcelSheet: (id: number, rule: ParcelRule, waybill: string, place?: number) =>
+    fetchAuthorizedBlob(`${API_BASE}/nova-poshta/issues/${id}/sheet.pdf`, { rule, waybill, place }),
+  npMarkings: (id: number) => request<{ id: number; place: number; version: number }[]>(`/nova-poshta/issues/${id}/markings`),
+  obtainMarkings: (id: number, operation: string) => request(`/nova-poshta/issues/${id}/markings?operation=${encodeURIComponent(operation)}`, { method: 'POST' }),
+  marking: (id: number, place: number) => fetchAuthorizedBlob(`${API_BASE}/nova-poshta/issues/${id}/markings/${place}.pdf`),
+  npBooking: (id: number) => request<NpBooking | null>(`/nova-poshta/issues/${id}`),
+  npAttach: (id: number, operation: string, number: string) =>
+    request<NpBooking>(`/nova-poshta/issues/${id}/attach`, { method: 'POST', body: JSON.stringify({ operation, number }) }),
+  npQuote: (route: NpRoute) => request<NpEstimate>('/nova-poshta/quote', {
+    method: 'POST', body: JSON.stringify(route),
+  }),
+  npOrigins: () => request<NpStatus>('/nova-poshta/origins'),
+  setNpKey: (key: string) => request<{ configured: boolean }>('/nova-poshta/key', {
+    method: 'PUT', body: JSON.stringify({ key }),
+  }),
+  checkNpKey: () => request<NpKeyCheck>('/nova-poshta/key/check', { method: 'POST' }),
+  removeNpKey: () => request<{ configured: boolean }>('/nova-poshta/key', { method: 'DELETE' }),
+  saveNpOrigins: (origins: NpOrigin[]) => request<NpStatus>('/nova-poshta/origins', {
+    method: 'PUT', body: JSON.stringify({ origins }),
+  }),
+  npDirectory: (kind: NpDirectory, parent?: string, query?: string, page = 1) =>
+    request<NpEntry[]>('/nova-poshta/directory', {
+      method: 'POST', body: JSON.stringify({ kind, parent, query, page }),
+    }),
   getFarmStartup: () => request<FarmStartupState>('/system/farm-startup'),
   resumeFarmStartup: (expected_boot_id: string, expected_hold_id: string) =>
     request<FarmStartupState>('/system/farm-startup/resume', {
@@ -15983,6 +16102,17 @@ export const api = {
   /** Reports a dispatch note that has no report. */
   drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
     request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
+  drukarmySticker: (reportId: number) => fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/sticker.pdf`),
+  parcelDocuments: (reportId: number) =>
+    request<{ id: number; kind: string; place: number | null; version: number; created_at: string; current: boolean }[]>(
+      `/drukarmy/reports/${reportId}/documents`,
+    ),
+  saveParcelSticker: (reportId: number, waybill: string) =>
+    request<{ id: number }>(`/drukarmy/reports/${reportId}/documents/sticker`, {
+      method: 'POST', body: JSON.stringify({ waybill }),
+    }),
+  parcelDocument: (reportId: number, documentId: number) =>
+    fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/documents/${documentId}`),
   drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
   /** A `waybill` left out stays as it is. */
   drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null }) =>
@@ -18357,6 +18487,7 @@ export const api = {
   /** What each line of the order can assemble, receive and issue now. */
   getFulfilment: (orderId: number) => request<FulfilmentState>(`/projects/${orderId}/fulfilment`),
   /** One batch of the issue dialog; a refusal is the server's sentence and nothing is written. */
+  shippingBoxes: () => request<BoxSize[]>('/stock-issues/packing/boxes'),
   fulfilOrder: (orderId: number, body: FulfilmentBody) =>
     request<FulfilmentResult>(`/projects/${orderId}/fulfilment`, { method: 'POST', body: JSON.stringify(body) }),
   getStockOffers: (orderId: number) => request<StockOffer[]>(`/projects/${orderId}/stock-offers`),

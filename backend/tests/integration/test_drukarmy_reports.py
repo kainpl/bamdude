@@ -199,6 +199,29 @@ async def ships(farm, clock, tmp_path, monkeypatch) -> Ships:  # noqa: F811
 # --- one note, one report -------------------------------------------------------------------------
 
 
+async def test_unknown_booking_holds_photos_even_on_refresh(ships):
+    from uuid import uuid4
+
+    from backend.app.models.stock_issue import NpBooking, StockIssue
+    from backend.app.services import drukarmy_reports
+
+    await ships.issues(12, photos=2)
+    booking = NpBooking(issue_id=ships.issue, owner=str(uuid4()), operation=str(uuid4()), places=2, request_data={})
+    ships.db.add(booking)
+    await ships.db.commit()
+    assert ships.number not in await drukarmy_reports.due(ships.db)
+    await ships.runs()
+    await ships.passes(2 * ROUND)
+    assert await ships.states() == ["waiting"]
+    assert ships.sent() == []
+    note = await ships.db.get(StockIssue, ships.issue)
+    # Confirmed carrier bookings store the canonical 14 digits, without display spacing.
+    booking.waybill = note.waybill = THERE
+    await ships.db.commit()
+    await ships.passes(2 * ROUND)
+    assert [r["ttn"] for r in ships.sent()] == [THERE]
+
+
 async def test_one_note_one_report(ships):
     await ships.goes(20, waybill=WAYBILL, photos=2, comment="Дякуємо")
     (report,) = ships.there.reports()

@@ -68,7 +68,10 @@ async def reclaim_stale_jobs(db: AsyncSession, *, older_than_seconds: int, max_a
 
     requeued, failed = [], []
     for job in stale:
-        if (job.attempts or 0) + 1 > max_attempts:
+        if job.parcel_token:
+            job.error = "Unconfirmed desktop handoff. Check the printer before reprinting."
+            failed.append(job.id)
+        elif (job.attempts or 0) + 1 > max_attempts:
             failed.append(job.id)
         else:
             requeued.append(job.id)
