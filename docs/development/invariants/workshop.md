@@ -12,7 +12,7 @@ Reserve a single carrier request per issue before saving a waybill. A lost respo
 
 A Nova Poshta estimate must check both ends and every place. Missing limits or an unavailable price leave the quote unverified. Never infer a free delivery or create a waybill from a quote.
 
-Each shipper uses a personal Nova Poshta directory. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
+Each shipper uses a personal Nova Poshta directory. Validate a replacement key against existing locations before saving it. The explicit connection check returns a status and count without sender details, carrier errors or credentials. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
 Packing belongs to the individual dispatch note. Store an optional snapshot of the groups in the issue transaction, with positive millimetres and integer grams per place. When the operator enters units per place, all groups must specify them and the total must equal the units actually issued. A personal box preset includes size and empty weight only. Changing a preset cannot alter a dispatch or create a waybill. Ordinary unboxed issues use the existing contract.
 
 Full text of the rules that [`CLAUDE.md`](../../../CLAUDE.md) keeps in short form, with the reasons and the history behind them. `Vault:` pointers name notes in the maintainer's private knowledge base; everything a contributor needs is here.

@@ -61,8 +61,29 @@ async def replace_key(
         encrypted = np.encrypt(key)
     except np.Unavailable:
         raise HTTPException(503, "Encryption unavailable.") from None
+    old, saved = (await db.execute(select(User.np_secret, User.np_origins).where(User.id == user.id))).one()
+    if old or saved:
+        try:
+            compatible = await np.verify_replacement(encrypted, [np.Origin.model_validate(o) for o in saved or []])
+        except np.Rejected:
+            raise HTTPException(422, "Carrier declined the proposed key.") from None
+        except np.Unavailable:
+            raise HTTPException(503, "Cannot verify the proposed key.") from None
+        if not compatible:
+            raise HTTPException(409, "Check the sender and saved origins before replacing the key.")
+    current = (
+        await db.execute(select(User.np_secret, User.np_origins).where(User.id == user.id).with_for_update())
+    ).one()
+    if current.np_secret != old or current.np_origins != saved:
+        raise HTTPException(409, "Shipping settings changed. Refresh and try again.")
     await db.execute(update(User).where(User.account_identity == user.account_identity).values(np_secret=encrypted))
     return {"configured": True}
+
+
+@router.post("/key/check")
+async def check_key(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> np.KeyCheck:
+    """Read the signed-in operator's sender directory once without changing the stored key."""
+    return await np.check_key(await secret(user, db))
 
 
 @router.delete("/key")
