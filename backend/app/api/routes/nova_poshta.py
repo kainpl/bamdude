@@ -17,6 +17,7 @@ from backend.app.services import (
     np_booking,
     np_markings,
     np_quote,
+    np_tracking,
     parcel_bridge,
     parcel_profiles as profiles,
 )
@@ -216,6 +217,27 @@ async def desktop_print(
 @router.get("/print/{operation}")
 async def desktop_status(operation: UUID, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)):
     return await parcel_bridge.status(db, user, operation)
+
+
+@router.get("/issues/{issue_id}/tracking")
+async def shipment(issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)):
+    return np_tracking.view(await np_markings.confirmed(db, user, issue_id))
+
+
+@router.post("/issues/{issue_id}/tracking")
+async def track(issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)):
+    return await np_tracking.refresh(db, user, issue_id)
+
+
+@router.put("/issues/{issue_id}/expense")
+async def expense(
+    issue_id: int, body: np_tracking.Expense, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+):
+    row = await np_markings.confirmed(db, user, issue_id, True)
+    if str(body.operation) != row.operation:
+        raise np_booking.conflict()
+    row.sender_kopecks = int(body.paid_uah * 100) if body.paid_uah is not None else None
+    return np_tracking.view(row)
 
 
 @router.post("/directory")

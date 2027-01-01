@@ -95,6 +95,25 @@ async def test_no_retry_after_timeout(committing_client, db_session, monkeypatch
         doc["SeatsAmount"] = 5
         assert (await committing_client.post(url + "/attach", json=confirm)).status_code == 200
     assert (await committing_client.get(url)).json()["waybill"] == doc["IntDocNumber"]
+    tracking = url + "/tracking"
+    assert (await committing_client.get(tracking)).json()["sender_kopecks"] is None
+    item = {"Number": doc["IntDocNumber"], "StatusCode": "9", "Status": "Delivered", "PayerType": "Recipient"}
+
+    async def tracking_call(secret, model, method, props):
+        assert model == "TrackingDocument" and method == "getStatusDocuments"
+        return [item]
+
+    monkeypatch.setattr(np, "call", tracking_call)
+    result = (await committing_client.post(tracking)).json()
+    assert result["payer"] == "Recipient" and result["sender_kopecks"] is None
+    item["Number"] = "20450000000002"
+    assert (await committing_client.post(tracking)).status_code == 502
+    assert (await committing_client.get(tracking)).json() == result
+    for amount, expected in [("0", 0), ("124.07", 12407), ("124.07", 12407), (None, None)]:
+        updated = await committing_client.put(
+            url + "/expense", json={"operation": body["operation"], "paid_uah": amount}
+        )
+        assert updated.json()["sender_kopecks"] == expected
     assert (
         await committing_client.patch(f"/api/v1/stock-issues/{issue.id}", json={"waybill": "invalid"})
     ).status_code == 409

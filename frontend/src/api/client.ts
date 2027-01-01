@@ -14242,6 +14242,12 @@ export interface ParcelRule {
 }
 export interface ParcelProfile { name: string; rules: ParcelRule[] }
 
+export interface ParcelTracking {
+  tracking: { code: string; status: string; checked_at: string } | null;
+  sender_kopecks: number | null;
+  payer: string | null;
+  estimated_uah: string | null;
+}
 export interface NpBooking {
   issue_id: number;
   operation: string;
@@ -14260,6 +14266,10 @@ export const api = {
   }),
   parcelSheet: (id: number, rule: ParcelRule, waybill: string, place?: number) =>
     fetchAuthorizedBlob(`${API_BASE}/nova-poshta/issues/${id}/sheet.pdf`, { rule, waybill, place }),
+  parcelTracking: (id: number, refresh = false) =>
+    request<ParcelTracking>(`/nova-poshta/issues/${id}/tracking`, { method: refresh ? 'POST' : 'GET' }),
+  parcelExpense: (id: number, operation: string, paid_uah: string | null) =>
+    request<ParcelTracking>(`/nova-poshta/issues/${id}/expense`, { method: 'PUT', body: JSON.stringify({operation, paid_uah}) }),
   npMarkings: (id: number) => request<{ id: number; place: number; version: number }[]>(`/nova-poshta/issues/${id}/markings`),
   obtainMarkings: (id: number, operation: string) => request(`/nova-poshta/issues/${id}/markings?operation=${encodeURIComponent(operation)}`, { method: 'POST' }),
   marking: (id: number, place: number) => fetchAuthorizedBlob(`${API_BASE}/nova-poshta/issues/${id}/markings/${place}.pdf`),

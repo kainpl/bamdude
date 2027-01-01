@@ -4,6 +4,8 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Added
 
+- Show the most recent requested tracking status and record the sender's confirmed delivery expense on each dispatch.
+
 - Register individual Windows print queues through Bridge polling and explicitly submit selected parcel labels.
 
 - Choose a personal print profile for PDF reprints, including a no-print option, 101 mm labels and A4/A3 sheets.

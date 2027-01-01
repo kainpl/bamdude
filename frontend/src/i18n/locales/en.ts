@@ -5445,6 +5445,13 @@ export default {
     clear: "Close status",
     unknown: "Check the printer and jobs before printing again.",
   },
+  tracking: {
+    check: "Refresh Nova Poshta status",
+    estimate: "Quote",
+    paid: "Sender paid",
+    unknown: "Enter the total for all boxes. Leave blank if unknown.",
+    error: "Could not update this dispatch.",
+  },
   drukarmyShip: {
     title: 'PrintArmy',
     report: 'Report to PrintArmy',
