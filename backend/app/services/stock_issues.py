@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from fastapi import HTTPException
 from sqlalchemy import func, select, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -31,6 +32,7 @@ from backend.app.models.project import Project
 from backend.app.models.settings import Settings
 from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
 from backend.app.models.user import User
+from backend.app.schemas.shipping_boxes import BoxSize, Packing
 from backend.app.services import product_skus
 from backend.app.services.entity_codes import code_for
 from backend.app.services.finished_stock_views import configuration_refs
@@ -145,6 +147,39 @@ async def create(
             picked_id=recipient.contact_id,
         )
     return issue
+
+
+async def save_boxes(db: AsyncSession, user: User, sizes: list[BoxSize], *, append: bool = False) -> None:
+    saved = await db.scalar(
+        select(User.shipping_boxes).where(User.account_identity == user.account_identity).with_for_update()
+    )
+    boxes = list(saved or []) if append else []
+    names = {box["name"].casefold() for box in boxes}
+    for size in sizes:
+        data = size.model_dump()
+        if append and data in boxes:
+            continue
+        key = size.name.casefold()
+        if key in names:
+            raise HTTPException(422, "Choose a different name for each saved box size.")
+        boxes.append(data)
+        names.add(key)
+    if len(boxes) > 50:
+        raise HTTPException(422, "You can save up to 50 box sizes.")
+    await db.execute(sa_update(User).where(User.account_identity == user.account_identity).values(shipping_boxes=boxes))
+
+
+async def pack(db: AsyncSession, issue: StockIssue, packing: Packing, user: User | None) -> None:
+    """Snapshot the boxes in the issue transaction. Templates have no shipment weight or quantity."""
+    if user is not None and any(g.remember for g in packing.groups):
+        sizes = [
+            BoxSize.model_validate(g.model_dump(include=set(BoxSize.model_fields)))
+            for g in packing.groups
+            if g.remember
+        ]
+        await save_boxes(db, user, sizes, append=True)
+    issue.packing = packing.model_dump(exclude={"groups": {"__all__": {"remember"}}})
+    await db.flush()
 
 
 async def update(db: AsyncSession, issue: StockIssue, *, waybill: object = UNSET, note: object = UNSET) -> None:

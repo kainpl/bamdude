@@ -207,6 +207,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### The Workshop: orders, products, stock · [full text](docs/development/invariants/workshop.md)
 
+- **A dispatch keeps its own packing when a saved size changes.** (`services/stock_issues.py`). Store millimetres and grams per place when issuing. Only the signed-in operator can replace up to 50 personal sizes. Guard: `test_order_fulfilment_api.py`.
+
 - **The Workshop's rights are four domains and one filing right, asked in one place** (`api/routes/_workshop_rights.py`). Never give Operators `archives:update_all` for filing. Vault: `inv-workshop-rights-by-domain`.
 - **In the Workshop the server counts, sorts, searches and pages.** The frontend never sums or re-sorts a page. Vault: `inv-workshop-lists-and-figures-on-the-server`.
 - **A Workshop entity's code is derived from its id, in one place** (`services/entity_codes.py`). Vault: `inv-workshop-codes-derived-from-id`.

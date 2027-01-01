@@ -1831,6 +1831,12 @@ async def fulfil_order(
     if data.complete:
         await drukarmy_samples.end_closed(db, project_id)
     issue, act = done.issue, done.write_off
+    if data.packing is not None:
+        if issue is None or not data.packing.matches(issue.units):
+            raise HTTPException(status_code=422, detail="The contents of the boxes must match the issue.")
+        if current_user is None and any(group.remember for group in data.packing.groups):
+            raise HTTPException(status_code=403, detail="Saving personal box sizes requires a user.")
+        await stock_issues.pack(db, issue, data.packing, current_user)
     report = None
     if data.report is not None:  # written with the note, or neither
         report = await drukarmy_sync.report(db, project_id, issue, data.report, actor=current_user)

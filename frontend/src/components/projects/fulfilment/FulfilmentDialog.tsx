@@ -10,6 +10,9 @@ import { fulfilmentQuery, useFulfilment } from '../../../hooks/useFulfilment';
 import { invalidateOrderViews } from '../../../utils/queryInvalidation';
 import { canTakeStock, canWriteOff } from '../../../utils/workshopRights';
 import { Button } from '../../Button';
+import { PackingEditor } from './PackingEditor';
+import { validPacking } from './packing';
+import type { BoxGroup } from '../../../api/client';
 import { PrintedOver } from '../../drukarmy/PrintedOver';
 import { ReportProgress } from '../../drukarmy/ReportProgress';
 import { ShipSection } from '../../drukarmy/ShipSection';
@@ -220,6 +223,7 @@ function FulfilmentForm({
   const theirWaybill = there?.waybill_there ?? '';
   const [waybill, setWaybill] = useState(theirWaybill.length > WAYBILL_MAX ? '' : theirWaybill);
   const [note, setNote] = useState('');
+  const [boxes, setBoxes] = useState<BoxGroup[]>([]);
   const [writeOffOpen, setWriteOffOpen] = useState(false);
   const [writeOffNote, setWriteOffNote] = useState('');
   // The close mark is set ONCE, on the first state (R09): asked by a «done» door, or — in
@@ -316,8 +320,10 @@ function FulfilmentForm({
         write_off_note: totals.writeOff > 0 ? writeOffNote.trim() : null,
         seen: { issue_id: over.seen.issue_id, write_off_id: over.seen.write_off_id },
         ...ship.body,
+        ...(issuing && totals.issue && boxes.length ? { packing: { groups: boxes } } : {}),
       }),
     onSuccess: (result) => {
+      if (boxes.some(box => box.remember)) void qc.invalidateQueries({ queryKey: ['shipping-boxes'] });
       invalidateOrderViews(qc, { orderId: order.id });
       onDone?.(result);
       if (result.issue_id != null && result.issue_code) {
@@ -351,6 +357,7 @@ function FulfilmentForm({
     if (since) invalidateOrderViews(qc, { orderId: order.id });
   }, [since, qc, order.id]);
   const canSubmit =
+    (!issuing || !totals.issue || validPacking(boxes, totals.issue)) &&
     (lines.length > 0 || closing) && !noteMissing && !pending && !since && reread === 'idle' && ship.ready;
   // After a refusal focus never falls to BODY: on «Read again» when the re-read failed, back
   // on «Execute» once the state is read afresh (C08 for this dialog) — or, when it can not be
@@ -594,6 +601,7 @@ function FulfilmentForm({
               ) : (
                 <p className="text-xs text-bambu-gray">{t('orders.fulfil.recipientHint')}</p>
               )}
+              <PackingEditor boxes={boxes} onChange={setBoxes} units={totals.issue} disabled={pending} />
             </section>
           )}
 

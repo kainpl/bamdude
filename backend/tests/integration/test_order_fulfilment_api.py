@@ -116,6 +116,64 @@ async def test_the_dialog_reads_the_orders_state_and_its_recipient(committing_cl
 
 
 @pytest.mark.asyncio
+async def test_packing_is_part_of_the_batch(committing_client, db_session, order):
+    size = {"name": "Small parcel", "length_mm": 210, "width_mm": 145, "height_mm": 85, "tare_g": 50}
+    group = {**size, "gross_g": 8000, "count": 2, "units": 3, "remember": True}
+    body = {
+        "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],
+        "packing": {"groups": [group]},
+    }
+    assert (await committing_client.post(_url(order), json=body)).status_code == 422
+    group["units"] = 2
+    response = await committing_client.post(_url(order), json=body)
+    assert response.status_code == 200, response.text
+    issue = await db_session.get(StockIssue, response.json()["issue_id"])
+    assert issue.units == 4
+    assert issue.packing["groups"][0]["gross_g"] == 8000
+    note = await committing_client.get(f"/api/v1/stock-issues/{issue.id}")
+    assert note.json()["packing"]["groups"][0]["units"] == 2
+    presets = (await committing_client.get("/api/v1/stock-issues/packing/boxes")).json()
+    assert size in presets
+    carrier = next(box for box in presets if box["height_mm"] == 285)
+    assert carrier["preset"] == "np" and carrier["kg"] == 10 and "name" not in carrier
+    path = "/api/v1/stock-issues/packing/boxes"
+    renamed = {**size, "name": "Renamed"}
+    assert (await committing_client.put(path, json=[renamed])).json() == [renamed]
+    assert (await committing_client.put(path, json=[])).json() == []
+    assert all("preset" in b for b in (await committing_client.get(path)).json())
+    assert (await committing_client.get(f"/api/v1/stock-issues/{issue.id}")).json()["packing"] == note.json()["packing"]
+
+
+@pytest.mark.asyncio
+async def test_personal_box_limit_and_rollback(committing_client, order):
+    path = "/api/v1/stock-issues/packing/boxes"
+    size = {"name": "Extra", "length_mm": 200, "width_mm": 100, "height_mm": 90, "tare_g": 20}
+    saved = [{**size, "name": f"Box {i}"} for i in range(50)]
+    assert (await committing_client.put(path, json=[size, {**size, "name": "extra "}])).status_code == 422
+    assert (await committing_client.put(path, json=saved)).json() == saved
+    assert (await committing_client.put(path, json=[*saved, size])).status_code == 422
+    body = {
+        "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],
+        "packing": {"groups": [{**size, "gross_g": 500, "count": 1, "remember": True}]},
+    }
+    response = await committing_client.post(_url(order), json=body)
+    assert response.status_code == 422 and "50" in response.text
+    assert (await committing_client.get(_url(order))).json()["issued"] == 0
+    assert (await committing_client.get(path)).json()[-50:] == saved
+
+
+@pytest.mark.asyncio
+async def test_key_cannot_write_personal_boxes(committing_client, db_session):
+    from backend.tests.integration.test_workshop_library_rights import _key, _user
+
+    owner = await _user(db_session, "box_owner", ["stock:move"])
+    raw = await _key(db_session, owner, can_manage_projects=True)
+    path = "/api/v1/stock-issues/packing/boxes"
+    response = await committing_client.put(path, headers={"Authorization": f"Bearer {raw}"}, json=[])
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_a_batch_is_performed_and_answers_its_issue(committing_client, db_session, order):
     body = {
         "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],
