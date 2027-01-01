@@ -104,7 +104,30 @@ async def test_no_retry_after_timeout(committing_client, db_session, monkeypatch
         return [item]
 
     monkeypatch.setattr(np, "call", tracking_call)
+    from sqlalchemy import select
+
+    from backend.app.models.stock_issue import NpBooking
+    from backend.app.models.user import User
+    from backend.app.services import np_tracking
+
+    await db_session.refresh(issue)
+    booking = await db_session.get(NpBooking, issue.id)
+    owner = await db_session.scalar(select(User).where(User.account_identity == booking.owner))
+    assert await np_tracking.refresh_due(db_session, {}) is None
+    owner.np_secret = "test-only"
+    await db_session.commit()
+    item.update(StatusCode="5", DocumentCost="124.05")
+    assert await np_tracking.refresh_due(db_session, {}) == issue.id
+    assert await np_tracking.refresh_due(db_session, {}) is None
+    assert (await committing_client.get(tracking)).json()["tracking"]["carrier_kopecks"] == 12405
+    item.update(StatusCode="9", DocumentCost="0")
     result = (await committing_client.post(tracking)).json()
+    assert result["tracking"]["carrier_kopecks"] == 0
+    await db_session.refresh(booking)
+    booking.tracking = {**booking.tracking, "checked_at": "2020-01-01T00:00:00+00:00"}
+    await db_session.commit()
+    assert await np_tracking.refresh_due(db_session, {}) is None
+    result = (await committing_client.get(tracking)).json()
     assert result["payer"] == "Recipient" and result["sender_kopecks"] is None
     item["Number"] = "20450000000002"
     assert (await committing_client.post(tracking)).status_code == 502
@@ -117,3 +140,24 @@ async def test_no_retry_after_timeout(committing_client, db_session, monkeypatch
     assert (
         await committing_client.patch(f"/api/v1/stock-issues/{issue.id}", json={"waybill": "invalid"})
     ).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (True, None),
+        (None, None),
+        ("1.001", None),
+        ("-1", None),
+        ("NaN", None),
+        ("1e4", None),
+        ("99999999", None),
+        (0, 0),
+        ("42,10", 4210),
+        (125.23, 12523),
+    ],
+)
+def test_document_cost(raw, expected):
+    from backend.app.services.np_tracking import carrier_price
+
+    assert carrier_price(raw) == expected

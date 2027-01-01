@@ -6,7 +6,8 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 - Export confirmed sender expense, shipping batches and missing expense coverage for the last day, week and 30 days.
 
-- Show the most recent requested tracking status and record the sender's confirmed delivery expense on each dispatch.
+- Refresh active waybills in the background, show the carrier price and record the sender's confirmed delivery expense on each dispatch.
+- Refresh active waybills in the background, show the carrier price and record the sender's confirmed delivery expense on each dispatch.
 
 - Register individual Windows print queues through Bridge polling and explicitly submit selected parcel labels.
 
@@ -20,7 +21,7 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 - **Check a Nova Poshta route before dispatch.** Select a saved location and destination in the packing section to check branch limits and request a price. The preview makes no stock movement.
 
-- **Personal shipping origins.** Choose the sender, contact, branch or street address, payer and declared value per unit. The first saved origin is the default. Manual dispatch remains available.
+- **Personal shipping origins.** Check the saved Nova Poshta key and see how many senders are available without creating a shipment. Choose the sender, contact, branch or street address, payer and declared value per unit. The first saved origin is the default. Manual dispatch remains available.
 - **Pack a dispatch in groups of identical boxes.** Select a Nova Poshta size or enter and save your own, enter one weight for several places and split off a lighter last box. The dispatch note keeps the dimensions and weights used that day.
 - **Saved parcel documents** — shippers can save the PrintArmy sticker with the dispatch note for offline reprints. Changing its waybill marks previous versions as outdated.
 

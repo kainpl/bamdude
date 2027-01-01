@@ -122,7 +122,7 @@ export function SettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, activeTab, canManageWled]);
 
-  const settingsAccess = useMemo<SettingsAccess>(() => ({ isAdmin, hasPermission }), [isAdmin, hasPermission]);
+  const settingsAccess = useMemo<SettingsAccess>(() => ({ isAdmin, hasPermission, signedIn: !!user }), [isAdmin, hasPermission, user]);
   const contentRef = useRef<HTMLDivElement>(null);
   const draft = useSettingsDraftController();
   const { isLoading, localSettings } = draft;
@@ -268,7 +268,7 @@ export function SettingsPage() {
   return renderShell(
     <SettingsDraftContext.Provider value={{ ...draft, localSettings }}>
       {activeTab === 'general' && <GeneralPage onOpenPage={handleTabChange} />}
-      {activeTab === 'general' && user && hasPermission('orders:read') && canIssue(hasPermission) && <Origins key={user.id} userId={user.id} />}
+      {activeTab === 'nova-poshta' && user && hasPermission('orders:read') && canIssue(hasPermission) && <div id="page-nova-poshta"><Origins key={user.id} userId={user.id} /></div>}
       {activeTab === 'slicing' && <SlicingPage />}
       {activeTab === 'printing' && <PrintingPage />}
       {activeTab === 'maintenance' && <MaintenanceSettingsPage />}

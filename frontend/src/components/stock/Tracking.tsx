@@ -9,7 +9,7 @@ export function Tracking({ booking }: { booking: NpBooking }) {
   const cache = useQueryClient();
   const queryKey = ['np-tracking', id, operation];
   const [input, setInput] = useState<string | null>(null);
-  const query = useQuery({queryKey,queryFn:() => api.parcelTracking(id),retry:false,gcTime:0});
+  const query = useQuery({queryKey,queryFn:() => api.parcelTracking(id),retry:false,gcTime:0,refetchInterval:60_000});
   const edit = useMutation({
     retry:false,
     mutationFn:(amount: string | null | undefined) => amount === undefined
@@ -27,6 +27,7 @@ export function Tracking({ booking }: { booking: NpBooking }) {
       <button type="button" className="text-bambu-green" disabled={edit.isPending} onClick={() => edit.mutate(undefined)}>{t('tracking.check')}</button>
     </div>
     {data && <>
+      {data.tracking?.carrier_kopecks != null && <p>{t('tracking.carrier')} · ₴{(data.tracking.carrier_kopecks/100).toFixed(2)}</p>}
       {data.estimated_uah != null && <p>{t('tracking.estimate')} ≈ ₴{data.estimated_uah}</p>}
       {data.payer && <p>{t('npOrigin.payer')} · {t(`npOrigin.${data.payer}`,{defaultValue:data.payer})}</p>}
       <div className="flex flex-wrap items-center gap-2">

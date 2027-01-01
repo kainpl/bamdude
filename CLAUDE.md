@@ -208,7 +208,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 - Shipping metrics count verified dispatches once by issue date. Only a recorded sender amount contributes. Never join labels, boxes or history, expose identifiers, query the carrier, or add delivery to production cost.
 
-- Only an operator's confirmed amount belongs in shipping expense. A quote, payment party or delivery status alone proves no charge. A missing amount stays unknown. Refresh by waybill only on explicit request.
+- Only an operator's confirmed amount belongs in shipping expense. A quote, payment party or delivery status alone proves no charge. A missing amount stays unknown. Refresh manually or from an admitted sync pass, with owner permissions, a 30-minute interval and the restore hold. A carrier tariff alone is not a payment.
+- Only an operator's confirmed amount belongs in shipping expense. A quote, payment party or delivery status alone proves no charge. A missing amount stays unknown. Refresh manually or from an admitted sync pass, with owner permissions, a 30-minute interval and the restore hold. A carrier tariff alone is not a payment.
 
 - The Windows queue protocol uses one win: installation/slot per adopted destination and fixed paper. Reject changed queue identity and capabilities. A missing result after a claim is uncertain and must never requeue a parcel automatically. A driver receipt means submission only.
 
@@ -222,7 +223,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 - A Nova Poshta estimate must check both ends and every place. Missing limits or an unavailable price leave the quote unverified. Never infer a free delivery or create a waybill from a quote.
 
-- Each shipper uses a personal Nova Poshta directory. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
+- Each shipper uses a personal Nova Poshta directory. Only an explicit connection check may query the sender list for validation. Return a status and count without sender details, carrier errors or credentials. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
 - Packing is optional on an order issue. Identical boxes multiply their own gross weight, never the issue quantity. The saved note is independent of personal presets.
 - Only a shipper requests the batch sticker. It reads the report on demand, takes the address from the issue and never issues goods or submits another report.
 
