@@ -16070,6 +16070,7 @@ export const api = {
   /** Reports a dispatch note that has no report. */
   drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
     request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
+  drukarmySticker: (reportId: number) => fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/sticker.pdf`),
   drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
   /** A `waybill` left out stays as it is. */
   drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null }) =>

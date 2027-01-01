@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
@@ -16,6 +16,39 @@ import { goesNow } from './parcels';
 import { ReportDialog } from './ReportDialog';
 import { useParcelWords } from './requestText';
 import type { SiteParcel } from './useShipReport';
+
+/** Only an explicit press reads PrintArmy. Keep the PDF out of the query cache. */
+function ParcelSticker({ reportId }: { reportId: number }) {
+  const { t } = useTranslation();
+  const [url, setUrl] = useState<string>();
+  const { data, mutate, isPending, isError } = useMutation({
+    mutationFn: () => api.drukarmySticker(reportId),
+    gcTime: 0,
+    retry: false,
+  });
+  useEffect(() => {
+    if (!data) return;
+    const link = URL.createObjectURL(data);
+    setUrl(link);
+    return () => URL.revokeObjectURL(link);
+  }, [data]);
+
+  if (url) return (
+    <span className="inline-flex items-center gap-3 text-sm text-bambu-green">
+      <a href={url} target="_blank" rel="noopener noreferrer" className="underline">{t('drukarmyShip.openSticker')}</a>
+      <a href={url} download={`parcel-${reportId}.pdf`} className="underline">{t('common.download')}</a>
+    </span>
+  );
+  return (
+    <>
+      <Button size="sm" variant="secondary" disabled={isPending} onClick={() => mutate()}>
+        {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+        {t('drukarmyShip.sticker')}
+      </Button>
+      {isError && <span role="alert" className="text-sm text-amber-700 dark:text-amber-400">{t('drukarmyShip.stickerError')}</span>}
+    </>
+  );
+}
 
 /** The order the parcels are of; without one only their reports are seen to. */
 interface Of {
@@ -166,6 +199,10 @@ function Parcel({ parcel, of, onEdit }: { parcel: DrukArmyShipment; of?: Of; onE
           {goesNow(parcel) && !held && <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" />}
           <span className="min-w-0 break-words">{words}</span>
         </p>
+      )}
+      {of?.block.shipping && !held && parcel.state === 'there' && parcel.method === 'np'
+        && reportId !== null && issueId !== null && waybill && /^\d{14}$/.test(waybill) && !waybillThere && (
+        <ParcelSticker key={`${reportId}-${waybill}`} reportId={reportId} />
       )}
       {todo.length > 0 && <div className="flex flex-wrap gap-2">{todo.map((action) => shown[action]())}</div>}
       <BatchPhotoList photos={parcel.photos} canDelete={Boolean(of?.block.shipping)} />
