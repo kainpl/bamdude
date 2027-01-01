@@ -60,7 +60,6 @@ from backend.app.services import (
 )
 from backend.app.services.drukarmy_catalog import Followed, Known
 from backend.app.services.drukarmy_connection import _refusal
-from backend.app.services.drukarmy_files import file_runtime
 from backend.app.services.drukarmy_lists import Change
 from backend.app.services.drukarmy_takes import Read
 from backend.app.services.finished_stock import FinishedStockError
@@ -160,9 +159,7 @@ async def apply(
         except BaseException:
             await db.rollback()
             raise
-        await drukarmy_files.retag(db, of)
-        if job is not None:
-            file_runtime.submit(job)
+        await drukarmy_files.start(db, of, job)
     if ticked:
         drukarmy_unpack.runtime.wake()
         logger.info("DrukArmy: order %s follows its list by %s of %s changes", project_id, len(done), len(window.found))

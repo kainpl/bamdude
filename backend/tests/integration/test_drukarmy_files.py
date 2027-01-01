@@ -181,6 +181,45 @@ async def test_a_file_two_variants_need_moves_to_the_products_folder(depot):
     assert states(block) == {"гвинт.stl": READY, "великий.stl": READY}
 
 
+async def test_a_file_moved_or_deleted_while_the_order_was_made_is_left_alone(depot, monkeypatch):
+    """The order is made first and its files find their place after it: whatever a person did in between stands."""
+    screw, nut = depot.keeps("гвинт.stl"), depot.keeps("гайка.stl", at=1)
+    depot.shows(card(variant=SMALL), screw, nut)
+    await depot.come(await depot.take())
+    start = drukarmy_files.start
+
+    async def after_a_person(db, da_product_id, job):
+        first, second = await depot.all(LibraryFile)
+        first.folder_id = None
+        second.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+        small = second.folder_id
+        await depot.db.commit()
+        await start(db, da_product_id, job)
+        assert [row.folder_id for row in await depot.all(LibraryFile)] == [None, small]
+
+    monkeypatch.setattr(drukarmy_files, "start", after_a_person)
+    depot.shows(card(7, variant=BIG), screw, nut)
+    await depot.come(await depot.take(request=7))
+
+
+async def test_a_file_that_did_not_move_moves_at_the_next_look(depot, monkeypatch):
+    screw = depot.keeps("гвинт.stl")
+    depot.shows(card(variant=SMALL), screw)
+    await depot.come(await depot.take())
+    depot.shows(card(7, variant=BIG), screw)
+    with monkeypatch.context() as broken:
+        broken.setattr(drukarmy_files, "_put", _refused)
+        out = await depot.take(request=7)
+    assert states(await depot.come(out)) == {"гвинт.stl": READY}  # the order is there all the same
+    assert await depot.files() == [("гвинт.stl", "600, чорний")]
+    await depot.again(out)
+    assert await depot.files() == [("гвинт.stl", "W02453 Корпус")]
+
+
+async def _refused(*_):
+    raise RuntimeError("the database said no")
+
+
 async def test_a_file_a_person_moved_stays_where_they_put_it(depot):
     screw = depot.keeps("гвинт.stl")
     depot.shows(card(variant=SMALL), screw)

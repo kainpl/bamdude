@@ -90,7 +90,7 @@ from backend.app.services import (
 )
 from backend.app.services.drukarmy_catalog import Followed
 from backend.app.services.drukarmy_connection import _refusal, ask
-from backend.app.services.drukarmy_files import CopyState, Job, file_runtime
+from backend.app.services.drukarmy_files import CopyState, Job
 from backend.app.services.drukarmy_lists import KINDS, Change, Was, changes, holds_other, said_now, version_key
 from backend.app.services.drukarmy_reading import (
     Report,
@@ -752,8 +752,7 @@ async def _order(
         except (ProductBusy, part_stock.PartStockError, finished_stock.FinishedStockError) as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
         await db.commit()
-        await drukarmy_files.retag(db, da_product_id)
-        file_runtime.submit(job)
+        await drukarmy_files.start(db, da_product_id, job)
     logger.info("DrukArmy: order %s was made of take %s", made, take_id)
     return made
 
@@ -1133,8 +1132,7 @@ async def load_files(
         said, _ = await _compare(db, row, da_product_id, read, asked_at, pressed=True)
         job = await to_load(db, actor, authority, row, da_product_id, said, read.facts, newer=newer)
         await db.commit()
-        await drukarmy_files.retag(db, da_product_id)
-        file_runtime.submit(job)
+        await drukarmy_files.start(db, da_product_id, job)
 
 
 async def to_load(
@@ -1148,7 +1146,7 @@ async def to_load(
     *,
     newer: bool = False,
 ) -> Job:
-    """The job of these files of an order's code, into the folders of its product and variant. Flushes; submit it
+    """The job of these files of an order's code, into the folders of its product and variant. Flushes; start it
     after the commit."""
     da_product = await db.get(DrukArmyProduct, da_product_id, populate_existing=True)
     variant = await db.get(DrukArmyVariant, row.da_variant_id) if row.da_variant_id else None

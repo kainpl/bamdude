@@ -97,6 +97,8 @@ class Job:
     files: tuple[Wanted, ...] = ()
     #: Copy → the folder it goes to; also for a copy an earlier order is waiting for.
     folders: Mapping[int, int] = field(default_factory=dict)
+    #: Library file → the variant's folder it lies in and the product's it belongs in now.
+    moves: Mapping[int, tuple[int, int]] = field(default_factory=dict)
     #: The code of a product just made (``drukarmy_products.id``), and its pictures.
     da_product_id: int | None = None
     pictures: tuple[str, ...] = field(default=(), repr=False)
@@ -122,11 +124,13 @@ async def plan(
     newer: bool = False,
 ) -> Job:
     """The job of these files. ``folders`` – the variant's by its number, the product's own under None.
-    A file without what is said of it now is one DrukArmy does not list any more. Flushes; submit the
-    job after the commit.
+    A file without what is said of it now is one DrukArmy does not list any more. Flushes; :func:`start`
+    the job after the commit.
 
     A copy that is in the library already is left alone, but for its place: what several variants
-    need lies in the product's folder. ``newer`` – one that DrukArmy has changed since is loaded again.
+    need lies in the product's folder. It is moved there by :func:`start` too: the caller holds the
+    product, and a library file is waited for before a product, never after it.
+    ``newer`` – one that DrukArmy has changed since is loaded again.
     """
     user_id = actor.user.id
     listed: dict[int, tuple[DrukArmyProductFile, SpecFile | None]] = {}
@@ -137,6 +141,7 @@ async def plan(
     access = await read_access(db, user_id=user_id)
 
     places: list[tuple[DrukArmyFileCopy, int]] = []
+    moves: dict[int, tuple[int, int]] = {}
     wanted: list[tuple[DrukArmyFileCopy, DrukArmyProductFile, SpecFile, int | None]] = []
     for row, said in listed.values():
         alone = variant is not None and set(row.counts or {}) == {variant.set_key}
@@ -144,7 +149,7 @@ async def plan(
         copy, here = known.get(row.id, (None, None))
         if here is not None:
             if not alone and here.folder_id in of_variants and not here.is_external:
-                here.folder_id = folder.id
+                moves[here.id] = (here.folder_id, folder.id)
             if newer and _copy(copy, here).can_update:
                 copy.error = "withheld" if said.url is None else None if may_change(actor.user, here) else "no_right"
                 if copy.error is None:
@@ -177,7 +182,34 @@ async def plan(
             for copy, row, said, replaces in wanted
         ),
         folders={copy.id: folder_id for copy, folder_id in places},
+        moves=moves,
     )
+
+
+async def start(db: AsyncSession, da_product_id: int, job: Job | None) -> None:
+    """After the commit of what :func:`plan` was asked for: the files that are here find their place and their mark,
+    and the ones that are not begin to load."""
+    for file_id, (was, folder_id) in sorted(job.moves.items()) if job is not None else ():
+        try:
+            await _put(db, file_id, was, folder_id)
+        except Exception:  # it lies where it was, and moves at the next look
+            logger.exception("DrukArmy: library file %s was not moved to folder %s", file_id, folder_id)
+            await db.rollback()
+    await retag(db, da_product_id)
+    if job is not None:
+        file_runtime.submit(job)
+
+
+async def _put(db: AsyncSession, file_id: int, was: int, folder_id: int) -> None:
+    """Move a library file to another folder, unless somebody has moved or deleted it, or that folder, meanwhile.
+    In a transaction of its own, that locks nothing else."""
+    there = exists().where(LibraryFolder.id == folder_id)
+    await db.execute(
+        update(LibraryFile)
+        .where(LibraryFile.id == file_id, LibraryFile.folder_id == was, LibraryFile.deleted_at.is_(None), there)
+        .values(folder_id=folder_id)
+    )
+    await db.commit()
 
 
 def may_change(user: User, file: LibraryFile) -> bool:
