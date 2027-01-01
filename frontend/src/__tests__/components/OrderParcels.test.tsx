@@ -40,6 +40,23 @@ const show = (over: Partial<Order> = {}, canEdit = true) =>
 const list = () => screen.findByRole('list', { name: 'Parcels' });
 const rows = async () => within(await list()).getAllByTestId('parcel');
 const row = async () => (await rows())[0];
+
+it('reads one sticker only on demand and never offers the old PDF for a new waybill', async () => {
+  const get = vi.spyOn(api, 'drukarmySticker').mockResolvedValue(new Blob(['pdf'], { type: 'application/pdf' }));
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sticker');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  serve(parcels({}));
+  const page = show();
+  const action = await screen.findByRole('button', { name: /Parcel sticker/ });
+  expect(get).not.toHaveBeenCalled();
+  fireEvent.click(action);
+  const file = await screen.findByRole('link', { name: 'Download' });
+  expect(get).toHaveBeenCalledWith(6);
+  expect(file).toHaveAttribute('download', 'parcel-6.pdf');
+  expect(create).toHaveBeenCalledTimes(1);
+  page.unmount();
+  expect(revoke).toHaveBeenCalledWith('blob:sticker');
+});
 const press = async (name: string) => fireEvent.click(within(await row()).getByRole('button', { name }));
 const names = (shown: HTMLElement) => within(shown).queryAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent);
 
