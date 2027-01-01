@@ -86,6 +86,11 @@ async def check_branch(secret, city: UUID, branch: UUID, direction: str, route: 
         info.issues.append(direction + "Branch")
         return
     row = matches[0]
+    # Observed in Address.getWarehouses. A locker's dimensions alone
+    # cannot confirm that the carrier accepts this shipment.
+    if row.get("CategoryOfWarehouse") == "Postomat":
+        info.issues.append("Unverified")
+        return
     total = limit(row.get("TotalMaxWeightAllowed"))
     each = limit(row.get("PlaceMaxWeightAllowed"))
     dims = row.get(direction + "LimitationsOnDimensions")

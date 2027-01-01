@@ -3,6 +3,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from backend.app.api.routes import nova_poshta as routes
 from backend.app.services import nova_poshta as np, np_quote as q
 
 
@@ -15,6 +16,7 @@ from backend.app.services import nova_poshta as np, np_quote as q
         (0, 25, 100, "ReceivingPlace"),
         (0, 0, 35, "ReceivingSize"),
         (0, None, 100, "DestinationUnavailable"),
+        (0, 0, 100, "Unverified"),
     ],
 )
 async def test_check_both_ends_and_all_places(committing_client, monkeypatch, total, each, size, expected):
@@ -45,8 +47,17 @@ async def test_check_both_ends_and_all_places(committing_client, monkeypatch, to
     }
     route = q.Route(origin="Home", city=uuid4(), branch=uuid4(), units=500, packing={"groups": [box]})
     calls = []
+    original = routes.selected_origin
+    sessions = []
+
+    async def capture_session(db, user, name):
+        sessions.append(db)
+        return await original(db, user, name)
+
+    monkeypatch.setattr(routes, "selected_origin", capture_session)
 
     async def mock(secret, model, method, props):
+        assert len(sessions) == 1 and not sessions[0].in_transaction()
         calls.append(method)
         if method == "getWarehouses":
             incoming = props["Ref"] == str(route.branch)
@@ -55,6 +66,7 @@ async def test_check_both_ends_and_all_places(committing_client, monkeypatch, to
                 {
                     **props,
                     "WarehouseStatus": "Working",
+                    "CategoryOfWarehouse": "Postomat" if incoming and expected == "Unverified" else "Branch",
                     "TotalMaxWeightAllowed": total if incoming else 0,
                     "PlaceMaxWeightAllowed": each if incoming else 0,
                     "ReceivingLimitationsOnDimensions": limits,
