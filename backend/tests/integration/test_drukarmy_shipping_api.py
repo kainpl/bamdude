@@ -79,6 +79,36 @@ async def test_sticker(ships):
     assert len(ships.there.reports()) == 1
 
 
+async def test_document_snapshot(ships):
+    from backend.tests.integration.test_drukarmy_waybills import writes
+
+    recipient = {"name": "Тест Отримувач", "phone": "0000000000", "delivery_details": "Тестове відділення №12"}
+    await ships.goes(8, waybill=A, recipient=recipient)
+    path = f"{API}/reports/{ships.report}/documents"
+    client = ships.farm.client
+    create = path + "/sticker"
+    assert (await client.get(path)).json() == []
+    assert (await client.post(create, json={"waybill": B})).status_code == 409
+    stored = await client.post(create, json={"waybill": A})
+    assert stored.status_code == 200, stored.text
+    url = f"{path}/{stored.json()['id']}"
+    pdf = (await client.get(url)).content
+    assert pdf.startswith(b"%PDF")
+    reader = await somebody(ships, "reader", READ)
+    for resource in [path, url]:
+        assert (await client.get(resource, headers=reader)).status_code == 403
+    assert (await client.post(create, headers=reader, json={"waybill": A})).status_code == 403
+    with ships.offline():
+        assert (await client.post(create, json={"waybill": A})).json() == stored.json()
+        (saved,) = (await client.get(path)).json()
+        assert saved["current"] and saved["version"] == 1 and saved["place"] is None
+        assert (await client.get(url)).content == pdf
+    await writes(ships, B)
+    assert not (await client.get(path)).json()[0]["current"]
+    assert (await client.get(url)).content == pdf
+    assert (await client.post(create, json={"waybill": A})).status_code == 409
+
+
 async def test_no_sticker_without_the_notes_address(ships):
     await ships.goes(8, waybill=A)
     result = await ships.farm.client.get(f"{API}/reports/{ships.report}/sticker.pdf")

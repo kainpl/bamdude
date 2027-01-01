@@ -180,6 +180,8 @@ A dispatch note with units of a take is a parcel, and DrukArmy hears of it as a 
 
 **A parcel sticker** uses the note's recipient and the original quantity, even after rating. The shipper explicitly asks for a PDF. Read the take through its owner's connection to check the report and waybill and get the product code and report time. Respect the restore hold. The sticker never advances the report. All places get the same batch sticker. A carrier's per-place marking is a separate document.
 
+Saved PDFs have the note's lifetime and require a signed-in shipper even for a reprint. They stay in the database with the note, outside the more widely readable order attachments. Each waybill change invalidates the current version in the transaction changing the note. Historic copies remain available for explicit download only.
+
 **The photos** (`services/drukarmy_photos.py`, `DATA_DIR/drukarmy-photos`) are the order's from the moment they are added and a report's once it is written. What is kept is re-encoded, upright, at most 2000 px, with nothing but its colour profile: no place, no camera. One that a report has still to take along is not deleted, by a person or with its order; the files leave after the commit; a full restore closes and drains their writes.
 
 **The address** of the recipient is read when the window opens, is prefilled and kept only in the dispatch note, as any recipient's; no table of DrukArmy's, log, journal or notice has it, and it is not offered as the customer's contact.

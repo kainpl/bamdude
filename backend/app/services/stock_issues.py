@@ -29,7 +29,7 @@ from backend.app.models.part_stock import ProductPartStockMovement
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.project import Project
 from backend.app.models.settings import Settings
-from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
+from backend.app.models.stock_issue import WAYBILL_MAX, ParcelDocument, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.services import product_skus
 from backend.app.services.entity_codes import code_for
@@ -150,7 +150,15 @@ async def create(
 async def update(db: AsyncSession, issue: StockIssue, *, waybill: object = UNSET, note: object = UNSET) -> None:
     """The waybill number and the note — the only things an issue lets change (spec rule 21)."""
     if waybill is not UNSET:
-        issue.waybill = _waybill(waybill)  # type: ignore[arg-type]
+        new_waybill = _waybill(waybill)  # type: ignore[arg-type]
+        if issue.waybill != new_waybill:
+            issue.waybill = new_waybill
+            await db.flush()
+            await db.execute(
+                sa_update(ParcelDocument)
+                .where(ParcelDocument.issue_id == issue.id, ParcelDocument.invalidated_at.is_(None))
+                .values(invalidated_at=func.now())
+            )
     if note is not UNSET:
         issue.note = _clean(note)  # type: ignore[arg-type]
     await db.flush()
