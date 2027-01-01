@@ -12,6 +12,7 @@ from backend.app.models.cloud_link import CloudLinkPrinter
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.services.live_media import MEDIA_ROUTES
+from backend.app.services.remote_access.page import own_page
 from backend.app.services.remote_access.routes import LIVE_VIDEO
 from backend.tests.integration.test_g01_f_oidc import oidc_flow, signing_key  # noqa: F401
 from backend.tests.remote_fixtures import FARM, client_from_afar, remote_rules, sign_in  # noqa: F401
@@ -128,6 +129,17 @@ async def test_a_label_printed_from_afar_does_not_lead_to_the_tunnel(async_clien
     db_session.add(Settings(key="external_url", value="http://farm.lan:8000"))
     await db_session.commit()
     assert (await far.post("/api/v1/inventory/labels", json=label)).status_code == 200
+
+
+# -- the page ------------------------------------------------------------------------
+
+
+async def test_only_a_page_opened_from_afar_is_told_so_and_which_files_it_should_be(async_client, far):
+    home = (await async_client.get("/api/v1/auth/status")).json()
+    assert home == {"auth_enabled": True, "requires_setup": False}
+    told = (await far.get("/api/v1/auth/status")).json()
+    assert told == {**home, "remote": True, "page_entry": list((await own_page()).entry)}
+    assert told["page_entry"]
 
 
 # -- a forgotten password ------------------------------------------------------------

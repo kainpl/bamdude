@@ -101,6 +101,7 @@ from backend.app.services.email_service import (
     save_smtp_settings,
     send_email,
 )
+from backend.app.services.remote_access.page import own_page
 
 
 def _user_to_response(user: User) -> UserResponse:
@@ -510,9 +511,14 @@ async def get_auth_status(db: AsyncSession = Depends(get_auth_db)):
     ``requires_setup`` is ``True`` iff no active admin user exists. Auth itself
     is always on - the legacy ``auth_enabled`` field is kept as ``True`` for
     backward compatibility with older frontends.
+
+    From afar it also says so, and which files this farm's page is made of: a page left open over an update of the
+    farm finds other names there and loads itself anew.
     """
-    requires_setup = not await has_any_admin(db)
-    return {"auth_enabled": True, "requires_setup": requires_setup}
+    answer = {"auth_enabled": True, "requires_setup": not await has_any_admin(db)}
+    if arrived_remote():
+        answer |= {"remote": True, "page_entry": (await own_page()).entry}
+    return answer
 
 
 @router.post("/login", response_model=LoginResponse)
