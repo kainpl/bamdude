@@ -6,6 +6,8 @@ import { api, virtualPrinterApi } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import type { GitBackupStatus, CloudAuthStatus } from '../api/client';
 import { WLEDSettings } from '../components/WLEDSettings';
+import { Origins } from '../components/Origins';
+import { canIssue } from '../utils/workshopRights';
 import { LoadingBlock } from '../components/LoadingBlock';
 import { VirtualPrinterList } from '../components/VirtualPrinterList';
 import { GitBackupSettings } from '../components/GitBackupSettings';
@@ -58,7 +60,7 @@ export function SettingsPage() {
   const address = useLocation();
   const [searchParams] = useSearchParams();
   const { t } = useTranslation();
-  const { authEnabled, isAdmin, hasPermission, loading: authLoading } = useAuth();
+  const { user, authEnabled, isAdmin, hasPermission, loading: authLoading } = useAuth();
   // WLED (N02, upstream #3124): a printers:update tab.
   const canManageWled = !authLoading && hasPermission('printers:update');
 
@@ -120,7 +122,7 @@ export function SettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, activeTab, canManageWled]);
 
-  const settingsAccess = useMemo<SettingsAccess>(() => ({ isAdmin, hasPermission }), [isAdmin, hasPermission]);
+  const settingsAccess = useMemo<SettingsAccess>(() => ({ isAdmin, hasPermission, signedIn: !!user }), [isAdmin, hasPermission, user]);
   const contentRef = useRef<HTMLDivElement>(null);
   const draft = useSettingsDraftController();
   const { isLoading, localSettings } = draft;
@@ -266,6 +268,7 @@ export function SettingsPage() {
   return renderShell(
     <SettingsDraftContext.Provider value={{ ...draft, localSettings }}>
       {activeTab === 'general' && <GeneralPage onOpenPage={handleTabChange} />}
+      {activeTab === 'nova-poshta' && user && hasPermission('orders:read') && canIssue(hasPermission) && <div id="page-nova-poshta"><Origins key={user.id} userId={user.id} /></div>}
       {activeTab === 'slicing' && <SlicingPage />}
       {activeTab === 'printing' && <PrintingPage />}
       {activeTab === 'maintenance' && <MaintenanceSettingsPage />}
