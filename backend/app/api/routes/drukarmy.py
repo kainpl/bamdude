@@ -611,6 +611,13 @@ async def note_of_report(
 # --- The photos of the batch --------------------------------------------------------
 
 
+async def _editor(
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.ORDERS_UPDATE),
+) -> User:
+    """Whoever keeps the order, not only who took the request: a picture or a test print moves no stock."""
+    return _a_person(current_user)
+
+
 @router.get("/orders/{project_id}/photos", response_model=list[DrukArmyPhotoOut])
 async def list_photos(
     project_id: Number,
@@ -626,14 +633,14 @@ async def add_photo(
     project_id: Number,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(_shipper),
+    user: User = Depends(_editor),
 ):
     """Add a photo (PNG, JPEG or WebP); what is kept says nothing of where it was taken."""
     return await drukarmy_photos.add(db, project_id, file, user)
 
 
 @router.delete("/photos/{photo_id}", status_code=204)
-async def delete_photo(photo_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+async def delete_photo(photo_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)):
     await drukarmy_photos.delete(db, photo_id)
 
 
@@ -644,14 +651,16 @@ async def get_photo(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_media_permission(Permission.ORDERS_READ)),
 ):
-    """A photo by a media token (``<img>``) or the headers. It never changes and its number is not given
-    again, so the browser may keep it."""
+    """A photo by a media token (``<img>``) or the headers; a video is given by its parts, ``small`` – its picture.
+    It never changes and its number is not given again, so the browser may keep it."""
     _a_person(current_user)
-    path = drukarmy_photos.file_of(await drukarmy_photos.shown(db, photo_id), small=small)
+    photo = await drukarmy_photos.shown(db, photo_id)
+    path = drukarmy_photos.file_of(photo, small=small)
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="Photo not found")
     headers = {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"}
-    return FileResponse(str(path), media_type="image/jpeg", headers=headers)
+    kind = "image/jpeg" if small else drukarmy_photos.content_type_of(photo)
+    return FileResponse(str(path), media_type=kind, headers=headers)
 
 
 @router.get("/pictures/{key}")

@@ -1634,6 +1634,14 @@
     },
     {
       "site": [
+        "services/drukarmy_samples.py::forget_project",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmySample"
+      ],
+      "owner_policy": "DrukArmy quality check (m342): services/drukarmy_samples.py::forget_project drops the test prints of an order about to go, in the order delete's own transaction and after its photos; what was sent of them stays with DrukArmy"
+    },
+    {
+      "site": [
         "services/drukarmy_sync.py::resume",
         "sqlalchemy.delete",
         "backend.app.models.settings.Settings"

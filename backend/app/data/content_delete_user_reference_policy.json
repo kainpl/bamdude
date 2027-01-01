@@ -382,5 +382,13 @@
     "target": "users.id",
     "ondelete": "SET NULL",
     "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "drukarmy_samples.created_by_id": {
+    "table": "drukarmy_samples",
+    "column": "created_by_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
   }
 }

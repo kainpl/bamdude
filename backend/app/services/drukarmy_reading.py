@@ -294,6 +294,38 @@ def _check(raw: dict[str, Any]) -> Check:
     )
 
 
+def kept_check(check: Check) -> dict[str, Any]:
+    """As ``DrukArmyTake.quality`` keeps it."""
+    return {
+        "files": [[file.number, file.name, file.video] for file in check.files],
+        "passed": check.passed,
+        "reasons": kept_reasons(check.reasons),
+        "words": check.words,
+        "comment": check.comment,
+        "minutes": check.minutes,
+        "has_video": check.has_video,
+    }
+
+
+def kept_reasons(reasons: Sequence[Reason]) -> list[dict[str, Any]]:
+    return [{"text": reason.text.model_dump(), "article": reason.article.model_dump()} for reason in reasons]
+
+
+def read_reasons(kept: list[dict[str, Any]] | None) -> tuple[Reason, ...]:
+    return tuple(Reason(DrukArmyText(**entry["text"]), DrukArmyText(**entry["article"])) for entry in kept or ())
+
+
+def read_check(kept: dict[str, Any] | None) -> Check | None:
+    """What was last read of it; None – nothing was, yet."""
+    if kept is None:
+        return None
+    return Check(
+        files=tuple(CheckFile(*entry) for entry in kept["files"]),
+        reasons=read_reasons(kept["reasons"]),
+        **{name: kept[name] for name in ("passed", "words", "comment", "minutes", "has_video")},
+    )
+
+
 #: A recording of a voice alone is no photo either.
 _MOVING = ("video/", "audio/")
 

@@ -352,7 +352,7 @@ async def test_a_part_keeps_its_print_parameters(db_session, taken):
 
 
 async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_engine, monkeypatch):
-    """m331 to m341 on a database of the version before them, against ``create_all``: columns, uniqueness,
+    """m331 to m342 on a database of the version before them, against ``create_all``: columns, uniqueness,
     indexes. What was there before each of them is there after it, and means the same."""
     from sqlalchemy import inspect
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -365,12 +365,14 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
         m336_drukarmy_shipping as m336,
         m339_drukarmy_take_product as m339,
         m341_drukarmy_file_contents as m341,
+        m342_drukarmy_quality as m342,
     )
 
     # The migration helpers ask the configured dialect, as in a running install.
     monkeypatch.setattr(settings, "database_url", test_engine.url.render_as_string(hide_password=False))
     tables = [
         "drukarmy_photos",
+        "drukarmy_samples",
         "drukarmy_reports",
         "drukarmy_takes",
         "drukarmy_folders",
@@ -443,6 +445,7 @@ async def test_the_migration_makes_what_a_fresh_install_has(db_session, test_eng
             await m336.upgrade(conn)
             await m339.upgrade(conn)
             await m341.upgrade(conn)
+            await m342.upgrade(conn)
         migrated = await conn.run_sync(shape)
         columns = await conn.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("product_parts")})
     for _ in range(2):

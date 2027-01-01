@@ -49,9 +49,11 @@ async def of_order(
     if row.da_state in ("application", "rejected"):
         why_not = "not_accepted"
     order = await db.get(Project, row.project_id, populate_existing=True)
+    # Under None – the free ones, videos among them; those of a test print are shown with it.
     photos: dict[int | None, list[DrukArmyPhotoOut]] = defaultdict(list)
     for photo in await drukarmy_photos.of_order(db, row.project_id):
-        photos[photo.report_id].append(photo)
+        if photo.sample_id is None:
+            photos[photo.report_id].append(photo)
     shipments, unreported = [], []
     notes = await _notes(db, row.project_id, product_id)
     asked = await _asked_about(db, [report for _, report, _ in notes if report is not None])

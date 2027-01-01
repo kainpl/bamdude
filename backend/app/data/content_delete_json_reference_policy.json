@@ -528,5 +528,25 @@
     "table": "drukarmy_reports",
     "column": "told",
     "policy": "What its person was told of the parcel: figures and days, never ids."
+  },
+  "drukarmy_samples.known": {
+    "table": "drukarmy_samples",
+    "column": "known",
+    "policy": "DrukArmy's numbers of the files its take had at the press: remote ids, never local ones."
+  },
+  "drukarmy_samples.told": {
+    "table": "drukarmy_samples",
+    "column": "told",
+    "policy": "What its person was told of the test print: marks, never ids."
+  },
+  "drukarmy_samples.reasons": {
+    "table": "drukarmy_samples",
+    "column": "reasons",
+    "policy": "Why the curator returned it, in their words, with addresses of DrukArmy's articles: never ids."
+  },
+  "drukarmy_takes.quality": {
+    "table": "drukarmy_takes",
+    "column": "quality",
+    "policy": "What was last read of the take's test print: DrukArmy's own numbers and words, never local ids."
   }
 }

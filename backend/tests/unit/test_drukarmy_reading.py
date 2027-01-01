@@ -7,6 +7,7 @@ The shapes are their own (Rails ``FulfillmentRequest::Single`` and ``drar-api``'
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 from datetime import date, datetime
 
@@ -23,6 +24,8 @@ from backend.app.services.drukarmy_reading import (
     card_infill,
     card_pictures,
     discarded,
+    kept_check,
+    read_check,
     recipient,
     set_key,
     shared_material,
@@ -323,6 +326,34 @@ def test_what_a_take_says_of_its_check():
     )
     assert (check.words, check.comment) == ("Зніміть ще раз", "Принтер: P1S\nдругий рядок")
     assert "SECRET" not in repr(check)
+
+
+def test_a_check_is_kept_and_read_again():
+    raw = {
+        **take(),
+        "quality_checks": [{"id": 5, "filename": "a.jpg", "content_type": "image/jpeg", "url": SIGNED}],
+        "reject_reasons": [{"reason_uk": "Шари", "reason_en": "Layers", "article_uk_url": "/school/shary"}],
+        "curator_comment": "Ще раз",
+        "time_to_print": 95,
+    }
+    check = take_facts(raw).check
+    kept = json.loads(json.dumps(kept_check(check)))
+    assert kept == {
+        "files": [[5, "a.jpg", False]],
+        "passed": False,
+        "reasons": [
+            {
+                "text": {"uk": "Шари", "en": "Layers"},
+                "article": {"uk": "https://app.drukarmy.org.ua/school/shary", "en": None},
+            }
+        ],
+        "words": "Ще раз",
+        "comment": None,
+        "minutes": 95,
+        "has_video": False,
+    }
+    assert read_check({**kept, "words_before": "Раніше"}) == check
+    assert read_check(None) is None
 
 
 def test_a_take_without_a_check():

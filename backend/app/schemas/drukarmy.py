@@ -295,8 +295,19 @@ class DrukArmyRequestFilters(BaseModel):
     counts: dict[DrukArmySection, int]
 
 
+class DrukArmyVideo(BaseModel):
+    """What a photo has no need to say."""
+
+    state: Literal["processing", "ready", "failed"]
+    seconds: int | None
+    #: How much of it is processed; None – it waits for its turn, or is not being processed.
+    percent: int | None
+    #: Why it was not made.
+    failure: str | None
+
+
 class DrukArmyPhotoOut(BaseModel):
-    """A photo of what was printed for an order; the picture itself is at ``/drukarmy/photos/{id}``."""
+    """A photo or a video of what was printed for an order; the file itself is at ``/drukarmy/photos/{id}``."""
 
     id: int
     name: str | None
@@ -304,8 +315,14 @@ class DrukArmyPhotoOut(BaseModel):
     height: int
     #: The report it goes with; None – no parcel yet.
     report_id: int | None
-    #: False while DrukArmy does not have that report.
+    #: The test print it goes with.
+    sample_id: int | None
+    #: DrukArmy has it, as a file of that test print.
+    arrived: bool
+    #: False while that report or that test print is on its way.
     removable: bool
+    #: None – a photo.
+    video: DrukArmyVideo | None
     created_at: datetime
 
 
