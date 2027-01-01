@@ -44,6 +44,8 @@ def _to_response(chat: TelegramChat) -> TelegramChatResponse:
         is_active=chat.is_active,
         notify_events=chat.notify_events,
         daily_digest=chat.daily_digest,
+        digest_format=chat.digest_format,
+        digest_finance=chat.digest_finance,
         quiet_hours_enabled=chat.quiet_hours_enabled,
         quiet_hours_start=chat.quiet_hours_start,
         quiet_hours_end=chat.quiet_hours_end,
@@ -295,6 +297,8 @@ async def create_chat(
         # dialog sends them on create — the row never took them (only an
         # update did), so a chat added with its digest on had it off.
         daily_digest=data.daily_digest,
+        digest_format=data.digest_format,
+        digest_finance=data.digest_finance,
         quiet_hours_enabled=data.quiet_hours_enabled,
         quiet_hours_start=data.quiet_hours_start,
         quiet_hours_end=data.quiet_hours_end,
@@ -320,6 +324,9 @@ async def update_chat(
         raise HTTPException(404, "Chat not found")
 
     update_data = data.model_dump(exclude_unset=True)
+    access = {"group_id", "printer_ids", "daily_digest", "digest_format", "is_active"}
+    if any(getattr(chat, key) != update_data[key] for key in access.intersection(update_data)):
+        chat.digest_details = None
 
     if "group_id" in update_data and update_data["group_id"] is not None:
         group = await db.get(Group, update_data["group_id"])

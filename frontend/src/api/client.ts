@@ -19992,6 +19992,8 @@ export interface TelegramChat {
   is_active: boolean;
   notify_events: string[] | null;
   daily_digest: boolean;
+  digest_format?: 'full' | 'compact' | 'production';
+  digest_finance?: boolean;
   quiet_hours_enabled: boolean;
   quiet_hours_start: string | null;
   quiet_hours_end: string | null;
@@ -20017,6 +20019,8 @@ export interface TelegramChatCreate {
   is_active?: boolean;
   notify_events?: string[] | null;
   daily_digest?: boolean;
+  digest_format?: 'full' | 'compact' | 'production';
+  digest_finance?: boolean;
   quiet_hours_enabled?: boolean;
   quiet_hours_start?: string | null;
   quiet_hours_end?: string | null;
@@ -20031,6 +20035,8 @@ export interface TelegramChatUpdate {
   is_active?: boolean;
   notify_events?: string[] | null;
   daily_digest?: boolean;
+  digest_format?: 'full' | 'compact' | 'production';
+  digest_finance?: boolean;
   quiet_hours_enabled?: boolean;
   quiet_hours_start?: string | null;
   quiet_hours_end?: string | null;
