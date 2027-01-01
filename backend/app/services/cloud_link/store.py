@@ -26,7 +26,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,6 +55,11 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 #: what the portal saw, so the sweep is bounded by time and by nothing else —
 #: a row cap would throw away a busy day and keep a quiet month.
 DEFAULT_AUDIT_RETENTION_DAYS = 30
+
+
+#: The one word of the portal that means a printer has a place.
+SLOT_OK = "ok"
+SLOT_LENGTH = CloudLinkPrinter.__table__.c.slot.type.length
 
 
 def _utcnow() -> datetime:
@@ -147,13 +152,16 @@ async def get_secret(session: AsyncSession) -> str | None:
 async def clear_credentials(session: AsyncSession) -> CloudLink:
     """Forget the pairing — there is nothing left to reconnect with.
 
-    Only the two credential fields are wiped. ``revoked`` and ``last_error``
-    stay: they are the record of *why* the link ended, and they are what the
-    settings page shows the user after an unpair they did not initiate.
+    ``revoked`` and ``last_error`` stay: they are the record of *why* the link
+    ended, and they are what the settings page shows the user after an unpair
+    they did not initiate. What was agreed and answered goes: the next pairing
+    may be with another account, and asks again.
     """
     row = await get_config(session)
     row.instance_id = None
     row.instance_secret_encrypted = None
+    row.serials_agreed_at = None
+    await _forget_slots(session, row)
     await session.commit()
     return row
 
@@ -169,13 +177,18 @@ async def set_publish_set(session: AsyncSession, printer_ids: list[int]) -> set[
     would silently do nothing — the worst possible outcome for a control whose
     entire job is to keep a machine off the internet.
 
+    The rows of those that stay are kept: the serial a printer has answered
+    under and its place would otherwise be forgotten with every save.
+
     Duplicates in the caller's list are collapsed. ``printer_id`` is the
     primary key, so a repeated id would otherwise be an ``IntegrityError``
     surfacing as a 500 for what is a harmless UI slip.
     """
     wanted = set(printer_ids)
-    await session.execute(delete(CloudLinkPrinter))
-    session.add_all([CloudLinkPrinter(printer_id=printer_id) for printer_id in sorted(wanted)])
+    saved = await get_publish_set(session)
+    if gone := saved - wanted:
+        await session.execute(delete(CloudLinkPrinter).where(CloudLinkPrinter.printer_id.in_(gone)))
+    session.add_all([CloudLinkPrinter(printer_id=printer_id) for printer_id in sorted(wanted - saved)])
     await session.commit()
     return wanted
 
@@ -184,6 +197,63 @@ async def get_publish_set(session: AsyncSession) -> set[int]:
     """The printer ids the portal may be told about. Empty means none."""
     result = await session.execute(select(CloudLinkPrinter.printer_id))
     return set(result.scalars())
+
+
+async def get_visible_set(session: AsyncSession) -> set[int]:
+    """Those of them the portal is really told about: with a place, once it counts places."""
+    row = await session.get(CloudLink, CLOUD_LINK_ROW_ID)
+    if row is None or row.slots_at is None:
+        return await get_publish_set(session)
+    result = await session.execute(select(CloudLinkPrinter.printer_id).where(CloudLinkPrinter.slot == SLOT_OK))
+    return set(result.scalars())
+
+
+# ------------------------------------------------------------------- places
+
+
+async def agree_serials(session: AsyncSession) -> CloudLink:
+    """A person agreed that the portal is told the serials of the printers they open."""
+    row = await get_config(session)
+    if row.serials_agreed_at is None:
+        row.serials_agreed_at = _utcnow()
+        await session.commit()
+    return row
+
+
+async def mark_proven(session: AsyncSession, serials: dict[int, str]) -> None:
+    """These printers have answered under these serials."""
+    for printer_id, serial in serials.items():
+        await session.execute(
+            update(CloudLinkPrinter).where(CloudLinkPrinter.printer_id == printer_id).values(proven_serial=serial)
+        )
+    await session.commit()
+
+
+async def set_slots(session: AsyncSession, slots: dict[str, str], places: dict) -> None:
+    """The portal's answer, whole: a printer it does not name has no place.
+
+    The words are the portal's and there may be more of them one day, so one
+    too long for the column is cut – only ``ok`` is ever compared.
+    """
+    row = await get_config(session)
+    row.slots_at = _utcnow()
+    row.places = places
+    for printer in await session.scalars(select(CloudLinkPrinter)):
+        word = slots.get(str(printer.printer_id))
+        printer.slot = word[:SLOT_LENGTH] if word else None
+    await session.commit()
+
+
+async def forget_slots(session: AsyncSession) -> None:
+    """The portal does not count places, or is not told the serials: everything opened is shown."""
+    await _forget_slots(session, await get_config(session))
+    await session.commit()
+
+
+async def _forget_slots(session: AsyncSession, row: CloudLink) -> None:
+    row.slots_at = None
+    row.places = None
+    await session.execute(update(CloudLinkPrinter).values(slot=None))
 
 
 # -------------------------------------------------------------------- audit

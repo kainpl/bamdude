@@ -4,7 +4,9 @@ The uplink is a **projection**, not a pipe. It taps the broadcast the browsers
 already receive, keeps the dozen fields the envelope contract names, and drops
 the rest on the floor. That direction of travel is the whole design: a farm
 decides what leaves it, message by message, rather than forwarding what it
-happens to have.
+happens to have. A printer's serial is in none of it: the one frame that
+carries one is ``printer_claims`` (:mod:`.claims`), and only once a person has
+agreed to it.
 
 Four rules hold the module together.
 

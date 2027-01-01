@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "type": "printer_slots",
+  "id": "f-printer-slots-unlimited",
+  "ts": "2026-08-24T12:00:00Z",
+  "data": {
+    "printers": {
+      "1": "ok",
+      "2": "a_reason_of_tomorrow"
+    },
+    "places": {
+      "total": {
+        "taken": 1,
+        "of": null
+      },
+      "farm": {
+        "taken": 1,
+        "of": null
+      },
+      "frees_at": null
+    }
+  }
+}
