@@ -444,6 +444,11 @@
     "column": "sku_options",
     "policy": "Local variant options the adopted SKU stood on: a deleted option is taken out and a deleted product empties it (drukarmy_catalog.detach_options / detach_product); not a content reference."
   },
+  "drukarmy_products.lists": {
+    "table": "drukarmy_products",
+    "column": "lists",
+    "policy": "Each variant's list as it was said last: keys are DrukArmy's variant keys and numbers of drukarmy_files rows, which nothing deletes, values the numbers of takes that said it (order only); a deleted product empties it (drukarmy_catalog.detach_product)."
+  },
   "drukarmy_variants.options": {
     "table": "drukarmy_variants",
     "column": "options",
@@ -459,6 +464,16 @@
     "column": "params",
     "policy": "DrukArmy's print parameters: remote facts, never local ids."
   },
+  "drukarmy_files.contents": {
+    "table": "drukarmy_files",
+    "column": "contents",
+    "policy": "What stands on the plates of a ready 3MF, by DrukArmy's version: object names and counts, never ids."
+  },
+  "drukarmy_file_parts.counts": {
+    "table": "drukarmy_file_parts",
+    "column": "counts",
+    "policy": "DrukArmy's counts by its own variant key: never local ids."
+  },
   "drukarmy_takes.known_ids": {
     "table": "drukarmy_takes",
     "column": "known_ids",
@@ -473,6 +488,16 @@
     "table": "drukarmy_takes",
     "column": "files",
     "policy": "Numbers of drukarmy_files rows, which nothing deletes; the library files stand in drukarmy_file_copies"
+  },
+  "drukarmy_takes.contents": {
+    "table": "drukarmy_takes",
+    "column": "contents",
+    "policy": "Numbers of drukarmy_files rows, which nothing deletes, with the version and a word on its parts; the library files stand in drukarmy_file_copies."
+  },
+  "drukarmy_takes.file_changes": {
+    "table": "drukarmy_takes",
+    "column": "file_changes",
+    "policy": "Marks of changes with numbers of drukarmy_files rows, which nothing deletes: for the person to read, never read as authority over a row."
   },
   "drukarmy_takes.notes": {
     "table": "drukarmy_takes",

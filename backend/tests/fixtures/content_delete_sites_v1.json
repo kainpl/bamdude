@@ -818,22 +818,6 @@
     },
     {
       "site": [
-        "api/routes/products.py::delete_part",
-        "db.delete",
-        "part"
-      ],
-      "owner_policy": "Outside C parent purge: api/routes/products.py::delete_part retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
-        "api/routes/products.py::delete_part",
-        "sqlalchemy.delete",
-        "backend.app.models.project_line.ProjectProcurement"
-      ],
-      "owner_policy": "Outside C parent purge: api/routes/products.py::delete_part retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
         "api/routes/products.py::delete_product_sku",
         "backend.app.services.product_skus.delete",
         "db"
@@ -1594,6 +1578,14 @@
     },
     {
       "site": [
+        "services/drukarmy_catalog.py::detach_product",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmyFilePart"
+      ],
+      "owner_policy": "DrukArmy orders (m331): services/drukarmy_catalog.py::detach_product drops the parts that the ready 3MFs of a product stood for, in the product delete's own transaction; the file rows stay, and a product taken again is made anew"
+    },
+    {
+      "site": [
         "services/drukarmy_folders.py::detach_folders",
         "sqlalchemy.delete",
         "backend.app.models.drukarmy.DrukArmyFolder"
@@ -2015,6 +2007,22 @@
         "item"
       ],
       "owner_policy": "C-D10..D16: existing product/order proposal plan and fresh revision; shared navigation cleanup, no blob unlink"
+    },
+    {
+      "site": [
+        "services/part_delete.py::delete_part",
+        "db.delete",
+        "part"
+      ],
+      "owner_policy": "Outside C parent purge: services/part_delete.py::delete_part is a catalog part's one way out, behind the product's gate, in the caller's transaction (DELETE /products/{id}/parts/{id}, and the part that stood for a ready 3MF until its parts were known); any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/part_delete.py::delete_part",
+        "sqlalchemy.delete",
+        "backend.app.models.project_line.ProjectProcurement"
+      ],
+      "owner_policy": "Outside C parent purge: services/part_delete.py::delete_part drops the acquisitions of a catalog part that goes, in the same transaction; any new or changed locator requires adjudication"
     },
     {
       "site": [
