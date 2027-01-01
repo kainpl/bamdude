@@ -1,5 +1,6 @@
 """UA JSON 2.0. Only configured users may initiate a directory lookup."""
 
+import asyncio
 from typing import Any, Literal
 from uuid import UUID
 
@@ -59,6 +60,9 @@ class DirectoryRequest(BaseModel):
         if self.parent is None:
             raise ValueError
         if self.kind == "branches":
+            if self.query.isascii() and self.query.isdecimal():
+                # FindByString also matches street numbers and can fill the first page.
+                props["WarehouseId"] = props.pop("FindByString")
             return "Address", "getWarehouses", {**props, "CityRef": str(self.parent)}
         method = "getCounterpartyContactPersons" if self.kind == "contacts" else "getCounterpartyAddresses"
         return "Counterparty", method, {**props, "Ref": str(self.parent)}
@@ -103,6 +107,10 @@ class Rejected(Unavailable):
         self.denied = denied
 
 
+class _DirectoryBusy(Unavailable):
+    pass
+
+
 async def _response(key: str, model: str, method: str, props: dict[str, Any]) -> dict:
     if not key:
         raise Unavailable
@@ -112,12 +120,21 @@ async def _response(key: str, model: str, method: str, props: dict[str, Any]) ->
                 "https://api.novaposhta.ua/v2.0/json/",
                 json={"apiKey": key, "modelName": model, "calledMethod": method, "methodProperties": props},
             )
+            directory = method in {"getWarehouses", "getCities", "getCounterparties", "getCounterpartyContactPersons"}
+            if directory and response.status_code == 429:
+                raise _DirectoryBusy
             if response.status_code in (401, 403):
                 raise Rejected(denied=True)
             response.raise_for_status()
             data = response.json()
             if isinstance(data, dict) and (data.get("success") is False or data.get("errors")):
                 errors = data.get("errors")
+                if (
+                    directory
+                    and isinstance(errors, list)
+                    and any(isinstance(e, str) and "too many requests" in e.casefold() for e in errors)
+                ):
+                    raise _DirectoryBusy
                 denied = isinstance(errors, list) and any(
                     isinstance(error, str)
                     and error.strip(" .").lower()
@@ -147,7 +164,13 @@ async def _response(key: str, model: str, method: str, props: dict[str, Any]) ->
 
 
 async def call(ciphertext: str | None, model: str, method: str, props: dict[str, Any]) -> list[dict]:
-    return (await _response(_key(ciphertext), model, method, props))["data"]
+    key = _key(ciphertext)
+    try:
+        return (await _response(key, model, method, props))["data"]
+    except _DirectoryBusy:
+        # One retry for throttled directory reads only. Never replay a document save.
+        await asyncio.sleep(2)
+        return (await _response(key, model, method, props))["data"]
 
 
 async def check_key(ciphertext: str | None) -> KeyCheck:
@@ -175,8 +198,40 @@ async def check_key(ciphertext: str | None) -> KeyCheck:
     return KeyCheck(status="ok", senders=count, at_least=count >= 50)
 
 
+def _name(value: str) -> str:
+    return " ".join(value.casefold().replace("’", "'").replace("ʼ", "'").split())
+
+
+async def _private_recipient(ciphertext: str | None, name: str) -> list[Entry]:
+    # Private contacts belong to one counterparty. The client still selects a
+    # separate contact by phone, and booking verifies that pair with the carrier.
+    private = DirectoryRequest(kind="recipients", query="Приватна особа")
+    owners = await call(ciphertext, *private.request())
+    if len(owners) != 1 or owners[0].get("CounterpartyType") != "PrivatePerson":
+        return []
+    try:
+        owner = Entry(ref=owners[0]["Ref"], name=owners[0].get("Description") or owners[0].get("DescriptionUA"))
+    except (KeyError, ValueError):
+        return []
+    if _name(owner.name) != _name(private.query):
+        return []
+    contacts = await lookup(ciphertext, DirectoryRequest(kind="contacts", parent=owner.ref))
+    matches = [person for person in contacts if _name(person.name) == _name(name) and person.phone]
+    if len(contacts) < 50 and len(matches) == 1:
+        return [Entry(ref=owner.ref, name=matches[0].name)]
+    return [owner]
+
+
 async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entry]:
     rows = await call(ciphertext, *request.request())
+    if (
+        not rows
+        and request.kind == "recipients"
+        and request.page == 1
+        and len(request.query.split()) >= 2
+        and _name(request.query) != "приватна особа"
+    ):
+        return await _private_recipient(ciphertext, request.query)
     result = []
     for row in rows[:50]:
         try:
