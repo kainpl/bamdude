@@ -2633,6 +2633,7 @@
     "npOrigin.payer",
     "npOrigin.payment",
     "npOrigin.phone",
+    "npOrigin.phoneExample",
     "npOrigin.pick",
     "npOrigin.refused",
     "npOrigin.remove",
