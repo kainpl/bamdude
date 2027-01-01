@@ -148,6 +148,8 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Fixed
 
+- **The Print window lists printers in natural order.** Mini-2 comes before Mini-10, including after **Show all**. Selecting all printers still sends the jobs in the same order as before.
+
 - **BamDude no longer stands still while it downloads slicer profiles.** On SQLite, the first **Assemble project** with a preset whose base profiles were not here yet, an import of presets or a refresh of the base profiles kept the database to itself until GitHub had answered every request, for tens of seconds, and other changes failed meanwhile with *database is locked*. And a refresh without internet no longer says that the profiles were refreshed.
 - **A filament made from one of your presets takes all of its settings.** Those that the preset itself includes from a slicer's template were left out.
 - **A file that is counted as a whole says so.** In a product's **Composition** and in an order line's kit it read *plate 0*. On a phone, the buttons of a block in the Workshop now stand under its heading instead of squeezing it.

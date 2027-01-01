@@ -27,6 +27,7 @@ import { RoutingChannelDetails } from './RoutingChannelDetails';
 import { checkedSlotStatus } from './feasibility';
 import { handSetSeed } from './mappingIntent';
 import { modelCompatibility } from '../../utils/modelCompatibility';
+import { comparePrinterNames } from '../../utils/printerLabel';
 
 interface PrinterSelectorWithMappingProps extends PrinterSelectorProps {
   /** Per-printer mapping results (only used when multiple printers selected) */
@@ -324,6 +325,11 @@ export function PrinterSelector({
 
   // Check if there are hidden printers due to model filtering
   const hiddenPrinterCount = activePrinters.length - displayPrinters.length;
+  // Keep Select all and the status queries in their original order.
+  const rows = useMemo(
+    () => [...displayPrinters].sort((a, b) => comparePrinterNames(a.name, b.name)),
+    [displayPrinters],
+  );
 
   const showMappingOptions = allowMultiple &&
     selectedPrinterIds.length > 1 &&
@@ -449,7 +455,7 @@ export function PrinterSelector({
       )}
 
       {/* Printer list */}
-      {displayPrinters.map((printer) => {
+      {rows.map((printer) => {
         const selected = isSelected(printer.id);
         const mappingResult = getPrinterMappingResult(printer.id);
         const hasOverride = mappingResult && !mappingResult.config.useDefault;
