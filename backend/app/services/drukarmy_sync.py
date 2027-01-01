@@ -96,6 +96,8 @@ _ROUND = 30 * 60.0
 _RETRY = 5 * 60.0
 #: A take is read at most so many times in one go, with a write between two readings.
 _READINGS = 6
+#: How many times a page's answer is put together when the take is read meanwhile.
+_TOLD_ANEW = 3
 #: How often the files of a take are compared with DrukArmy's.
 _FILES = timedelta(days=1)
 #: How often a take is read that only the rating of a parcel is awaited of.
@@ -348,10 +350,23 @@ async def of_a_third(db: AsyncSession, first_id: int, second_id: int) -> dict[in
 async def block(
     db: AsyncSession, project_id: int, reader: User, sees: Callable[[LibraryFile], bool]
 ) -> DrukArmyOrder | None:
-    """What an order knows of the request it was made of, from what is kept; None – an ordinary order."""
-    row = await drukarmy_takes.of_order(db, project_id)
-    if row is None:
-        return None
+    """What an order knows of the request it was made of, from what is kept; None – an ordinary order. All of it is of
+    one reading of the take: a page stops asking once nothing is on its way, and a figure of the reading before would
+    stay there."""
+    for _ in range(_TOLD_ANEW):
+        row = await drukarmy_takes.of_order(db, project_id)
+        if row is None:
+            return None
+        read_at = row.read_at
+        told = await _block(db, row, reader, sees)
+        if await db.scalar(select(DrukArmyTake.read_at).where(DrukArmyTake.project_id == project_id)) == read_at:
+            break
+    return told
+
+
+async def _block(
+    db: AsyncSession, row: DrukArmyTake, reader: User, sees: Callable[[LibraryFile], bool]
+) -> DrukArmyOrder:
     paused = await held(db)
     take = await _shown(db, row, reader, paused=paused)
     order = await drukarmy_takes.block(db, row, reader, sees, take=take, sync_held=paused)

@@ -178,6 +178,25 @@ async def test_what_is_going_now(s):  # noqa: F811
     ]
 
 
+async def test_read_while_the_last_file_gets_there(s, monkeypatch):  # noqa: F811
+    """The page is told of one moment: nothing asks again once the test print is with the curator, so photos counted
+    a moment too early would stay short."""
+    with s.offline():
+        assert (await sends(s, await s.photos(3))).status_code == 201
+    put_together, meanwhile = drukarmy_takes.block, [does]
+
+    async def slowly(*args, **how):
+        if meanwhile:
+            s.there.clock.forward(1)
+            assert (await meanwhile.pop()(s, "retry")).status_code == 204
+        return await put_together(*args, **how)
+
+    monkeypatch.setattr(drukarmy_takes, "block", slowly)
+    shown = await check(s)
+    assert (shown["state"], shown["photos_there"], shown["actions"]) == ("curator", 3, ["more"])
+    assert shown["sample"]["state"] == "there"
+
+
 async def test_it_waits_for_its_video(s):  # noqa: F811
     await sends(s, [*await s.photos(2), await s.video("processing")])
     shown = await check(s)
