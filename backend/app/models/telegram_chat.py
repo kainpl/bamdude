@@ -163,6 +163,10 @@ class TelegramChat(ChannelFailureColumns, Base):
 
     # Daily digest - receive daily summary
     daily_digest: Mapped[bool] = mapped_column(Boolean, default=False)
+    digest_format: Mapped[str] = mapped_column(String(16), default="full", server_default="full")
+    digest_finance: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Only the details button reads this. Never hydrate past messages for every bot update.
+    digest_details: Mapped[dict | None] = mapped_column(JSON, nullable=True, deferred=True)
 
     # Printer scope (m157): which printers this chat sees — notifications AND
     # bot control alike. NULL = all printers, [id, ...] = only those. Moved

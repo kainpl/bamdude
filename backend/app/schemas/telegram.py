@@ -1,11 +1,14 @@
 """Pydantic schemas for Telegram chat management."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.notification import ChannelFailureFields
+
+DigestFormat = Literal["full", "compact", "production"]
 
 
 class TelegramChatCreate(BaseModel):
@@ -18,6 +21,8 @@ class TelegramChatCreate(BaseModel):
     is_active: bool = Field(default=False, description="Whether the chat is active")
     notify_events: list[str] | None = Field(default=None, description="Notification event types (null = defaults)")
     daily_digest: bool = Field(default=False, description="Receive daily digest")
+    digest_format: DigestFormat = "full"
+    digest_finance: bool = False
     quiet_hours_enabled: bool = Field(default=False, description="Enable quiet hours")
     quiet_hours_start: str | None = Field(default=None, description="Quiet hours start (HH:MM)")
     quiet_hours_end: str | None = Field(default=None, description="Quiet hours end (HH:MM)")
@@ -48,6 +53,8 @@ class TelegramChatUpdate(IgnoresNullForRequiredColumns):
     is_active: bool | None = None
     notify_events: list[str] | None = None
     daily_digest: bool | None = None
+    digest_format: DigestFormat | None = None
+    digest_finance: bool | None = None
     quiet_hours_enabled: bool | None = None
     quiet_hours_start: str | None = None
     quiet_hours_end: str | None = None
@@ -69,6 +76,8 @@ class TelegramChatResponse(ChannelFailureFields):
     is_active: bool
     notify_events: list[str] | None
     daily_digest: bool
+    digest_format: DigestFormat = "full"
+    digest_finance: bool = False
     quiet_hours_enabled: bool
     quiet_hours_start: str | None
     quiet_hours_end: str | None

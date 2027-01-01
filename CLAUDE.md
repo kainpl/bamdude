@@ -320,6 +320,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### Notifications and Telegram · [full text](docs/development/invariants/notifications.md)
 
+- **A Telegram digest belongs to one chat** (m342). Full by default. Build short formats only after printer scoping. The production report uses completed attempts on the farm calendar and current alerts. Check the chat and printer scope again when opening the stored event list.
+
 - **Telegram dispatch authority is the chat.** Never reintroduce a provider-level event toggle for telegram.
 - **A telegram provider IS a bot, and one polling session holds them all.** Never a second `Dispatcher`; a chat is the pair `(provider_id, chat_id)`. A bot nobody answered for, and a session that ended by itself, are tried again by one task (`_retry_until_all_run`) until they run; a refused token is not. A session is ended by `dispatcher.stop_polling()`, never by cancelling its task alone (aiogram leaves its long polls running). `bot_status` is what the card shows: a delivered notification proves no running bot. What waited while the bot was away (`_AWAY_AFTER` without an answered poll, or since before the start) is never carried out: the first poll after a break asks with `timeout=0`, the middleware tells the chat once; measured by the polls, never by a message's date. Guard: `test_telegram_bot_reconnect.py`. Vault: `inv-telegram-chat-belongs-to-its-bot`, `inv-one-telegram-poller-per-process`.
 - **The in-app inbox is a channel, not a provider row.** Provider forms render toggles from `GET /notifications/events`, never a local list. Vault: `inv-inbox-is-a-channel-not-a-provider`.

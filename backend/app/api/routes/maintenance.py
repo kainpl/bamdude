@@ -1399,6 +1399,11 @@ async def get_maintenance_summary(
         _scope_printers(select(Printer).where(Printer.is_active.is_(True), Printer.archived.is_(False)), request)
     )
     printers = result.scalars().all()
+    return await maintenance_summary(db, printers)
+
+
+async def maintenance_summary(db: AsyncSession, printers):
+    """Read the dashboard's counts for already scoped printers without creating maintenance items."""
     all_types = (await db.scalars(select(MaintenanceType).where(MaintenanceType.is_deleted.is_(False)))).all()
     items = (
         await db.scalars(select(PrinterMaintenance).where(PrinterMaintenance.printer_id.in_([p.id for p in printers])))
