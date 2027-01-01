@@ -40,7 +40,7 @@ export function PhotoTile({ photo, index, dimmed = false, mark, children }: {
         </button>
       )}
       {mark && (
-        <span className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-lg bg-black/70 px-1 py-0.5 text-center text-[11px] leading-tight text-white">
+        <span className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-lg bg-black/70 px-1 py-0.5 text-center text-[11px] leading-tight text-white/90">
           {mark}
         </span>
       )}

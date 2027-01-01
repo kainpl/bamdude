@@ -39,10 +39,10 @@ export function VideoTile({ id, video, name, dimmed }: {
           className={`h-full w-full object-cover ${dimmed ? 'opacity-40' : ''}`}
         />
         <span className="absolute inset-0 flex items-center justify-center">
-          <Play className="h-6 w-6 fill-white text-white drop-shadow" />
+          <Play className="h-6 w-6 fill-white text-white/90 drop-shadow" />
         </span>
         {video.seconds !== null && (
-          <span className="absolute right-1 top-1 rounded bg-black/70 px-1 text-[11px] leading-4 text-white tabular-nums">
+          <span className="absolute right-1 top-1 rounded bg-black/70 px-1 text-[11px] leading-4 text-white/90 tabular-nums">
             {formatMediaTime(video.seconds)}
           </span>
         )}
