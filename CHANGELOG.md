@@ -4,6 +4,8 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Added
 
+- Export confirmed sender expense, shipping batches and missing expense coverage for the last day, week and 30 days.
+
 - Show the most recent requested tracking status and record the sender's confirmed delivery expense on each dispatch.
 
 - Register individual Windows print queues through Bridge polling and explicitly submit selected parcel labels.

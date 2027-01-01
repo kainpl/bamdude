@@ -40,6 +40,40 @@ def capture():
     return emit, get, samples
 
 
+async def test_shipping_counts_notes_once_and_distinguishes_unpriced_from_free(db_session):
+    from uuid import uuid4
+
+    from backend.app.models.stock_issue import NpBooking, StockIssue
+
+    now = datetime(2026, 10, 1, 8)
+    for idx, (age, amount) in enumerate([(0, None), (2, 0), (10, 24501), (31, 9000), (0, 500)]):
+        number = str(20450000000001 + idx) if idx != 4 else None
+        issue = StockIssue(waybill=number, units=500, created_at=now - timedelta(days=age))
+        db_session.add(issue)
+        await db_session.flush()
+        db_session.add(
+            NpBooking(
+                issue_id=issue.id,
+                waybill=number,
+                operation=str(uuid4()),
+                owner=str(uuid4()),
+                places=5,
+                request_data={"estimate": {"cost_uah": "777"}},
+                sender_kopecks=amount,
+            )
+        )
+    await db_session.flush()
+    emit, get, samples = capture()
+    await production_metrics.parcel_metrics(db_session, emit, now)
+    assert len(samples) == 9
+    assert all(label[0] == "window" for _, labels in samples for label in labels)
+    assert math.isnan(get("shipping_window_sender_expense_uah", window="24h"))
+    assert get("shipping_window_sender_expense_uah", window="7d") == 0
+    assert get("shipping_window_sender_expense_uah", window="30d") == 245.01
+    assert get("shipping_window_dispatches", window="30d") == 3
+    assert get("shipping_window_unknown_expense", window="30d") == 1
+
+
 async def test_output_sums_known_estimates_and_reports_coverage_by_review(db_session, shop):
     now = datetime(2026, 12, 23, 12)
 

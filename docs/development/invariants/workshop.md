@@ -1,5 +1,7 @@
 # Invariants: The Workshop: orders, products, stock
 
+Shipping metrics count verified dispatches once by issue date. Only a recorded sender amount contributes. Never join labels, boxes or history, expose identifiers, query the carrier, or add delivery to production cost.
+
 Only an operator's confirmed amount belongs in shipping expense. A quote, payment party or delivery status alone proves no charge. A missing amount stays unknown. Refresh by waybill only on explicit request.
 
 The Windows queue protocol uses one win: installation/slot per adopted destination and fixed paper. Reject changed queue identity and capabilities. A missing result after a claim is uncertain and must never requeue a parcel automatically. A driver receipt means submission only.
