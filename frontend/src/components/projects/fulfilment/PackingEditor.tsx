@@ -1,3 +1,4 @@
+import { Select } from '../../Select';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { api, type BoxGroup } from '../../../api/client';
@@ -24,13 +25,13 @@ export function PackingEditor({ boxes, onChange, units, disabled }: Props) {
         return (
           <fieldset key={i} className="space-y-2 rounded-lg border border-bambu-gray/30 p-3 text-xs">
             <legend>{t('packing.group', { number: i + 1 })}</legend>
-            <select aria-label={t('packing.size')} className={field} value={selected}
+            <Select aria-label={t('packing.size')} className={field} value={selected}
               onChange={e => set({ ...(presets[Number(e.target.value)] ?? custom), remember: false })}>
               <option value={-1}>{t('packing.custom')}</option>
               {presets.map((p, n) => <option value={n} key={n}>
                 {p.name} · {p.length_mm / 10} × {p.width_mm / 10} × {p.height_mm / 10} {t('packing.cm')}
               </option>)}
-            </select>
+            </Select>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {(['length_mm', 'width_mm', 'height_mm'] as const).map(k => (
                 <label key={k}>{t(`packing.${k}`)}

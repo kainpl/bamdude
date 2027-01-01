@@ -1,3 +1,4 @@
+import { Select } from './Select';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -51,10 +52,10 @@ export function NpLookup({ kind, parent, value, choose, city }: LookupProps) {
             onClick={() => choose(item.ref, item.phone ?? undefined)}>
             <span>{item.name}{item.phone && <small className="block">{item.phone}</small>}</span><span className="text-bambu-green">{t('npOrigin.pick')}</span>
           </button>)}</div> :
-          <select aria-label={title} className={field} value={value} onChange={e => choose(e.target.value)}>
+          <Select aria-label={title} className={field} value={value} onChange={e => choose(e.target.value)}>
             <option value="">{t('npOrigin.choose')}</option>
             {rows.map(item => <option key={item.ref} value={item.ref}>{item.name}</option>)}
-          </select>)}
+          </Select>)}
         {page > 1 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page-1)}>{t('npOrigin.back')}</Button>}
         {ready && lookup.data?.length === 50 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page+1)}>{t('npOrigin.more')}</Button>}
       </>}
@@ -188,12 +189,12 @@ export function Origins({ userId }: { userId: number }) {
           <label>{t('npOrigin.name')}<input value={form.name} placeholder={t('npOrigin.example')} maxLength={80} className={field} onChange={e => set({ name: e.target.value })} /></label>
         <label>{t('npOrigin.value')}<NumberInput className={field} integer min={1} max={1000000} value={form.declared_per_unit}
           onChange={declared_per_unit => set({ declared_per_unit })} /></label>
-        <label>{t('npOrigin.payer')}<select className={field} value={form.payer} onChange={e => set({ payer: e.target.value as NpOrigin['payer'] })}>
+        <label>{t('npOrigin.payer')}<Select className={field} value={form.payer} onChange={e => set({ payer: e.target.value as NpOrigin['payer'] })}>
           <option value="Sender">{t('npOrigin.Sender')}</option><option value="Recipient">{t('npOrigin.Recipient')}</option>
-        </select></label>
-        <label>{t('npOrigin.payment')}<select className={field} value={form.payment} onChange={e => set({ payment: e.target.value as NpOrigin['payment'] })}>
+        </Select></label>
+        <label>{t('npOrigin.payment')}<Select className={field} value={form.payment} onChange={e => set({ payment: e.target.value as NpOrigin['payment'] })}>
           <option value="Cash">{t('npOrigin.Cash')}</option><option value="NonCash">{t('npOrigin.NonCash')}</option>
-        </select></label>
+        </Select></label>
           </div>
         </>}
         <div className="flex flex-wrap items-center gap-3">

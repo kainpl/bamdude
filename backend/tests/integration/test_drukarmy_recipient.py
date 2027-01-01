@@ -39,7 +39,15 @@ FILLED = {
     "delivery_method": "Нова пошта",
     "delivery_details": f"{CITY}, Львівська, Відділення №1",
     "rest": None,
+    "locality": CITY,
+    "region": "Львівська",
+    "np_branch": "Відділення №1",
 }
+
+
+def expected(ships):  # noqa: F811
+    request = ships.there.one(ships.number)["request"]
+    return {**FILLED, "request_id": request["id"], "product_code": request["product"]["code"]}
 
 
 def lives(ships, **changes) -> None:  # noqa: F811
@@ -55,8 +63,14 @@ async def asks(ships, headers: dict | None = None, **said):  # noqa: F811
 async def test_the_window_reads_it(ships):  # noqa: F811
     lives(ships)
     resp = await asks(ships)
-    assert ships.farm.said(resp) == FILLED
+    assert ships.farm.said(resp) == expected(ships)
     assert resp.headers["Cache-Control"] == "no-store"
+
+
+async def test_no_prefill_from_a_different_request(ships):  # noqa: F811
+    lives(ships)
+    ships.there.one(ships.number)["request"]["id"] += 1
+    assert ships.farm.said(await asks(ships)) is None
 
 
 async def test_the_way_is_called_as_here(ships):  # noqa: F811
@@ -82,7 +96,7 @@ async def test_who_may(ships):  # noqa: F811
     lives(ships)
     may, _ = await _make_user(ships.farm.client, username="colleague", permissions=SHIPS)
     reads, _ = await _make_user(ships.farm.client, username="reader", permissions=["orders:read"])
-    assert ships.farm.said(await asks(ships, may)) == FILLED
+    assert ships.farm.said(await asks(ships, may)) == expected(ships)
     assert (await asks(ships, reads)).status_code == 403
     resp = await ships.farm.client.post("/api/v1/projects/", json={"name": "Звичайне"})
     ordinary = resp.json()["id"]
@@ -110,7 +124,7 @@ async def test_after_a_restore_only_by_a_press(ships):  # noqa: F811
     asked = len(ships.there.asked)
     refused(await asks(ships), 409, "drukarmy_sync_held")
     assert len(ships.there.asked) == asked
-    assert ships.farm.said(await asks(ships, pressed=True)) == FILLED
+    assert ships.farm.said(await asks(ships, pressed=True)) == expected(ships)
 
 
 async def test_it_is_kept_in_the_note_alone(ships, caplog):  # noqa: F811

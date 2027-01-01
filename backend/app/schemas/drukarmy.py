@@ -380,6 +380,12 @@ class DrukArmyRecipient(BaseModel):
     #: Called as the farm calls it.
     delivery_method: str | None = None
     delivery_details: str | None = None
+    #: Directory hints for this window only. Never copy them into a dispatch note.
+    request_id: int | None = None
+    product_code: str | None = None
+    locality: str | None = None
+    region: str | None = None
+    np_branch: str | None = None
     #: Whole, what a field of the dispatch note cannot hold, and the recipient's remark.
     rest: str | None = None
 

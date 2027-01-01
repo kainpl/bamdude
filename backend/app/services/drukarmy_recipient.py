@@ -28,7 +28,7 @@ async def of_order(db: AsyncSession, project_id: int, *, pressed: bool = False) 
     """With the connection of who took the request, whoever issues the goods; None – DrukArmy does not say.
     Held after a restore it is read only when somebody has ``pressed`` for it."""
     row = await drukarmy_takes.made_of(db, project_id)
-    take_id = row.da_id
+    take_id, request_id = row.da_id, row.request_id
     if not pressed and await drukarmy_sync.held(db):
         raise _refusal(
             409, "drukarmy_sync_held", "After a restore BamDude asks PrintArmy nothing by itself. Press to fill it in."
@@ -42,7 +42,7 @@ async def of_order(db: AsyncSession, project_id: int, *, pressed: bool = False) 
         if code_of(e) in drukarmy_sync.UNCONNECTED:
             raise drukarmy_sync.disconnected() from e
         raise
-    found = recipient(raw)
+    found = recipient(raw, for_take=(take_id, request_id))
     if found is None or found.delivery_method is None:
         return found
     return found.model_copy(update={"delivery_method": await _called_here(db, found.delivery_method)})

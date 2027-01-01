@@ -7047,6 +7047,11 @@ export interface DrukArmyShipping {
 
 /** Who a parcel goes to, as DrukArmy says it now. Stored nowhere. */
 export interface DrukArmyRecipient {
+  request_id?: number | null;
+  product_code?: string | null;
+  locality?: string | null;
+  region?: string | null;
+  np_branch?: string | null;
   name: string | null;
   phone: string | null;
   delivery_method: string | null;

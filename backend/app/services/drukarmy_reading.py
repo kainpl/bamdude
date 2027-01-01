@@ -201,10 +201,12 @@ def report_sent(raw: dict[str, Any]) -> int:
     return _int(raw.get("pressman_quantity_sent")) or 0
 
 
-def recipient(raw: dict[str, Any]) -> DrukArmyRecipient | None:
+def recipient(raw: dict[str, Any], *, for_take: tuple[int, int] | None = None) -> DrukArmyRecipient | None:
     """Who the parcel of a take goes to; None – DrukArmy does not say. ``delivery_method`` is their word for it.
     An address may be one line of text: then it is the details. Never kept, never logged."""
     request = _dict(raw.get("request"))
+    if for_take and (_int(raw.get("id")), _int(request.get("id"))) != for_take:
+        return None
     said = _dict(request.get("customer_address"))
     line = _one_line(request.get("address")) or _one_line(said.get("address"))
     words = {name: _one_line(said.get(name)) for name in _RECIPIENT}
@@ -223,6 +225,11 @@ def recipient(raw: dict[str, Any]) -> DrukArmyRecipient | None:
     return DrukArmyRecipient(
         **{key: value for key, value in fields.items() if value and value not in beside},
         delivery_method=way if way in ("np", "up") else None,
+        request_id=for_take[1] if for_take else None,
+        product_code=_str(_dict(request.get("product")).get("code")) if for_take else None,
+        locality=place if for_take else None,
+        region=words["region"] if for_take else None,
+        np_branch=words["np_branch"] if for_take and way in (None, "", "np") else None,
         rest=rest or None,
     )
 

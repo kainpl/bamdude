@@ -14,6 +14,7 @@ import { PackingEditor } from './PackingEditor';
 import { NpPreview } from './NpPreview';
 import { validPacking } from './packing';
 import type { BoxGroup, NpCreate } from '../../../api/client';
+import { parcelContents } from '../../drukarmy/parcelContents';
 import { PrintedOver } from '../../drukarmy/PrintedOver';
 import { ReportProgress } from '../../drukarmy/ReportProgress';
 import { ShipSection } from '../../drukarmy/ShipSection';
@@ -580,7 +581,7 @@ function FulfilmentForm({
               <WorkshopFormGrid>
                 <RecipientFields
                   value={recipient}
-                  onChange={setRecipient}
+                  onChange={value => { setRecipient(value); setBooking(null); }}
                   customerId={state.customer_id ?? null}
                   keepable={!ofRequest}
                 />
@@ -611,7 +612,21 @@ function FulfilmentForm({
                 <p className="text-xs text-bambu-gray">{t('orders.fulfil.recipientHint')}</p>
               )}
               <PackingEditor boxes={boxes} onChange={setBoxes} units={totals.issue} disabled={pending || !!booking} />
-              {!!boxes.length && !booking && <NpPreview boxes={boxes} units={totals.issue} confirm={compatible && !pending ? setBooking : undefined} />}
+              {!!boxes.length && !booking && (
+                <NpPreview
+                  boxes={boxes}
+                  units={totals.issue}
+                  person={recipient}
+                  source={theirs.found}
+                  suggestedContents={parcelContents(order.drukarmy_request_id, ship.block, ship.units, totals.issue, theirs.found)}
+                  confirm={compatible && !pending ? body => {
+                    if (!recipient.delivery_method?.trim()) {
+                      setRecipient({ ...recipient, delivery_method: t('npOrigin.nav') });
+                    }
+                    setBooking(body);
+                  } : undefined}
+                />
+              )}
             </section>
           )}
 
