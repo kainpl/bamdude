@@ -49,7 +49,10 @@ So the farm tells it serials, and this is the only thing of the farm that does.
 **One frame.** `printer_claims` is built by `services/cloud_link/claims.collect`
 and sent by `client._tell_claims`. No state, event, command result, log line,
 audit row or answer of the API carries a serial for it; the page is told words
-(`claims.slot_words`), not numbers.
+(`claims.slot_words`), not numbers. An error while the list is made costs the
+list and not the link: it is made again at the next check, and only the kind of
+the error is logged, because the text of a database error holds the parameters
+of its statement.
 
 **After an agreement.** `cloud_link.serials_agreed_at` is set by pairing, whose
 form says what goes to the portal beside its button, and by *Send the serials*
@@ -74,6 +77,9 @@ after a restart. `ok` is the only word that means yes; the portal may learn new
 ones. What is published is `store.get_visible_set`: the publish set by itself is
 what a person ticked, and only the page reads it. A printer that lost its place
 leaves the uplink at once, one that got a place comes with the next snapshot.
+An answer that could not be stored narrows the uplink all the same, and the list
+is said again: the portal answers every list, and is silent while its answer is
+the same. A revocation forgets the answer, as an unpair does.
 
 **An older portal stays served.** Without `printer_claims` in the `accepts` of
 its `hello_ok`, or without an agreement, the exchange is what it was, the kept

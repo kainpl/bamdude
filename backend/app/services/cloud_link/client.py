@@ -103,10 +103,12 @@ from backend.app.services.cloud_link.schemas import (
     parse_frame,
 )
 from backend.app.services.cloud_link.store import (
+    SLOT_OK,
     forget_slots,
     get_config,
     get_secret,
     get_visible_set,
+    mark_revoked,
     set_slots,
     write_audit,
 )
@@ -837,22 +839,28 @@ class CloudLinkClient:
 
         Called where a snapshot is sent from, and by nobody else: the handshake,
         then the pump.
+
+        ⚠️ A list that could not be made is made again at the next check, and
+        only the KIND of the error is written down: its text holds what the
+        statement was given, and that is a serial.
         """
         self._claims_due = time.monotonic() + self._claims_check_s
-        async with self._session_factory() as session:
-            claims = await collect(session, self._uplink.manager)
-        if claims == self._claims_sent:
-            return
-        await self._send(
-            ws,
-            PrinterClaims(
+        try:
+            async with self._session_factory() as session:
+                claims = await collect(session, self._uplink.manager)
+            frame = PrinterClaims(
                 v=1,
                 id=new_frame_id(),
                 ts=frame_timestamp(),
                 type="printer_claims",
                 data=PrinterClaimsData(printers=claims),
-            ),
-        )
+            )
+        except Exception as e:
+            logger.warning("Cloud Link: could not list the opened printers – %s", type(e).__name__)
+            return
+        if claims == self._claims_sent:
+            return
+        await self._send(ws, frame)
         self._claims_sent = claims
 
     async def _take_slots(self, frame: PrinterSlots) -> None:
@@ -861,12 +869,21 @@ class CloudLinkClient:
         A printer that lost its place is off the uplink here and now, one that
         got a place comes with the snapshot – the two halves of
         :meth:`.service.CloudLinkService.request_snapshot`, for the same reasons.
+
+        An answer that could not be written down is asked for again: the portal
+        answers every list, and says nothing more by itself while it is the same.
         """
-        async with self._session_factory() as session:
-            before = await get_visible_set(session)
-            await set_slots(session, frame.data.printers, frame.data.places.model_dump())
-            visible = await get_visible_set(session)
-        self._uplink.set_publish_set(self._uplink.published & visible)
+        slots = frame.data.printers
+        self._uplink.set_publish_set({pid for pid in self._uplink.published if slots.get(str(pid)) == SLOT_OK})
+        try:
+            async with self._session_factory() as session:
+                before = await get_visible_set(session)
+                await set_slots(session, slots, frame.data.places.model_dump())
+                visible = await get_visible_set(session)
+        except Exception as e:
+            logger.warning("Cloud Link: could not write down who has a place – %s", type(e).__name__)
+            self._claims_sent = None
+            return
         if visible != before:
             self.request_snapshot()
 
@@ -1012,10 +1029,7 @@ class CloudLinkClient:
         logger.warning("Cloud Link: %s — the link is down until this instance is paired again", reason)
         try:
             async with self._session_factory() as session:
-                config = await get_config(session)
-                config.revoked = True
-                config.last_error = reason
-                await session.commit()
+                await mark_revoked(session, reason)
         except Exception as e:
             logger.error("Cloud Link: could not persist the revocation: %s", e)
         await self._audit("revoked", reason, direction="down", ok=False)

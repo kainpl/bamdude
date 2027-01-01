@@ -10,6 +10,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
 
 from backend.app.models.cloud_link import CloudLinkPrinter
 from backend.app.services.cloud_link import store
@@ -137,6 +138,22 @@ async def test_only_ok_means_yes(db_session, opened):
     assert await store.get_visible_set(db_session) == set()
     rows = {row.printer_id: row.slot for row in (await db_session.scalars(store.select(CloudLinkPrinter))).all()}
     assert rows == {one.id: long[:32], two.id: None}
+
+
+async def test_a_printer_taken_off_while_the_answer_is_written_down_is_no_error(db_session, test_engine, opened):
+    one, two, _ = opened
+    taken_off = []
+
+    @event.listens_for(test_engine.sync_engine, "before_cursor_execute")
+    def another_session_takes_it_off(_connection, cursor, statement, *_):
+        if statement.startswith("UPDATE cloud_link_printers") and not taken_off:
+            taken_off.append(two_id)
+            cursor.execute(f"DELETE FROM cloud_link_printers WHERE printer_id = {two_id}")
+
+    two_id = two.id
+    await store.set_slots(db_session, {str(one.id): "ok", str(two.id): "ok"}, PLACES)
+    assert taken_off
+    assert await store.get_visible_set(db_session) == {one.id}
 
 
 async def test_the_answer_says_all_of_it_each_time(db_session, opened):

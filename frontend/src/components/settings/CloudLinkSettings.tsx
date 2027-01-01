@@ -151,6 +151,8 @@ export function CloudLinkSettings() {
         return t('cloudLink.errors.badCode');
       case 404:
         return t('cloudLink.errors.unknownCode');
+      case 409:
+        return t('cloudLink.errors.farmLimit');
       case 502:
         return t('cloudLink.errors.portalRefused');
       default:
@@ -358,7 +360,10 @@ export function CloudLinkSettings() {
   const { places } = status;
   const placeCount = ({ taken, of }: CloudLinkPlaceCount) =>
     of === null ? String(taken) : t('cloudLink.places.of', { taken, of });
-  const freesAt = formatWhen(places?.frees_at ?? null);
+  // The answer is as old as the link: an hour that has come says nothing more.
+  const freesAt =
+    places?.frees_at && new Date(places.frees_at) > new Date() ? formatWhen(places.frees_at) : null;
+  const elsewhere = Object.values(status.printer_slots).includes('other_account');
 
   const audit = auditQuery.data;
   const auditTotalPages = Math.max(1, Math.ceil((audit?.total ?? 0) / AUDIT_PAGE_SIZE));
@@ -432,10 +437,12 @@ export function CloudLinkSettings() {
         </div>
 
         {/* ── A farm paired before the portal counted places. Until somebody
-              agrees no serial leaves it, and everything works as before. ── */}
+              agrees no serial leaves it, and a package that counts printers
+              shows none of its. ── */}
         {status.paired && !status.revoked && !status.serials_agreed && (
           <div className="space-y-2 rounded-lg border border-blue-500/40 bg-blue-500/10 p-3">
             <p className="text-sm text-white">{t('cloudLink.serials.consent')}</p>
+            <p className="text-sm text-white">{t('cloudLink.serials.untilAgreed')}</p>
             <button
               type="button"
               disabled={agreeMutation.isPending}
@@ -581,6 +588,11 @@ export function CloudLinkSettings() {
                         {t('cloudLink.places.freesAt', { when: freesAt })}
                       </span>
                     )}
+                    {!status.connected && (
+                      <span className="block text-xs text-bambu-gray">
+                        {t('cloudLink.places.lastAnswer')}
+                      </span>
+                    )}
                   </p>
                 )}
                 <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
@@ -618,6 +630,9 @@ export function CloudLinkSettings() {
                 </div>
                 {places && (
                   <p className="text-xs text-bambu-gray">{t('cloudLink.places.hold')}</p>
+                )}
+                {elsewhere && (
+                  <p className="text-xs text-bambu-gray">{t('cloudLink.places.elsewhere')}</p>
                 )}
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-xs text-bambu-gray">

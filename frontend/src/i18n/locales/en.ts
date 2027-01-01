@@ -17434,6 +17434,7 @@ export default {
     },
     serials: {
       consent: 'Along with a published printer the portal gets its serial number. By it the portal counts the places in your package and sees to it that one printer is not in two accounts. It keeps only a fingerprint of the number and its last 4 characters. This is not combined with the anonymous statistics.',
+      untilAgreed: 'Until you agree, on a package that counts printers the portal shows none of them.',
       agree: 'Send the serials',
     },
     publish: {
@@ -17452,6 +17453,8 @@ export default {
       summary: 'Places taken: {{total}}, on this farm: {{farm}}.',
       of: '{{taken}} of {{of}}',
       freesAt: 'One place comes free at {{when}}.',
+      lastAnswer: "This is the portal's last answer: there is no link to it now.",
+      elsewhere: 'A printer linked to another account opens here 24 hours after it is removed there.',
       hold: 'A printer you untick keeps its place for 24 hours.',
       ok: 'Has a place',
       noPackage: 'No package',
@@ -17467,7 +17470,7 @@ export default {
     unpair: {
       button: 'Unpair',
       confirmTitle: 'Unpair from the portal?',
-      confirmMessage: 'This farm stops being reachable through the portal and its credential is deleted. The printers you ticked are remembered, so pairing again with the same portal does not mean rebuilding the list.',
+      confirmMessage: 'This farm stops being reachable through the portal and its credential is deleted. The printers you ticked are remembered, so pairing again with the same portal does not mean rebuilding the list. The farm stays in the list on the portal and goes on taking a place in the package, with its printers – to free them, or to open these printers from another account, remove it there too.',
       confirmAction: 'Unpair',
       done: 'Unpaired from the portal.',
     },
@@ -17494,6 +17497,7 @@ export default {
       // Keyed off the HTTP status, never off the server's English detail.
       badCode: 'That pairing code or portal URL was not accepted. Codes look like ABCD-EFGH, and a portal URL must be a full https:// address.',
       unknownCode: 'The portal does not know that pairing code. It may have expired or already been used – generate a new one and try again.',
+      farmLimit: 'Your package on the portal has no room for one more farm. Remove a farm there or take a bigger package – the same code works until it expires.',
       portalRefused: 'The portal refused the pairing or is unreachable. Check the portal URL and try again in a moment.',
       pairFailed: 'Pairing did not go through. Try again in a moment.',
       publishRejected: 'Some of the selected printers cannot be published – they may have been archived, put into maintenance, or removed. Nothing was saved; reload and pick again.',

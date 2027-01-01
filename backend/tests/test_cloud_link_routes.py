@@ -383,6 +383,28 @@ async def test_a_code_the_portal_does_not_know_is_a_404(async_client, portal, se
     assert service_spies["restart"].calls == 0
 
 
+async def test_a_package_with_no_farm_left_is_a_409_of_its_own(async_client, portal, service_spies):
+    """The code is good and stays so: a person has to free a farm, not to look for a mistake in the address."""
+
+    async def no_room(request):
+        return web.json_response({"error": "instance_limit", "limit": 2}, status=403)
+
+    url = await portal(no_room)
+    response = await async_client.post(f"{BASE}/pair", json={"pairing_code": "ABCD-EFGH", "portal_url": url})
+    assert response.status_code == 409, response.text
+    assert "package" in response.json()["detail"]
+    assert service_spies["restart"].calls == 0
+
+
+async def test_any_other_403_is_the_portals_trouble(async_client, portal, service_spies):
+    async def forbidden(request):
+        return web.Response(status=403, text="<html>blocked</html>")
+
+    url = await portal(forbidden)
+    response = await async_client.post(f"{BASE}/pair", json={"pairing_code": "ABCD-EFGH", "portal_url": url})
+    assert response.status_code == 502, response.text
+
+
 async def test_a_portal_that_answers_nothing_is_a_502_that_does_not_blame_the_wire(async_client, service_spies):
     """``network`` covers a refused connection AND a portal that answered 500,
     so the message must not tell the user their network is down when the far

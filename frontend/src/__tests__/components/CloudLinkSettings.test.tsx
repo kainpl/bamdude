@@ -328,6 +328,27 @@ describe('CloudLinkSettings', () => {
     expect(screen.queryByText('nope')).not.toBeInTheDocument();
   });
 
+  it('says that the package has no farm left, and that the code is still good', async () => {
+    const user = userEvent.setup();
+    mockStatus(unpairedStatus);
+    server.use(
+      http.post('/api/v1/cloud-link/pair', () =>
+        HttpResponse.json({ detail: 'server text' }, { status: 409 }),
+      ),
+    );
+    render(<CloudLinkSettings />);
+    await user.type(await screen.findByLabelText('Pairing code'), 'ABCD-EFGH');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText(/no room for one more farm/)).toBeInTheDocument();
+  });
+
+  it('says before unpairing that the farm stays on the portal', async () => {
+    const user = userEvent.setup();
+    render(<CloudLinkSettings />);
+    await user.click(await screen.findByRole('button', { name: 'Unpair' }));
+    expect(await screen.findByText(/stays in the list on the portal/)).toBeInTheDocument();
+  });
+
   describe('places in the package', () => {
     const places = {
       total: { taken: 3, of: 5 },
@@ -340,6 +361,7 @@ describe('CloudLinkSettings', () => {
       mockStatus(unpairedStatus);
       render(<CloudLinkSettings />);
       expect(await screen.findByText(consent)).toBeInTheDocument();
+      expect(screen.queryByText(/Until you agree/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Send the serials' })).not.toBeInTheDocument();
     });
 
@@ -356,6 +378,8 @@ describe('CloudLinkSettings', () => {
       render(<CloudLinkSettings />);
 
       expect(await screen.findByText(consent)).toBeInTheDocument();
+      // what it costs not to agree
+      expect(screen.getByText(/Until you agree/)).toBeInTheDocument();
       expect(agreed).toBe(0);
       await user.click(screen.getByRole('button', { name: 'Send the serials' }));
       await waitFor(() => expect(screen.queryByText(consent)).not.toBeInTheDocument());
@@ -404,6 +428,25 @@ describe('CloudLinkSettings', () => {
       expect(screen.getByText('Not opened').closest('label')).toHaveTextContent(/X1C$/);
       expect(screen.getByText(/keeps its place for 24 hours/)).toBeInTheDocument();
       expect(screen.queryByText(/comes free/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/last answer/)).not.toBeInTheDocument();
+      expect(screen.getByText(/opens here 24 hours after/)).toBeInTheDocument();
+    });
+
+    it('says that the figures are the last ones known while there is no link', async () => {
+      mockStatus(
+        {
+          ...pairedStatus,
+          connected: false,
+          // the hour has come, and nobody has answered since
+          places: { ...places, frees_at: '2026-08-24T10:00:00.000Z' },
+          printer_slots: { 1: 'ok' },
+        },
+        [printer(1, 'Alpha')],
+      );
+      render(<CloudLinkSettings />);
+      expect(await screen.findByText(/last answer/)).toBeInTheDocument();
+      expect(screen.queryByText(/comes free/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/opens here 24 hours after/)).not.toBeInTheDocument();
     });
 
     it('names no limit where there is none, and says when a place comes free', async () => {
@@ -413,7 +456,7 @@ describe('CloudLinkSettings', () => {
           places: {
             total: { taken: 7, of: null },
             farm: { taken: 2, of: null },
-            frees_at: '2027-01-02T10:00:00.000Z',
+            frees_at: '2099-01-02T10:00:00.000Z',
           },
           printer_slots: { 1: 'ok' },
         },
@@ -421,7 +464,7 @@ describe('CloudLinkSettings', () => {
       );
       render(<CloudLinkSettings />);
       expect(await screen.findByText('Places taken: 7, on this farm: 2.')).toBeInTheDocument();
-      const when = new Date('2027-01-02T10:00:00Z').toLocaleString();
+      const when = new Date('2099-01-02T10:00:00Z').toLocaleString();
       expect(screen.getByText(`One place comes free at ${when}.`)).toBeInTheDocument();
     });
 

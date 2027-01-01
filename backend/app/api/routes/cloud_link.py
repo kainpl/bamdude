@@ -97,6 +97,11 @@ _PAIRING_FAILURES = {
         "The portal does not know that pairing code. It may have expired or already been used – "
         "generate a new one and try again.",
     ),
+    "farm_limit": (
+        409,
+        "Your package on the portal has no room for one more farm. Remove a farm there or take a bigger package – "
+        "the same code still works while it lasts.",
+    ),
     "network": (502, NETWORK_DETAIL),
 }
 

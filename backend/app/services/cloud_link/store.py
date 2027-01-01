@@ -168,6 +168,15 @@ async def clear_credentials(session: AsyncSession) -> CloudLink:
     return row
 
 
+async def mark_revoked(session: AsyncSession, reason: str) -> None:
+    """The portal took this farm off. Its answer about places was about a farm that is no more."""
+    row = await get_config(session)
+    row.revoked = True
+    row.last_error = reason
+    await _forget_slots(session, row)
+    await session.commit()
+
+
 # -------------------------------------------------------------- publish set
 
 
@@ -236,13 +245,22 @@ async def set_slots(session: AsyncSession, slots: dict[str, str], places: dict) 
 
     The words are the portal's and there may be more of them one day, so one
     too long for the column is cut – only ``ok`` is ever compared.
+
+    Written by plain UPDATEs: a printer can be taken off meanwhile, and a row
+    that is gone is then a row nobody needs, not an error.
     """
+    by_word: dict[str, list[int]] = {}
+    for printer_id in await get_publish_set(session):
+        if word := slots.get(str(printer_id)):
+            by_word.setdefault(word[:SLOT_LENGTH], []).append(printer_id)
     row = await get_config(session)
+    await _forget_slots(session, row)
     row.slots_at = _utcnow()
     row.places = places
-    for printer in await session.scalars(select(CloudLinkPrinter)):
-        word = slots.get(str(printer.printer_id))
-        printer.slot = word[:SLOT_LENGTH] if word else None
+    for word, printer_ids in by_word.items():
+        await session.execute(
+            update(CloudLinkPrinter).where(CloudLinkPrinter.printer_id.in_(printer_ids)).values(slot=word)
+        )
     await session.commit()
 
 
