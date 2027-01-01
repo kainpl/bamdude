@@ -113,6 +113,7 @@ NOT_OURS = {
     "stock_issue_lines.configuration": _WORDS,
     "stock_write_off_lines.configuration": _WORDS,
     "project_events.payload": _WORDS,
+    "stock_issues.packing": "box dimensions, weights and counts name no product",
     "stock_issues.supplier": "who issued it",
     "stock_write_offs.supplier": "who wrote it off",
     "print_queue.plate_id": _INDEX,

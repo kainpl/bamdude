@@ -5297,8 +5297,25 @@ export interface FulfilmentLineBody {
   parts?: FulfilmentPartBody[];
 }
 
-/** `POST /projects/{id}/fulfilment` — one «Виконати». */
+export interface BoxSize {
+  name: string;
+  length_mm: number;
+  width_mm: number;
+  height_mm: number;
+  tare_g: number;
+}
+
+export type ShippingBox = BoxSize | (Omit<BoxSize, 'name'> & { preset: 'np'; kg: number });
+
+export interface BoxGroup extends BoxSize {
+  count: number;
+  gross_g: number;
+  units: number | null;
+  remember?: boolean;
+}
+
 export interface FulfilmentBody {
+  packing?: { groups: BoxGroup[] };
   lines: FulfilmentLineBody[];
   recipient: FulfilmentRecipient;
   waybill: string | null;
@@ -5447,6 +5464,7 @@ export interface DispatchNoteLine {
 
 /** `GET /stock-issues/{id}` — the document, drawn only from its snapshot. */
 export interface DispatchNote extends StockIssueRow {
+  packing?: { groups: BoxGroup[] };
   supplier: DispatchNoteSupplier;
   lines: DispatchNoteLine[];
 }
@@ -18545,6 +18563,10 @@ export const api = {
   /** What each line of the order can assemble, receive and issue now. */
   getFulfilment: (orderId: number) => request<FulfilmentState>(`/projects/${orderId}/fulfilment`),
   /** One batch of the issue dialog; a refusal is the server's sentence and nothing is written. */
+  shippingBoxes: () => request<ShippingBox[]>('/stock-issues/packing/boxes'),
+  saveShippingBoxes: (sizes: BoxSize[]) => request<BoxSize[]>('/stock-issues/packing/boxes', {
+    method: 'PUT', body: JSON.stringify(sizes),
+  }),
   fulfilOrder: (orderId: number, body: FulfilmentBody) =>
     request<FulfilmentResult>(`/projects/${orderId}/fulfilment`, { method: 'POST', body: JSON.stringify(body) }),
   getStockOffers: (orderId: number) => request<StockOffer[]>(`/projects/${orderId}/stock-offers`),
