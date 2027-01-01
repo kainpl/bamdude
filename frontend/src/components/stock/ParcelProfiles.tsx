@@ -1,3 +1,4 @@
+import { newOperationId } from '../../utils/swapCompatibility';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -21,7 +22,7 @@ export function ParcelProfiles({ id, waybill }: { id: number; waybill: string })
   const devices = useQuery({ queryKey: ['parcel-devices', user?.id], queryFn: api.getLabelDevices,
     enabled: open && hasPermission('label_jobs:create') && hasPermission('label_devices:read'), retry:false, gcTime:0 });
   const send = useMutation({ retry:false, mutationFn: async (rule: ParcelRule) => {
-    const code = crypto.randomUUID();
+    const code = newOperationId();
     setOp(code);
     return api.submitParcel(id, rule, waybill, code, place ? Number(place) : undefined);
   } });
@@ -83,7 +84,7 @@ export function ParcelProfiles({ id, waybill }: { id: number; waybill: string })
             .map(d => <option key={d.id} value={d.installation_id}>{d.name || d.model}</option>)}
         </select>}
         {rule.destination !== 'PDF' && devices.data?.some(d => d.enabled && d.driver === 'windows-queue' && d.installation_id === rule.destination && d.cassette_barcode === rule.sheet) &&
-          <Button type="button" size="sm" disabled={!!op || !window.isSecureContext}
+          <Button type="button" size="sm" disabled={!!op}
             onClick={() => { if (window.confirm(t('desktop.confirm'))) send.mutate(rule); }}>{t('desktop.send')}</Button>}
         <Button type="button" size="sm" disabled={download.isPending} onClick={() => download.mutate(rule)}>PDF</Button>
         <Button type="button" size="sm" variant="secondary" onClick={() => update(i)}>{t('pp.remove')}</Button>
