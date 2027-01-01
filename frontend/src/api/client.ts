@@ -14217,7 +14217,18 @@ export interface NpEstimate {
   issues: string[];
 }
 
+export interface NpBooking {
+  issue_id: number;
+  operation: string;
+  waybill: string | null;
+  places: number;
+  needs_check: boolean;
+}
+
 export const api = {
+  npBooking: (id: number) => request<NpBooking | null>(`/nova-poshta/issues/${id}`),
+  npAttach: (id: number, operation: string, number: string) =>
+    request<NpBooking>(`/nova-poshta/issues/${id}/attach`, { method: 'POST', body: JSON.stringify({ operation, number }) }),
   npQuote: (route: NpRoute) => request<NpEstimate>('/nova-poshta/quote', {
     method: 'POST', body: JSON.stringify(route),
   }),

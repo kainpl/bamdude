@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.models.stock_issue import NpBooking
 from backend.app.models.user import User
-from backend.app.services import nova_poshta as np, np_quote
+from backend.app.services import nova_poshta as np, np_booking, np_quote
 
 router = APIRouter(prefix="/nova-poshta", tags=["stock"])
 
@@ -85,6 +86,30 @@ async def quote(
 ) -> np_quote.Estimate:
     origin = await selected_origin(db, user, body.origin)
     return await np_quote.estimate(await secret(user, db), origin, body)
+
+
+@router.get("/issues/{issue_id}")
+async def booking(
+    issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status | None:
+    row = await db.get(NpBooking, issue_id)
+    if row and row.owner != user.account_identity:
+        raise np_booking.conflict()
+    return np_booking.status(row) if row else None
+
+
+@router.post("/issues/{issue_id}/create")
+async def create(
+    issue_id: int, body: np_booking.Create, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    return await np_booking.book(db, issue_id, user, body)
+
+
+@router.post("/issues/{issue_id}/attach")
+async def attach(
+    issue_id: int, body: np_booking.Attach, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    return await np_booking.attach(db, issue_id, user, body)
 
 
 @router.post("/directory")

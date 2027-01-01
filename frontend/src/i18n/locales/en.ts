@@ -5394,6 +5394,14 @@ export default {
     Unverified: "Could not verify the route. Price unknown.",
     estimate: "Estimated delivery ₴{{price}}",
   },
+  npBill: {
+    title: "Nova Poshta · verify waybill",
+    attach: "Verify and link existing number",
+    number: "14-digit waybill",
+    unknown: "Check your carrier account. Do not create another waybill.",
+    linked: "Linked · {{number}} · places {{places}}",
+    error: "Could not verify this number, recipient or place count. Check the original waybill.",
+  },
   drukarmyShip: {
     title: 'PrintArmy',
     report: 'Report to PrintArmy',
