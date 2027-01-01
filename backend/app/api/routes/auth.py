@@ -1164,9 +1164,9 @@ async def get_advanced_auth_status(db: AsyncSession = Depends(get_auth_db)):
     return {
         "advanced_auth_enabled": advanced_auth_enabled,
         "smtp_configured": smtp_configured,
-        "password_reset_available": is_password_reset_available(
-            smtp_configured=smtp_configured, local_login_enabled=local_login_enabled
-        ),
+        # From afar it is refused, so it is not offered.
+        "password_reset_available": not arrived_remote()
+        and is_password_reset_available(smtp_configured=smtp_configured, local_login_enabled=local_login_enabled),
         "local_login_enabled": local_login_enabled,
         "autologin_provider_id": autologin_provider_id,
         # Whether the login page asks to keep an autologin sign-in past the tab (upstream #4082).

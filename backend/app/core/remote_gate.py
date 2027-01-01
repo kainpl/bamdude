@@ -17,7 +17,7 @@ from starlette.requests import HTTPConnection
 
 from backend.app.core.remote_arrival import limits_here
 from backend.app.services.remote_access.groups import Need, RemoteLimits
-from backend.app.services.remote_access.routes import NEVER, row_of
+from backend.app.services.remote_access.routes import API, LIVE_VIDEO, NEVER, row_of
 
 
 @dataclass(frozen=True)
@@ -67,13 +67,23 @@ def refused_from_afar() -> HTTPException:
     )
 
 
+def _pictures_only() -> HTTPException:
+    return HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        {"error": "remote_snapshot_only", "message": "From afar a camera shows pictures, not live video."},
+    )
+
+
 async def remote_gate(connection: HTTPConnection) -> None:
     """The application's own dependency, so it is solved before any of a route's."""
     limits = limits_here()
     if limits is None:
         return
     socket = connection.scope["type"] == "websocket"
-    if route_open(connection.scope["route"], "WEBSOCKET" if socket else connection.scope["method"], limits):
+    route = connection.scope["route"]
+    if route_open(route, "WEBSOCKET" if socket else connection.scope["method"], limits):
+        if route.path.removeprefix(API) in LIVE_VIDEO:
+            raise _pictures_only()
         return
     if socket:
         raise WebSocketException(status.WS_1008_POLICY_VIOLATION)

@@ -73,6 +73,7 @@ from backend.app.core.credential_config import canonical_url, lock_credential_co
 from backend.app.core.database import take_write_lock
 from backend.app.core.oidc_env import env_bool
 from backend.app.core.permissions import Permission
+from backend.app.core.remote_arrival import arrived_remote
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, AuthRateLimitEvent, EventType, TokenType
 from backend.app.models.group import Group
 from backend.app.models.oidc_provider import OIDCProvider, UserOIDCLink, assign_group_mapping
@@ -1627,6 +1628,7 @@ async def delete_oidc_provider(
 @router.get("/oidc/authorize/{provider_id}", response_model=OIDCAuthorizeResponse)
 async def oidc_authorize(
     provider_id: int,
+    request: Request,
     remember_me: bool = False,
     db: AsyncSession = Depends(get_auth_db),
 ) -> OIDCAuthorizeResponse:
@@ -1664,7 +1666,7 @@ async def oidc_authorize(
             detail="OIDC discovery document contains invalid authorization_endpoint",
         )
 
-    external_url = await _get_base_external_url(db)
+    external_url = await _get_base_external_url(db, request)
     redirect_uri = f"{external_url}/api/v1/auth/oidc/callback"
 
     now = utcnow()
@@ -1717,13 +1719,14 @@ async def oidc_authorize(
 
 @router.get("/oidc/callback")
 async def oidc_callback(
+    request: Request,
     code: str | None = Query(default=None, max_length=2048),
     state: str | None = Query(default=None, max_length=2048),
     error: str | None = Query(default=None, max_length=256),
     db: AsyncSession = Depends(get_auth_db),
 ) -> RedirectResponse:
     """Handle the OIDC authorization code callback from the identity provider."""
-    external_url = await _get_base_external_url(db)
+    external_url = await _get_base_external_url(db, request)
     # N07 S30: the public login page, never "/" — the guard of "/" sends a guest to
     # /login and the code would be lost on the way.
     frontend_error_url = f"{external_url}/login?oidc_error="
@@ -2387,8 +2390,14 @@ async def remove_oidc_link(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-async def _get_base_external_url(db: AsyncSession) -> str:
-    """Return the base external URL (no trailing slash, no /login suffix)."""
+async def _get_base_external_url(db: AsyncSession, request: Request) -> str:
+    """Return the base external URL (no trailing slash, no /login suffix).
+
+    From afar it is the address the person is at: the session is for that side, and a provider that sent them to the
+    farm's own network would lose them.
+    """
+    if arrived_remote():
+        return str(request.base_url).rstrip("/")
     external_url = await get_setting(db, "external_url")
     if external_url:
         return external_url.rstrip("/")

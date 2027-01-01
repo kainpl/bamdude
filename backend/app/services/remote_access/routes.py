@@ -313,6 +313,9 @@ PAGE = frozenset({"/", "/manifest.json", "/favicon.ico", "/sw.js", "/sw-register
 # It answers an address of a page with ``index.html``, and an address of the API that is not there with 404.
 _ANY_OTHER = "/{full_path:path}"
 
+# A camera's live video. Its pictures come from afar, the video does not: it would fill the tunnel.
+LIVE_VIDEO = frozenset({"/printers/{printer_id}/camera/stream", "/cameras/{camera_id}/stream"})
+
 
 def _expand() -> tuple[dict[tuple[str, str], Answer], tuple[tuple[str, str, Answer], ...]]:
     exact: dict[tuple[str, str], Answer] = {}
