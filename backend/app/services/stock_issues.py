@@ -31,6 +31,7 @@ from backend.app.models.project import Project
 from backend.app.models.settings import Settings
 from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
 from backend.app.models.user import User
+from backend.app.schemas.shipping_boxes import BoxSize, Packing
 from backend.app.services import product_skus
 from backend.app.services.entity_codes import code_for
 from backend.app.services.finished_stock_views import configuration_refs
@@ -145,6 +146,24 @@ async def create(
             picked_id=recipient.contact_id,
         )
     return issue
+
+
+async def pack(db: AsyncSession, issue: StockIssue, packing: Packing, user: User | None) -> None:
+    """Snapshot the boxes in the issue transaction. Templates have no shipment weight or quantity."""
+    issue.packing = packing.model_dump(exclude={"groups": {"__all__": {"remember"}}})
+    if user is not None and any(g.remember for g in packing.groups):
+        saved = await db.scalar(select(User.shipping_boxes).where(User.id == user.id).with_for_update())
+        sizes = [
+            BoxSize.model_validate(g.model_dump(include=set(BoxSize.model_fields))).model_dump()
+            for g in packing.groups
+            if g.remember
+        ]
+        boxes = list(saved or [])
+        for size in sizes:
+            if size not in boxes:
+                boxes.append(size)
+        await db.execute(sa_update(User).where(User.id == user.id).values(shipping_boxes=boxes))
+    await db.flush()
 
 
 async def update(db: AsyncSession, issue: StockIssue, *, waybill: object = UNSET, note: object = UNSET) -> None:

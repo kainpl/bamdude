@@ -41,6 +41,7 @@ class StockIssue(Base):
     recipient_phone: Mapped[str | None] = mapped_column(String(255), nullable=True)
     delivery_method: Mapped[str | None] = mapped_column(String(255), nullable=True)
     delivery_details: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    packing: Mapped[dict | None] = mapped_column(JSON)
     waybill: Mapped[str | None] = mapped_column(String(WAYBILL_MAX), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

@@ -206,6 +206,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### The Workshop: orders, products, stock · [full text](docs/development/invariants/workshop.md)
 
+- Packing is optional on an order issue. Identical boxes multiply their own gross weight, never the issue quantity. The saved note is independent of personal presets.
+
 - **The Workshop's rights are four domains and one filing right, asked in one place** (`api/routes/_workshop_rights.py`). Never give Operators `archives:update_all` for filing. Vault: `inv-workshop-rights-by-domain`.
 - **In the Workshop the server counts, sorts, searches and pages.** The frontend never sums or re-sorts a page. Vault: `inv-workshop-lists-and-figures-on-the-server`.
 - **A Workshop entity's code is derived from its id, in one place** (`services/entity_codes.py`). Vault: `inv-workshop-codes-derived-from-id`.

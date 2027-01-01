@@ -21,6 +21,7 @@ from backend.app.core.permissions import Permission
 from backend.app.models.stock_issue import StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.listing import DispatchNoteOut, StockIssuePage, StockIssueRow, StockIssueUpdate
+from backend.app.schemas.shipping_boxes import STANDARD, BoxSize
 from backend.app.schemas.stock_batches import ManualIssueIn, ManualIssueOut
 from backend.app.services import stock_issues
 from backend.app.services.entity_codes import code_for, id_from_query
@@ -159,6 +160,18 @@ async def create_manual_issue(
     except StockBatchError as e:
         raise batch_refusal(e) from e
     return ManualIssueOut(issue_id=issue.id, issue_code=code_for("dispatch_note", issue.id), units=issue.units)
+
+
+@router.get("/packing/boxes", response_model=list[BoxSize])
+async def shipping_boxes(
+    current_user: User | None = RequirePermission(Permission.STOCK_MOVE),
+    db: AsyncSession = Depends(get_db),
+):
+    """Carrier presets followed by this operator's named sizes."""
+    if current_user is None:
+        return STANDARD
+    sizes = await db.scalar(select(User.shipping_boxes).where(User.id == current_user.id))
+    return [*STANDARD, *(sizes or [])]
 
 
 @router.get("/{issue_id}", response_model=DispatchNoteOut)
