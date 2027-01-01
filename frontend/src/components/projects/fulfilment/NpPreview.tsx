@@ -31,6 +31,7 @@ export function NpPreview({ boxes, units, confirm }: { boxes: BoxGroup[]; units:
   return (
     <details className="space-y-3 rounded-lg border border-bambu-gray/30 p-3 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer font-semibold">{t('npQuote.preview')}</summary>
+      <a className="text-sm text-bambu-green underline" href="/settings?tab=nova-poshta" target="_blank" rel="noopener noreferrer">{t('tracking.setup')}</a>
       {settings.isError && <p role="alert">{t('npOrigin.failed')}</p>}
       {settings.data && (!settings.data.configured || !locations.length) && <p>{t('npQuote.none')}</p>}
       {settings.data?.configured && !!locations.length && <>

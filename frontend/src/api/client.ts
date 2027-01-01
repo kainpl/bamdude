@@ -14243,7 +14243,7 @@ export interface ParcelRule {
 export interface ParcelProfile { name: string; rules: ParcelRule[] }
 
 export interface ParcelTracking {
-  tracking: { code: string; status: string; checked_at: string } | null;
+  tracking: { code: string; status: string; checked_at: string; carrier_kopecks?: number | null } | null;
   sender_kopecks: number | null;
   payer: string | null;
   estimated_uah: string | null;

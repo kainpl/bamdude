@@ -5446,6 +5446,8 @@ export default {
     unknown: "Check the printer and jobs before printing again.",
   },
   tracking: {
+    carrier: "Carrier price (not proof of payment)",
+    setup: "Nova Poshta settings and dispatch locations",
     check: "Refresh Nova Poshta status",
     estimate: "Quote",
     paid: "Sender paid",
