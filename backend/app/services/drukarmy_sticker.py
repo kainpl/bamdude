@@ -6,9 +6,9 @@ need a read of the take. Do not save a fresh address or advance any report.
 
 from datetime import timezone
 from io import BytesIO
+from typing import Never
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
 from reportlab.lib.units import mm
 from reportlab.lib.utils import simpleSplit
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -17,14 +17,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.drukarmy import DrukArmyReport, DrukArmyTake
 from backend.app.models.stock_issue import StockIssue
-from backend.app.services import drukarmy, drukarmy_connection, drukarmy_reading, drukarmy_sync, label_gate
+from backend.app.services import (
+    drukarmy,
+    drukarmy_connection,
+    drukarmy_reading,
+    drukarmy_shipping,
+    drukarmy_sync,
+    label_gate,
+)
 from backend.app.services.drukarmy_connection import _refusal
 from backend.app.services.label_barcode import QUIET_ZONE_MODULES, modules_for
 from backend.app.services.label_renderer import _FONT_BOLD, _FONT_REGULAR
 
 
-def _conflict() -> HTTPException:
-    return _refusal(409, "drukarmy_sticker_conflict", "Check the report and waybill against the dispatch note.")
+def _refuse_conflict() -> Never:
+    raise _refusal(409, "drukarmy_sticker_conflict", "Check the report and waybill against the dispatch note.")
 
 
 async def sticker(db: AsyncSession, report_id: int, *, dpi: int) -> bytes:
@@ -33,6 +40,7 @@ async def sticker(db: AsyncSession, report_id: int, *, dpi: int) -> bytes:
         raise _refusal(404, "drukarmy_sticker_missing", "No dispatch note for this report.")
     take = await db.get(DrukArmyTake, row.take_id)
     note = await db.get(StockIssue, row.issue_id)
+    waybill = drukarmy_shipping.key(note.waybill if note else None, "np")
     if (
         take is None
         or take.da_id is None
@@ -42,13 +50,12 @@ async def sticker(db: AsyncSession, report_id: int, *, dpi: int) -> bytes:
         or row.state != "there"
         or row.method != "np"
         or row.da_id is None
-        or not note.waybill
-        or note.waybill != row.da_waybill
-        or not note.waybill.isascii()
-        or not note.waybill.isdigit()
-        or len(note.waybill) != 14
+        or waybill != drukarmy_shipping.key(row.da_waybill, "np")
+        or not waybill.isascii()
+        or not waybill.isdigit()
+        or len(waybill) != 14
     ):
-        raise _conflict()
+        _refuse_conflict()
     if not (note.recipient_name and note.recipient_phone and note.delivery_details):
         raise _refusal(409, "drukarmy_sticker_address", "The dispatch note needs a recipient, phone and address.")
     if await drukarmy_sync.held(db):
@@ -68,10 +75,10 @@ async def sticker(db: AsyncSession, report_id: int, *, dpi: int) -> bytes:
         or facts.request_id != take.request_id
         or parcel is None
         or parcel.method != "np"
-        or parcel.waybill != note.waybill
+        or drukarmy_shipping.key(parcel.waybill, "np") != waybill
         or parcel.created_at is None
     ):
-        raise _conflict()
+        _refuse_conflict()
     # A later quality assessment may change quantity_sent. The note's batch stays the same.
     when = parcel.created_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv"))
     return await label_gate.draw(
@@ -83,7 +90,7 @@ async def sticker(db: AsyncSession, report_id: int, *, dpi: int) -> bytes:
         note.recipient_name,
         note.recipient_phone,
         note.delivery_details,
-        note.waybill,
+        waybill,
         dpi,
     )
 

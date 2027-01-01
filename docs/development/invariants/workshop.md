@@ -178,8 +178,6 @@ A dispatch note with units of a take is a parcel, and DrukArmy hears of it as a 
 
 **The archive.** DrukArmy cancels a take that goes to the archive while something is left of it, so `drukarmy_shipping.closing` moves it only when the order is completed or cancelled, the take is over **by the numbers** (`fulfilled` is also a take with units still to print) and every report has gone or was given up; the archive goes in one write with «taken». Once per closing: a take somebody took out of the archive stays out, and an order closed before this existed is not touched. When less was shipped than taken, the block asks, and the press writes «taken» = shipped with the archive, which leaves the take fulfilled and not cancelled. **Restoring** brings a take back with what was shipped, so BamDude sets the order's number right after; cut off between the two, the ordinary question about two numbers is left. Refusing and restoring are for who took it alone. Closing it needs `orders:update`; the parcels, their photos and the address need `stock:move` beside it, as issuing does. All of it goes out with the connection of who took it.
 
-**A parcel sticker** uses the note's recipient and the original quantity, even after rating. The shipper explicitly asks for a PDF. Read the take through its owner's connection to check the report and waybill and get the product code and report time. Respect the restore hold. The sticker never advances the report. All places get the same batch sticker. A carrier's per-place marking is a separate document.
-
 **The photos** (`services/drukarmy_photos.py`, `DATA_DIR/drukarmy-photos`) are the order's from the moment they are added and a report's once it is written. What is kept is re-encoded, upright, at most 2000 px, with nothing but its colour profile: no place, no camera. One that a report has still to take along is not deleted, by a person or with its order; the files leave after the commit; a full restore closes and drains their writes.
 
 **The address** of the recipient is read when the window opens, is prefilled and kept only in the dispatch note, as any recipient's; no table of DrukArmy's, log, journal or notice has it, and it is not offered as the customer's contact.
@@ -207,3 +205,11 @@ Whoever prints a product for the first time shows one kit of it to DrukArmy's cu
 **One kit** (`services/drukarmy_kit.py`): the plates are what the planner would cover one kit of the take's line with, from the same recipes, printers and materials as the order's plan; its time is theirs, divided by the whole kits on them. «Only one kit» is an ordinary edit of the plan's draft and queues nothing. Nothing is forbidden either: a person may print the batch before the answer.
 
 Rejected: sending while a person waits in the window; the time of day to tell an old file from a new one; freeing what was left behind; a printer field of its own (the model goes into the comment); cutting a long video for its person; taking a photo back at DrukArmy (its API cannot). Spec and plan: vault `60-specs/drukarmy-quality-spec.md`, `60-specs/drukarmy-quality-implementation-plan.md`.
+
+## A parcel sticker uses the dispatch note and the matching live report
+
+A shipper asks explicitly for a PDF. `services/drukarmy_sticker.py` uses the sealed note's recipient and the original batch quantity, even after a quality assessment. It respects the restore hold and reads the take through its owner's connection to check the report and get the product code and report time.
+
+The note, saved report and live parcel must refer to the same Nova Post waybill. Compare all three with `drukarmy_shipping.key(number, "np")` as synchronisation does. Require exactly 14 ASCII digits on that key and use it for both the barcode and the text. Keep the original spelling in the note and report. A mismatch refuses the PDF. Drawing one never issues goods or sends a report.
+
+Every box gets a copy of the same batch sticker. The carrier's marking for each box is a separate document. Guard: `test_drukarmy_shipping_api.py`.

@@ -557,26 +557,6 @@ async def _shipper(
     return _a_person(current_user)
 
 
-@router.get(
-    "/reports/{report_id}/sticker.pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}}
-)
-async def parcel_sticker(
-    report_id: Number, dpi: int = Query(203), db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
-):
-    """A single 101 mm PrintArmy sticker for the batch, read on explicit request."""
-    if dpi not in (203, 300):
-        raise HTTPException(status_code=422, detail="Supported resolutions are 203 and 300 dpi.")
-    pdf = await drukarmy_sticker.sticker(db, report_id, dpi=dpi)
-    return Response(
-        pdf,
-        media_type="application/pdf",
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f'inline; filename="parcel-{report_id}.pdf"',
-        },
-    )
-
-
 @router.get("/orders/{project_id}/recipient", response_model=DrukArmyRecipient | None)
 async def get_recipient(
     project_id: Number,
@@ -599,6 +579,26 @@ async def report_note(
     report_id = await drukarmy_sync.report_note(db, project_id, wanted.issue_id, wanted, actor=user)
     await drukarmy_sync.hurry(db, report_id)
     return DrukArmyReportRef(report_id=report_id)
+
+
+@router.get(
+    "/reports/{report_id}/sticker.pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}}
+)
+async def parcel_sticker(
+    report_id: Number, dpi: int = Query(203), db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    """A single 101 mm PrintArmy sticker for the batch, read on explicit request."""
+    if dpi not in (203, 300):
+        raise HTTPException(status_code=422, detail="Supported resolutions are 203 and 300 dpi.")
+    pdf = await drukarmy_sticker.sticker(db, report_id, dpi=dpi)
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="parcel-{report_id}.pdf"',
+        },
+    )
 
 
 @router.post("/reports/{report_id}/retry", status_code=204)
