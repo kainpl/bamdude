@@ -208,8 +208,9 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 - A Nova Poshta estimate must check both ends and every place. Missing limits or an unavailable price leave the quote unverified. Never infer a free delivery or create a waybill from a quote.
 
-- Each shipper uses a personal Nova Poshta directory. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
+- Each shipper uses a personal Nova Poshta directory. Validate a replacement key against existing locations before saving it. The explicit connection check returns a status and count without sender details, carrier errors or credentials. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
 - Packing is optional on an order issue. Identical boxes multiply their own gross weight, never the issue quantity. The saved note is independent of personal presets.
+- Only a shipper requests the batch sticker. It reads the report on demand, takes the address from the issue and never issues goods or submits another report.
 
 - **The Workshop's rights are four domains and one filing right, asked in one place** (`api/routes/_workshop_rights.py`). Never give Operators `archives:update_all` for filing. Vault: `inv-workshop-rights-by-domain`.
 - **In the Workshop the server counts, sorts, searches and pages.** The frontend never sums or re-sorts a page. Vault: `inv-workshop-lists-and-figures-on-the-server`.
