@@ -44,7 +44,7 @@ from backend.app.core.websocket import ConnectionManager
 from backend.app.models.cloud_link import CloudLinkAudit
 from backend.app.services.cloud_link import service as service_module
 from backend.app.services.cloud_link.service import CloudLinkService, cloud_link_service
-from backend.app.services.cloud_link.store import get_config, save_credentials, set_publish_set
+from backend.app.services.cloud_link.store import get_config, save_credentials, set_publish_set, set_slots
 from backend.tests.bounds import EVENTUALLY
 
 # --------------------------------------------------------------- the fixtures
@@ -411,6 +411,28 @@ class TestRequestSnapshot:
             # only it checks that the printer is available.
             assert client.uplink.published == {7}
             assert client.snapshots_requested == 1
+
+    async def test_only_printers_with_a_place_are_published(self, session_factory, connections, stub_client):
+        places = {"total": {"taken": 1, "of": 1}, "farm": {"taken": 1, "of": None}, "frees_at": None}
+        await configure(session_factory, published=[3, 7])
+        async with session_factory() as session:
+            await set_slots(session, {"3": "ok", "7": "ok"}, places)
+        service = make_service(session_factory, connections)
+
+        async with started(service):
+            client = StubClient.instances[0]
+            await asyncio.wait_for(client.started.wait(), EVENTUALLY)
+            assert client.uplink.published == {3, 7}
+            async with session_factory() as session:
+                await set_slots(session, {"3": "no_slot", "7": "ok"}, places)
+            await service.request_snapshot()
+            assert client.uplink.published == {7}
+
+        # the next start goes by the last answer
+        async with started(service):
+            client = StubClient.instances[-1]
+            await asyncio.wait_for(client.started.wait(), EVENTUALLY)
+            assert client.uplink.published == {7}
 
     async def test_it_is_silent_when_there_is_no_link(self, session_factory, connections, stub_client):
         await configure(session_factory, enabled=False)

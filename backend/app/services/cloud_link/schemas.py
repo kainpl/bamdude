@@ -105,6 +105,13 @@ class HelloOkData(_Model):
     envelope_version: int
     heartbeat_interval_s: float
     throttle_min_interval_s: float
+    # Frames this portal takes beyond the first ones. OPTIONAL: an older portal
+    # says nothing of it, and is sent none of them.
+    accepts: list[str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_the_unset_optional(self, handler: SerializerFunctionWrapHandler) -> dict:
+        return {key: value for key, value in handler(self).items() if key != "accepts" or value is not None}
 
 
 class HelloOk(_Base):
@@ -243,8 +250,69 @@ class CmdResult(_Base):
     data: CmdResultData
 
 
+# --- places in the package --------------------------------------------------
+
+
+class PrinterClaim(_Model):
+    """A printer a person opened from afar, by the serial it answers under."""
+
+    id: Annotated[str, Field(min_length=1, max_length=20)]
+    serial: Annotated[str, Field(min_length=1, max_length=64)]
+    name: Annotated[str, Field(max_length=100)]
+
+
+class PrinterClaimsData(_Model):
+    printers: list[PrinterClaim]
+
+
+class PrinterClaims(_Base):
+    """The whole list each time; what is not on it was taken off.
+
+    ⚠️ The only frame that carries a serial.
+    """
+
+    type: Literal["printer_claims"]
+    data: PrinterClaimsData
+
+
+class PlaceCount(_Model):
+    taken: Annotated[int, Field(ge=0)]
+    # Null: no limit.
+    of: Annotated[int, Field(ge=0)] | None
+
+
+class Places(_Model):
+    total: PlaceCount
+    farm: PlaceCount
+    # When the first place of a printer taken off comes free.
+    frees_at: str | None
+
+
+class PrinterSlotsData(_Model):
+    # By the number on the farm. ``ok`` is the only word that means yes.
+    printers: dict[str, str]
+    places: Places
+
+
+class PrinterSlots(_Base):
+    type: Literal["printer_slots"]
+    data: PrinterSlotsData
+
+
 AnyFrame = (
-    Hello | HelloOk | HelloErr | Snapshot | Status | Event | Heartbeat | StatusBatch | SnapshotChunk | Cmd | CmdResult
+    Hello
+    | HelloOk
+    | HelloErr
+    | Snapshot
+    | Status
+    | Event
+    | Heartbeat
+    | StatusBatch
+    | SnapshotChunk
+    | Cmd
+    | CmdResult
+    | PrinterClaims
+    | PrinterSlots
 )
 Frame = Annotated[AnyFrame, Field(discriminator="type")]
 

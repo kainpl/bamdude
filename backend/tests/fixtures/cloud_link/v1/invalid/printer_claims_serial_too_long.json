@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "printer_claims",
+  "id": "f-printer-claims-long-serial",
+  "ts": "2026-08-24T12:00:00Z",
+  "data": {
+    "printers": [
+      {
+        "id": "1",
+        "serial": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+        "name": ""
+      }
+    ]
+  }
+}

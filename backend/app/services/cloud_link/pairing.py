@@ -57,7 +57,7 @@ PAIRING_CODE_RE = re.compile(r"^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")
 class PairingError(Exception):
     """A pairing that did not happen, and the one word that says why.
 
-    ``code`` is one of ``bad_format``, ``invalid_code``, ``network`` — the
+    ``code`` is one of ``bad_format``, ``invalid_code``, ``farm_limit``, ``network`` — the
     route layer maps it to a status and a translated message, so the set is
     part of the contract and grows only alongside that mapping.
     """
@@ -65,6 +65,14 @@ class PairingError(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+def _no_farm_left(body: str) -> bool:
+    """A 403 of the portal's own, and not of something in front of it."""
+    try:
+        return json.loads(body)["error"] == "instance_limit"
+    except (ValueError, TypeError, KeyError):
+        return False
 
 
 def _pair_url(portal_url: str) -> str:
@@ -133,6 +141,12 @@ async def pair(session: AsyncSession, pairing_code: str) -> None:
         # user can fix themselves, so it stays distinct.
         logger.info("Cloud Link: portal rejected the pairing code")
         raise PairingError("invalid_code")
+
+    if status == 403 and _no_farm_left(body):
+        # The code is good and was not used up: with a farm freed on the portal
+        # the same one goes through.
+        logger.info("Cloud Link: the account's package has no farm left")
+        raise PairingError("farm_limit")
 
     if status != 201:
         # Anything else is the portal, not the code — a 500, a proxy's 502, an

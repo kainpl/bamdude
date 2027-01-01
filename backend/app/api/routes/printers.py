@@ -878,12 +878,13 @@ async def update_printer(
     # Parking a printer (Maintenance Mode) takes it out of "available" exactly
     # as archiving does, and leaves a running Cloud Link publishing it for the
     # same reason — see ``archive_printer``, including why this cannot be
-    # allowed to fail the request that has already been committed.
-    if "is_active" in update_data and not printer.is_active:
+    # allowed to fail the request that has already been committed. Back from it,
+    # the printer is published again only by a snapshot.
+    if entering_maintenance or leaving_maintenance:
         try:
             await cloud_link_service.request_snapshot()
         except Exception as e:
-            logger.warning("Cloud Link: could not refresh the publish set after parking printer %s: %s", printer_id, e)
+            logger.warning("Cloud Link: could not refresh the publish set after printer %s: %s", printer_id, e)
 
     return printer
 

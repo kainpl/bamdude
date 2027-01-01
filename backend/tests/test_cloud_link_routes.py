@@ -1,4 +1,4 @@
-"""Cloud Link REST surface — the six calls the settings page makes.
+"""Cloud Link REST surface — the seven calls the settings page makes.
 
 The routes are thin on purpose: the store owns persistence, ``pairing`` owns
 the one outward call, the service owns the task. What is genuinely decided
@@ -6,7 +6,7 @@ the one outward call, the service owns the task. What is genuinely decided
 
 * **Who may ask at all.** ``cloud_link:manage`` decides whether this farm is
   reachable from outside the LAN. Every route sits behind it, and the table
-  below is checked against the router itself, so a seventh route cannot be
+  below is checked against the router itself, so an eighth route cannot be
   added without either a permission or a failing test.
 * **The publish set is validated here and nowhere else.** ``set_publish_set``
   stores what it is given; the uplink filters what it publishes. Neither of
@@ -45,7 +45,15 @@ from backend.app.models.cloud_link import DEFAULT_PORTAL_URL, CloudLink, CloudLi
 from backend.app.schemas.cloud_link import CloudLinkStatus
 from backend.app.services.cloud_link import pairing as cloud_link_pairing
 from backend.app.services.cloud_link.service import cloud_link_service
-from backend.app.services.cloud_link.store import get_config, get_secret, save_credentials, set_publish_set
+from backend.app.services.cloud_link.store import (
+    agree_serials,
+    get_config,
+    get_secret,
+    mark_proven,
+    save_credentials,
+    set_publish_set,
+    set_slots,
+)
 from backend.tests.auth_helpers import mint_test_access
 
 BASE = "/api/v1/cloud-link"
@@ -58,6 +66,7 @@ ROUTES = [
     ("get", "/status", None),
     ("post", "/pair", {"pairing_code": "ABCD-EFGH"}),
     ("post", "/unpair", None),
+    ("post", "/agree-serials", None),
     ("put", "/publish-set", {"printer_ids": []}),
     ("put", "/enabled", {"enabled": False}),
     ("get", "/audit", None),
@@ -187,7 +196,7 @@ async def test_every_route_refuses_a_caller_without_the_permission(viewer_client
 
 
 def test_the_table_above_covers_every_route_on_the_router():
-    """A drift guard: a seventh route needs a seventh permission test.
+    """A drift guard: a new route needs its own permission test.
 
     Compared against the router's own routes so that adding one and forgetting
     the test fails here rather than in production, where the symptom is a
@@ -223,6 +232,9 @@ async def test_status_describes_a_farm_that_has_configured_nothing(async_client)
         "last_error",
         "revoked",
         "published_printer_ids",
+        "serials_agreed",
+        "places",
+        "printer_slots",
     }
     assert body["enabled"] is False, "Cloud Link ships off"
     assert body["paired"] is False
@@ -231,11 +243,14 @@ async def test_status_describes_a_farm_that_has_configured_nothing(async_client)
     assert body["portal_url"] == DEFAULT_PORTAL_URL
     assert body["instance_id"] is None
     assert body["published_printer_ids"] == []
+    assert body["serials_agreed"] is False
+    assert body["places"] is None
+    assert body["printer_slots"] == {}
 
 
 async def test_the_response_model_carries_exactly_what_the_two_halves_produce(db_session: AsyncSession):
     """``CloudLinkStatus`` is assembled from two sources — ``service.status()``
-    and three keys the route adds — and pydantic checks only one direction.
+    and the keys the route adds — and pydantic checks only one direction.
 
     A field DROPPED from ``service.status()`` is the silent case: the model
     would still validate as long as it has a default or is optional, and the
@@ -244,7 +259,14 @@ async def test_the_response_model_carries_exactly_what_the_two_halves_produce(db
     place that knows both.
     """
     service_keys = set(await cloud_link_service.status(db_session))
-    route_added = {"portal_url", "instance_id", "published_printer_ids"}
+    route_added = {
+        "portal_url",
+        "instance_id",
+        "published_printer_ids",
+        "serials_agreed",
+        "places",
+        "printer_slots",
+    }
 
     assert service_keys.isdisjoint(route_added), "one key, one owner – a field cannot come from both halves"
     assert set(CloudLinkStatus.model_fields) == service_keys | route_added
@@ -295,6 +317,16 @@ async def test_pairing_stores_the_credential_enables_the_link_and_restarts_it(
     assert [s["pairing_code"] for s in seen] == ["ABCD-EFGH"], "the portal is sent the canonical form"
     assert await get_secret(db_session) == "route-secret-0001"
     assert service_spies["restart"].calls == 1, "a new credential is only useful once the link is rebuilt"
+    # the form says what goes to the portal, and pressing its button is the agreement
+    assert body["serials_agreed"] is True
+
+
+async def test_a_pairing_that_failed_agreed_to_nothing(async_client, service_spies):
+    response = await async_client.post(
+        f"{BASE}/pair", json={"pairing_code": "ABCD-EFGH", "portal_url": _closed_port_url()}
+    )
+    assert response.status_code == 502, response.text
+    assert (await async_client.get(f"{BASE}/status")).json()["serials_agreed"] is False
 
 
 async def test_pairing_survives_an_audit_row_that_cannot_be_written(
@@ -349,6 +381,28 @@ async def test_a_code_the_portal_does_not_know_is_a_404(async_client, portal, se
     response = await async_client.post(f"{BASE}/pair", json={"pairing_code": "ABCD-EFGH", "portal_url": url})
     assert response.status_code == 404, response.text
     assert service_spies["restart"].calls == 0
+
+
+async def test_a_package_with_no_farm_left_is_a_409_of_its_own(async_client, portal, service_spies):
+    """The code is good and stays so: a person has to free a farm, not to look for a mistake in the address."""
+
+    async def no_room(request):
+        return web.json_response({"error": "instance_limit", "limit": 2}, status=403)
+
+    url = await portal(no_room)
+    response = await async_client.post(f"{BASE}/pair", json={"pairing_code": "ABCD-EFGH", "portal_url": url})
+    assert response.status_code == 409, response.text
+    assert "package" in response.json()["detail"]
+    assert service_spies["restart"].calls == 0
+
+
+async def test_any_other_403_is_the_portals_trouble(async_client, portal, service_spies):
+    async def forbidden(request):
+        return web.Response(status=403, text="<html>blocked</html>")
+
+    url = await portal(forbidden)
+    response = await async_client.post(f"{BASE}/pair", json={"pairing_code": "ABCD-EFGH", "portal_url": url})
+    assert response.status_code == 502, response.text
 
 
 async def test_a_portal_that_answers_nothing_is_a_502_that_does_not_blame_the_wire(async_client, service_spies):
@@ -469,6 +523,26 @@ async def test_the_publish_set_refuses_a_printer_in_maintenance_too(async_client
     assert str(parked.id) in response.json()["detail"]
 
 
+async def test_a_published_printer_in_maintenance_stays_on_the_list(
+    async_client, db_session: AsyncSession, printer_factory, service_spies
+):
+    """It keeps its place while it is parked, so saving the other boxes must
+    not take it off. An archived one is refused even if it was published."""
+    live, parked = await printer_factory(name="Live"), await printer_factory(name="Parked")
+    await set_publish_set(db_session, [parked.id])
+    parked.is_active = False
+    await db_session.commit()
+
+    response = await async_client.put(f"{BASE}/publish-set", json={"printer_ids": [live.id, parked.id]})
+    assert response.status_code == 200, response.text
+    assert response.json()["published_printer_ids"] == sorted([live.id, parked.id])
+
+    parked.archived = True
+    await db_session.commit()
+    response = await async_client.put(f"{BASE}/publish-set", json={"printer_ids": [live.id, parked.id]})
+    assert response.status_code == 422, response.text
+
+
 async def test_the_publish_set_refuses_a_printer_that_does_not_exist(async_client, service_spies):
     """A stale settings page saving an id that has since been deleted. The FK
     is decorative on SQLite, so without this the row would be stored and the
@@ -490,6 +564,51 @@ async def test_an_empty_publish_set_is_a_valid_answer(
     assert response.status_code == 200, response.text
     assert response.json()["published_printer_ids"] == []
     assert (await db_session.execute(select(CloudLinkPrinter.printer_id))).scalars().all() == []
+
+
+# ------------------------------------------------------------------ places
+
+
+async def test_agreeing_is_kept_and_the_link_is_rebuilt_with_it(async_client, db_session, service_spies):
+    """The handshake is what tells the portal that this farm sends its serials."""
+    await save_credentials(db_session, "inst_old", "s3cr3t")
+    assert (await async_client.get(f"{BASE}/status")).json()["serials_agreed"] is False
+
+    response = await async_client.post(f"{BASE}/agree-serials")
+    assert response.status_code == 200, response.text
+    assert response.json()["serials_agreed"] is True
+    assert service_spies["restart"].calls == 1
+
+
+async def test_the_page_is_told_who_has_a_place_and_why_not(async_client, db_session, printer_factory):
+    places = {"total": {"taken": 1, "of": 3}, "farm": {"taken": 1, "of": None}, "frees_at": "2027-01-02T10:00:00Z"}
+    one, two, three, four = [await printer_factory(name=f"P{n}", serial_number=f"01S00A{n}") for n in (1, 2, 3, 4)]
+    await set_publish_set(db_session, [one.id, two.id, three.id])
+    await agree_serials(db_session)
+
+    # before the portal has answered there is nothing to say
+    body = (await async_client.get(f"{BASE}/status")).json()
+    assert (body["places"], body["printer_slots"]) == (None, {})
+
+    await mark_proven(db_session, {one.id: "01S00A1", two.id: "01S00A2"})
+    await set_slots(db_session, {str(one.id): "ok", str(two.id): "farm_full"}, places)
+    await set_publish_set(db_session, [one.id, two.id, three.id, four.id])
+    await mark_proven(db_session, {four.id: "01S00A4"})
+
+    answer = await async_client.get(f"{BASE}/status")
+    assert answer.json()["places"] == places
+    assert answer.json()["printer_slots"] == {
+        str(one.id): "ok",
+        str(two.id): "farm_full",
+        str(three.id): "unproven",
+        str(four.id): "waiting",
+    }
+    assert "01S00A" not in answer.text
+
+    # a number changed since is not the one that has a place
+    one.serial_number = "01S00A9"
+    await db_session.commit()
+    assert (await async_client.get(f"{BASE}/status")).json()["printer_slots"][str(one.id)] == "unproven"
 
 
 # ---------------------------------------------------------------- unpairing

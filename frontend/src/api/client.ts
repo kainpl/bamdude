@@ -6803,6 +6803,25 @@ export interface CloudLinkStatus {
   revoked: boolean;
   /** The allowlist **as saved**, which is what the checkboxes reflect. */
   published_printer_ids: number[];
+  /** A person agreed that the portal is told the serials of the opened printers. */
+  serials_agreed: boolean;
+  /** Places taken in the package, as the portal last said; `null` – it does not count them. */
+  places: CloudLinkPlaces | null;
+  /** With `places`: the word beside each opened printer, by its id. */
+  printer_slots: Record<string, string>;
+}
+
+/** `of: null` – no limit. */
+export interface CloudLinkPlaceCount {
+  taken: number;
+  of: number | null;
+}
+
+export interface CloudLinkPlaces {
+  total: CloudLinkPlaceCount;
+  farm: CloudLinkPlaceCount;
+  /** When the first place of a printer taken off comes free. */
+  frees_at: string | null;
 }
 
 export interface CloudLinkAuditEntry {
@@ -16259,6 +16278,9 @@ export const api = {
     }),
   unpairCloudLink: () =>
     request<CloudLinkStatus>('/cloud-link/unpair', { method: 'POST' }),
+  /** For a farm paired before the portal counted places; pairing asks by itself. */
+  agreeCloudLinkSerials: () =>
+    request<CloudLinkStatus>('/cloud-link/agree-serials', { method: 'POST' }),
   /** Replaces the allowlist wholesale — an empty array means "publish nothing". */
   setCloudLinkPublishSet: (printer_ids: number[]) =>
     request<CloudLinkStatus>('/cloud-link/publish-set', {

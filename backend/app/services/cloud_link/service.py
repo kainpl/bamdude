@@ -48,7 +48,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.services.cloud_link.client import CloudLinkClient
-from backend.app.services.cloud_link.store import get_config, get_publish_set, prune_audit
+from backend.app.services.cloud_link.store import get_config, get_visible_set, prune_audit
 from backend.app.services.cloud_link.uplink import Uplink
 
 logger = logging.getLogger(__name__)
@@ -172,7 +172,7 @@ class CloudLinkService:
                 enabled = bool(config.enabled)
                 paired = bool(config.instance_id)
                 revoked = bool(config.revoked)
-                published = await get_publish_set(session) if enabled and paired and not revoked else set()
+                published = await get_visible_set(session) if enabled and paired and not revoked else set()
 
             if not enabled:
                 logger.debug("Cloud Link: disabled — not connecting")
@@ -185,7 +185,7 @@ class CloudLinkService:
                 return
 
             uplink = Uplink()
-            # The raw allowlist, as the initial filter. ``build_snapshot_chunks``
+            # The allowlist, as far as it has places, as the initial filter. ``build_snapshot_chunks``
             # replaces it with the availability-filtered set at the first
             # successful hello — that is the set ``flush`` must end up with,
             # and only a session can tell which of these printers are active.
@@ -329,8 +329,8 @@ class CloudLinkService:
         if uplink is None:
             return
         async with self._sessions()() as session:
-            saved = await get_publish_set(session)
-        uplink.set_publish_set(uplink.published & saved)
+            visible = await get_visible_set(session)
+        uplink.set_publish_set(uplink.published & visible)
         if self._client is not None:
             self._client.request_snapshot()
 

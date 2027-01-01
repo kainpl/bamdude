@@ -216,12 +216,13 @@ async def test_the_migrated_tables_carry_exactly_the_columns_the_models_declare(
     working only for whoever installed on the right day, and a hardcoded list
     would have to be remembered too.
     """
-    from backend.app.migrations import m155_cloud_link as m
+    from backend.app.migrations import m155_cloud_link as m, m342_cloud_link_places as places
     from backend.app.migrations.helpers import get_table_columns
 
     engine = await _legacy_db(tmp_path / "m155_ddl.db")
     async with engine.begin() as conn:
         await m.upgrade(conn)
+        await places.upgrade(conn)
         for model in (CloudLink, CloudLinkPrinter, CloudLinkAudit):
             declared = {c.name for c in model.__table__.columns}
             migrated = set(await get_table_columns(conn, model.__tablename__))

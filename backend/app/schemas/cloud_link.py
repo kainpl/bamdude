@@ -17,6 +17,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.services.cloud_link.schemas import Places
+
 
 class CloudLinkStatus(BaseModel):
     """Everything the settings page shows about the link.
@@ -39,6 +41,16 @@ class CloudLinkStatus(BaseModel):
     #: The allowlist **as saved**, not as published — an archived printer keeps
     #: its row, and this list drives the checkboxes the user ticked.
     published_printer_ids: list[int] = []
+    #: A person agreed that the portal is told the serials of the printers they
+    #: open. Asked once, when pairing; a farm paired before that is asked on the
+    #: page, and sends none until then.
+    serials_agreed: bool = False
+    #: How many places of the package are taken, as the portal last said.
+    #: ``None`` – it has not, and everything opened is shown.
+    places: Places | None = None
+    #: With ``places``: the word beside each opened printer, see
+    #: ``claims.slot_words``.
+    printer_slots: dict[int, str] = {}
 
 
 class CloudLinkPairRequest(BaseModel):

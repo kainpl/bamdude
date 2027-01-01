@@ -4,7 +4,9 @@ The uplink is a **projection**, not a pipe. It taps the broadcast the browsers
 already receive, keeps the dozen fields the envelope contract names, and drops
 the rest on the floor. That direction of travel is the whole design: a farm
 decides what leaves it, message by message, rather than forwarding what it
-happens to have.
+happens to have. A printer's serial is in none of it: the one frame that
+carries one is ``printer_claims`` (:mod:`.claims`), and only once a person has
+agreed to it.
 
 Four rules hold the module together.
 
@@ -101,7 +103,7 @@ from backend.app.services.cloud_link.schemas import (
     frame_timestamp,
     new_frame_id,
 )
-from backend.app.services.cloud_link.store import get_publish_set
+from backend.app.services.cloud_link.store import get_visible_set
 
 logger = logging.getLogger(__name__)
 
@@ -703,6 +705,11 @@ class Uplink:
             self._manager = printer_manager
         return self._manager
 
+    @property
+    def manager(self) -> Any:
+        """The printers' connections, for the list of what has answered under its serial."""
+        return self._printer_manager()
+
     # ----------------------------------------------------------- the snapshot
 
     async def build_snapshot_chunks(self, session: AsyncSession) -> list[SnapshotChunk]:
@@ -734,7 +741,7 @@ class Uplink:
         ``reset_transient`` before this — and whatever the running count is for
         a portal-requested resync mid-connection.
         """
-        published = await get_publish_set(session)
+        published = await get_visible_set(session)
 
         printers: list[UplinkPrinter] = []
         available: set[int] = set()

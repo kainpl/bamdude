@@ -364,6 +364,29 @@ class TestPrintersAPI:
 
     @pytest.mark.asyncio
     @pytest.mark.integration
+    async def test_a_printer_back_from_maintenance_makes_cloud_link_re_ask(
+        self, async_client: AsyncClient, printer_factory, db_session, monkeypatch
+    ):
+        """It is published again only by a snapshot, and nothing else would ask for one."""
+        from backend.app.services.cloud_link.service import cloud_link_service
+
+        calls = []
+
+        async def spy():
+            calls.append(1)
+
+        monkeypatch.setattr(cloud_link_service, "request_snapshot", spy)
+
+        p = await printer_factory(name="Parked", serial_number="ARCHCL6", is_active=False)
+        with patch("backend.app.api.routes.printers.printer_manager") as pm:
+            pm.connect_printer = AsyncMock(return_value=True)
+            resp = await async_client.patch(f"/api/v1/printers/{p.id}", json={"is_active": True})
+
+        assert resp.status_code == 200
+        assert calls == [1]
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
     async def test_an_edit_that_does_not_change_availability_asks_for_nothing(
         self, async_client: AsyncClient, printer_factory, db_session, monkeypatch
     ):
