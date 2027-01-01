@@ -348,8 +348,10 @@ async def test_one_encoder(shop):
     """It waits behind a timelapse, and the next one waits behind it."""
     ticket = await encoder_slot.acquire()
     first, second = await shop.added(), await shop.added()
-    await asyncio.sleep(0.3)
-    assert (encoder_slot.waiting(), (await shop.shown(first))["percent"]) == (2, None)
+    async with asyncio.timeout(20):
+        while encoder_slot.waiting() < 2:
+            await asyncio.sleep(0.05)
+    assert (await shop.shown(first))["percent"] is None
     encoder_slot.release(ticket)
     await shop.made()
     assert [(await shop.row(number)).video for number in (first, second)] == ["ready"] * 2

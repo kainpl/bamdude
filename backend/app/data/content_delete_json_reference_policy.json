@@ -548,5 +548,10 @@
     "table": "drukarmy_takes",
     "column": "quality",
     "policy": "What was last read of the take's test print: DrukArmy's own numbers and words, never local ids."
+  },
+  "cloud_link.places": {
+    "table": "cloud_link",
+    "column": "places",
+    "policy": "How many places the portal's package has and how many are taken: counts and a date, never ids."
   }
 }

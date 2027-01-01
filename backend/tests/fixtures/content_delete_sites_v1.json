@@ -3309,6 +3309,13 @@
     },
     {
       "site": [
+        "api/routes/drukarmy.py::get_sample_window",
+        "backend.app.services.drukarmy_sync.sample_window"
+      ],
+      "owner_policy": "DrukArmy quality check (m343): the window of a test print reads its take and keeps what the curator says; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "api/routes/drukarmy.py::prolong_take",
         "backend.app.services.drukarmy_sync.prolong"
       ],
@@ -3964,6 +3971,13 @@
         "backend.app.services.drukarmy_sync._pressed"
       ],
       "owner_policy": "DrukArmy shipping (m336): bringing a take back sends the order's own quantity; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::sample_window",
+        "backend.app.services.drukarmy_sync.settle"
+      ],
+      "owner_policy": "DrukArmy quality check (m343): the window of a test print reads its take and keeps what the curator says; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
     },
     {
       "site": [
