@@ -32,10 +32,11 @@ from backend.app.utils.printer_configs import load_printer_config
 
 
 async def of_order(
-    db: AsyncSession, row: DrukArmyTake, reader: User, *, connected: bool, goes: bool
+    db: AsyncSession, row: DrukArmyTake, reader: User, *, connected: bool, goes: bool, sends: bool
 ) -> DrukArmyCheck | None:
     """The check of an order's take; None – nobody checks it, and nothing of it went from here. ``connected`` –
-    PrintArmy can be asked for who took it; ``goes`` – and a test print on its way is being looked after."""
+    PrintArmy can be asked for who took it; ``goes`` – and a test print on its way is being looked after;
+    ``sends`` – something of it is being sent this very moment."""
     rows = [one for one in await drukarmy_samples.of_take(db, row.da_id) if one.project_id == row.project_id]
     if not rows and row.da_state not in OPEN:
         return None
@@ -52,6 +53,9 @@ async def of_order(
         _sample(one, files[one.id], people.get(one.created_by_id), may=may, connected=connected, goes=goes)
         for one in rows
     ]
+    if last is not None and _moves(shown[-1], goes=goes):
+        there = await drukarmy_samples.lying_there(db, last, check)
+        shown[-1] = shown[-1].model_copy(update=_going(last, files[last.id], there, sends=sends))
     status = await db.scalar(select(Project.status).where(Project.id == row.project_id))
     action = {"needed": "send", "rejected": "send", "curator": "more"}.get(state)
     returned = check if state == "rejected" else None
@@ -134,9 +138,6 @@ def _sample(
     goes: bool,
 ) -> DrukArmySampleOut:
     waits = row.state == "waiting" and any(file.video and file.video.state == "processing" for file in files)
-    going: dict[str, Any] = {"going": None, "number": None, "of": None}
-    if row.state == "waiting" and row.reason is None and goes and not waits:
-        going |= _going(row, files)
     actions: list[str] = []
     if row.state not in FINISHED_SAMPLES:
         # What goes by itself needs no button: one that waits for a better time does, or for a person's word.
@@ -152,7 +153,9 @@ def _sample(
         minutes=row.minutes,
         comment=row.comment,
         files=files,
-        **going,
+        going=None,
+        number=None,
+        of=None,
         waits_for_video=waits,
         reason=translate_sentence(row.reason, refusal_language()) if row.reason else None,
         verdict=row.verdict,
@@ -163,22 +166,30 @@ def _sample(
     )
 
 
-def _going(row: DrukArmySample, files: Sequence[DrukArmyPhotoOut]) -> dict[str, Any]:
+def _moves(sample: DrukArmySampleOut, *, goes: bool) -> bool:
+    return sample.state == "waiting" and sample.reason is None and goes and not sample.waits_for_video
+
+
+def _going(
+    row: DrukArmySample, files: Sequence[DrukArmyPhotoOut], there: Collection[int], *, sends: bool
+) -> dict[str, Any]:
     """What of it is sent now, in the order of ``drukarmy_sampling.next_step``."""
+    if row.sent_at is not None and not sends:
+        return {"going": "answer"}  # a file nobody answered about: it is looked for before anything else goes
     if not row.fields_there:
         return {"going": "fields"}
-    if any(file.video is not None and not file.arrived for file in files):
+    left = [file for file in files if not file.arrived and file.id not in there]
+    if any(file.video is not None for file in left):
         return {"going": "video"}
-    photos = [file for file in files if file.video is None]
-    there = sum(file.arrived for file in photos)
-    return {"going": "photo", "number": there + 1, "of": len(photos)} if there < len(photos) else {}
+    photos = sum(file.video is None for file in files)
+    return {"going": "photo", "number": photos - len(left) + 1, "of": photos} if left else {}
 
 
 async def window(
     db: AsyncSession,
     row: DrukArmyTake,
     *,
-    not_read: Literal["held", "no_answer"] | None,
+    not_read: Literal["held", "no_answer", "disconnected"] | None,
     printers: Collection[int] | None,
 ) -> DrukArmySampleWindow:
     """What the window opens with. ``printers`` – the ones its person may know of; None – every one."""

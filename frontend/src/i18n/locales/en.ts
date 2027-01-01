@@ -5333,6 +5333,7 @@ export default {
       fields: 'Sending: the time and the comment',
       video: 'Sending: the video',
       photo: 'Sending: photo {{number}} of {{of}}',
+      answer: 'Checking whether the last file arrived',
       rest: 'Everything is sent, checking that it got there',
     },
     waitsForVideo: 'The test print goes as soon as its video is ready.',
@@ -5367,6 +5368,7 @@ export default {
     notRead: {
       no_answer: 'PrintArmy did not answer, so what is written on its site was not read and will be replaced. The test print goes as soon as it answers.',
       held: 'The sync with PrintArmy is paused after a restore, so what is written on its site was not read and will be replaced.',
+      disconnected: 'The PrintArmy connection of whoever took the request has ended, so what is written on its site was not read and will be replaced. The test print goes once they connect again.',
     },
     inNameOf: 'It goes in the name of {{name}}.',
     submit: 'Send',

@@ -31,7 +31,7 @@ class DrukArmySampleWindow(BaseModel):
     """What the window of a test print opens with."""
 
     #: Why what is written on the site was not read just now: it will be replaced.
-    not_read: Literal["held", "no_answer"] | None
+    not_read: Literal["held", "no_answer", "disconnected"] | None
     comment: str
     minutes: int | None
     passed: bool

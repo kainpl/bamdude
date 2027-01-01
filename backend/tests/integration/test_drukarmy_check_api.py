@@ -13,7 +13,7 @@ from sqlalchemy import select
 from backend.app.core.auth import generate_api_key
 from backend.app.models.api_key import APIKey
 from backend.app.models.archive import PrintArchive
-from backend.app.models.drukarmy import DrukArmyTake
+from backend.app.models.drukarmy import DrukArmyPhoto, DrukArmyTake
 from backend.app.models.group import Group
 from backend.app.models.printer import Printer
 from backend.app.models.user import User
@@ -22,7 +22,7 @@ from backend.tests.integration.test_drukarmy_calls import TAKES, takes  # noqa: 
 from backend.tests.integration.test_drukarmy_connection import clock  # noqa: F401
 from backend.tests.integration.test_drukarmy_news import headlines, template  # noqa: F401
 from backend.tests.integration.test_drukarmy_numbers import one_clock  # noqa: F401
-from backend.tests.integration.test_drukarmy_reports import ships  # noqa: F401
+from backend.tests.integration.test_drukarmy_reports import LOST, ships  # noqa: F401
 from backend.tests.integration.test_drukarmy_samples import COMMENT, SENT, Samples, s  # noqa: F401
 from backend.tests.integration.test_drukarmy_sync import ROUND
 from backend.tests.integration.test_drukarmy_takes import API, farm, refused, ukrainian  # noqa: F401
@@ -158,8 +158,8 @@ async def test_the_states_of_a_check(s):  # noqa: F811
     assert [one["id"] for one in shown["earlier"]] == [first]
 
 
-async def test_what_is_going_now(s):  # noqa: F811
-    """Seen in the middle of it: the time and the comment, the video, each of the photos."""
+def sees_it_go(s: Samples) -> list[tuple]:  # noqa: F811
+    """What the page says of it at every step."""
     seen = []
 
     async def looks():
@@ -168,14 +168,41 @@ async def test_what_is_going_now(s):  # noqa: F811
 
     s.there.before[f"PUT {TAKES}/{s.number}"] = looks
     s.there.before[SENT] = looks
+    return seen
+
+
+MAY = ["change", "drop"]
+
+
+async def test_what_is_going_now(s):  # noqa: F811
+    """Seen in the middle of it: the time and the comment, the video, each of the photos."""
+    seen = sees_it_go(s)
     await sends(s, [*await s.photos(2), await s.video()])
-    acts = ["change", "drop"]
     assert seen == [
-        ("fields", None, None, acts),
-        ("video", None, None, acts),
-        ("photo", 1, 2, acts),
-        ("photo", 2, 2, acts),
+        ("fields", None, None, MAY),
+        ("video", None, None, MAY),
+        ("photo", 1, 2, MAY),
+        ("photo", 2, 2, MAY),
     ]
+
+
+async def test_what_lay_there_is_not_going(s):  # noqa: F811
+    """A video of a test print that was given up got there all the same: it does not go again."""
+    photos, video = await s.photos(2), await s.video()
+    s.there.hand_in(s.number, (await s.db.get(DrukArmyPhoto, video)).stored_name)
+    await s.db.commit()
+    await s.passes(ROUND)
+    seen = sees_it_go(s)
+    await sends(s, [*photos, video])
+    assert seen == [("fields", None, None, MAY), ("photo", 1, 2, MAY), ("photo", 2, 2, MAY)]
+
+
+async def test_a_file_nobody_answered_about(s):  # noqa: F811
+    """For some minutes nothing goes, and the page says what it waits for."""
+    s.there.file_answers = [(LOST, False)]
+    await sends(s, await s.photos(2))
+    sample = (await check(s))["sample"]
+    assert (sample["going"], sample["number"], sample["reason"], sample["actions"]) == ("answer", None, None, MAY)
 
 
 async def test_read_while_the_last_file_gets_there(s, monkeypatch):  # noqa: F811
@@ -448,8 +475,15 @@ async def test_the_window_after_a_restore(s):  # noqa: F811
 
 
 async def test_the_window_without_a_connection(s):  # noqa: F811
+    """Whoever took it has to connect again: PrintArmy was not asked, and the sample waits for them."""
     await s.farm.client.post(f"{API}/disconnect")
-    assert (await window(s))["not_read"] == "no_answer"
+    assert (await window(s))["not_read"] == "disconnected"
+
+
+async def test_the_window_when_the_connection_ends(s):  # noqa: F811
+    """PrintArmy says so itself, while the window is being opened."""
+    s.there.close_connection()
+    assert (await window(s))["not_read"] == "disconnected"
 
 
 async def test_the_window_while_a_video_goes(s):  # noqa: F811

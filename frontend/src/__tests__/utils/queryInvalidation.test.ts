@@ -171,6 +171,8 @@ describe('invalidateOrderViews', () => {
       'project-queue',
       // What the take of an order's request asks of its lines moves with them.
       'drukarmyOrder',
+      // spec drukarmy-quality, §4: queueing the plates of one kit takes its button away.
+      'drukarmySampleKit',
       // spec 2026-09-06: the ETA is read off the plan, so it moves with it.
       'order-forecast',
       'orders-forecast',

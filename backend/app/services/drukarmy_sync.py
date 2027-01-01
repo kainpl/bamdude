@@ -78,8 +78,9 @@ from backend.app.services import (
 )
 from backend.app.services.drukarmy_connection import _refusal, code_of, words_of
 from backend.app.services.drukarmy_quantity import Move, Sides, decide, ends, printed
-from backend.app.services.drukarmy_reading import TakeFacts
+from backend.app.services.drukarmy_reading import TakeFacts, verdict
 from backend.app.services.drukarmy_restore import HELD, MARKER
+from backend.app.services.drukarmy_sampling import fresh_words
 from backend.app.services.entity_codes import code_for
 from backend.app.services.order_fulfilment import lock_order
 from backend.app.services.order_line_edit import LineChanged, edit_line
@@ -372,8 +373,9 @@ async def _block(
     order = await drukarmy_takes.block(db, row, reader, sees, take=take, sync_held=paused)
     product_id = await product_of(db, row)
     parcels = await drukarmy_parcels.of_order(db, row, reader, product_id=product_id, connected=take.connected)
-    goes = take.connected and (not paused or sync_runtime.sends_sample(row.da_id))
-    check = await drukarmy_check.of_order(db, row, reader, connected=take.connected, goes=goes)
+    sends = sync_runtime.sends_sample(row.da_id)
+    goes = take.connected and (not paused or sends)
+    check = await drukarmy_check.of_order(db, row, reader, connected=take.connected, goes=goes, sends=sends)
     return order.model_copy(update={**parcels, "check": check})
 
 
@@ -748,6 +750,10 @@ async def press_sample(db: AsyncSession, project_id: int, data: DrukArmySampleIn
     return made
 
 
+#: Why the window could not read the take, when it is not that PrintArmy did not answer.
+_NOT_READ = {"drukarmy_busy": None, "drukarmy_ended": "disconnected", "drukarmy_not_connected": "disconnected"}
+
+
 async def sample_window(db: AsyncSession, project_id: int, *, printers: Collection[int] | None) -> DrukArmySampleWindow:
     """What the window of a test print opens with. The take is read first, with the connection of who took it whoever
     opens it: what is written there is replaced by what the window says. Raises when nobody waits for one."""
@@ -756,13 +762,13 @@ async def sample_window(db: AsyncSession, project_id: int, *, printers: Collecti
     if await held(db):
         not_read = "held"
     elif await taker(db, row) is None:
-        not_read = "no_answer"
+        not_read = "disconnected"
     elif not sync_runtime.sends_sample(take_id):  # it goes for minutes, and is read there
         try:
             await settle(db, take_id, by_person=True)
         except HTTPException as e:
             await _ended(take_id, e)
-            not_read = None if code_of(e) == "drukarmy_busy" else "no_answer"
+            not_read = _NOT_READ.get(code_of(e), "no_answer")
     row = await drukarmy_takes.made_of(db, project_id)
     await drukarmy_samples.is_wanted(db, row)
     return await drukarmy_check.window(db, row, not_read=not_read, printers=printers)
@@ -799,7 +805,8 @@ def _became(reading: drukarmy_takes.Reading) -> list[News]:
         case "accepted" if before in ("application", "rejected"):
             return [("accepted", {})]
         case "rejected":
-            return [("rejected", {"verdict": facts.verdict})]
+            words = fresh_words(facts.check.words, reading.words_before)
+            return [("rejected", {"verdict": verdict(facts.check, words)})]
         case "cancelled":
             return [("cancelled", {"shipped": facts.shipped})]
         case "fulfilled" if facts.shipped < facts.reserved:

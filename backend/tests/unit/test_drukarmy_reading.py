@@ -32,6 +32,7 @@ from backend.app.services.drukarmy_reading import (
     spec_files,
     take_facts,
     variant_name,
+    verdict,
 )
 
 STORAGE = "https://ams3.digitaloceanspaces.com/drar-storage"
@@ -280,7 +281,7 @@ def test_photos_and_the_state_of_the_request():
 )
 def test_why_a_curator_refused(reasons, comment, uk, en):
     facts = take_facts({**take(), "reject_reasons": reasons, "curator_comment": comment})
-    assert facts.verdict == DrukArmyText(uk=uk, en=en)
+    assert verdict(facts.check, facts.check.words) == DrukArmyText(uk=uk, en=en)
 
 
 def test_what_a_take_says_of_its_check():
@@ -375,7 +376,7 @@ def test_a_take_without_a_check():
 def test_service_phrases_are_nobodys_words(said, words):
     """PrintArmy writes them itself when the curator writes nothing."""
     facts = take_facts({**take(), "curator_comment": said})
-    assert (facts.check.words, facts.verdict) == (words, DrukArmyText(uk=words, en=words))
+    assert facts.check.words == words
 
 
 def test_a_file():

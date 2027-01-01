@@ -156,7 +156,9 @@ async def lock_soon(take_id: int) -> AsyncIterator[None]:
         await asyncio.wait_for(mine.acquire(), _PATIENCE)
     except TimeoutError:
         raise _refusal(
-            409, "drukarmy_busy", "BamDude is sending PrintArmy a parcel of this take. Try again in a minute."
+            409,
+            "drukarmy_busy",
+            "BamDude is sending PrintArmy a parcel or a test print of this take. Try again in a minute.",
         ) from None
     try:
         yield
@@ -479,6 +481,7 @@ class Defects:
 class Reading:
     before: str | None  # the state known until now; None – never read
     facts: TakeFacts
+    words_before: str | None = None  # the curator's, from before the test print that is there now
 
 
 async def look(db: AsyncSession, user: User, take_id: int, listed: tuple[TakeFacts, datetime] | None = None) -> Reading:
@@ -556,7 +559,7 @@ async def keep(db: AsyncSession, take_id: int, facts: TakeFacts, asked_at: datet
     values = {**_standing(facts, asked_at, row.quality), **_agreement(row, facts, found, now)}
     await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == take_id).values(**values))
     await db.commit()
-    return Reading(before, facts)
+    return Reading(before, facts, values["quality"]["words_before"])
 
 
 async def note(db: AsyncSession, take_id: int, **values: Any) -> None:

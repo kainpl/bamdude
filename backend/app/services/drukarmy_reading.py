@@ -125,7 +125,6 @@ class TakeFacts:
     updated_at: datetime | None
     days: int  # without a change, until DrukArmy warns that it will take it back
     photos: bool  # of a test print, for the curator
-    verdict: DrukArmyText  # why the curator refused them, without markup
     check: Check | None  # None – these are the stored numbers, as with ``parcels``
     request_state: str | None
     reports: Mapping[int, Report]
@@ -189,7 +188,6 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
         updated_at=_second(raw.get("updated_at")),
         days=_days(_dict(raw.get("print_details")).get("print_weight")),
         photos=bool(check.files),
-        verdict=_verdict(check),
         check=check,
         request_state=_str(request.get("state")),
         reports={
@@ -346,10 +344,12 @@ def _article(value: object) -> str | None:
     return link if drukarmy.is_page_link(link) else None
 
 
-def _verdict(check: Check) -> DrukArmyText:
+def verdict(check: Check, words: str | None) -> DrukArmyText:
+    """Why the curator returned it, in one line: the reasons they chose, and what they wrote of it (``words``)."""
+
     def said(lang: str) -> str | None:
         listed = "; ".join(word for reason in check.reasons if (word := in_language(reason.text, lang)))
-        return f"{listed.rstrip('.')}. {check.words}" if listed and check.words else listed or check.words
+        return f"{listed.rstrip('.')}. {words}" if listed and words else listed or words
 
     return DrukArmyText(uk=said("uk"), en=said("en"))
 

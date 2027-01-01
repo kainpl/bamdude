@@ -69,7 +69,9 @@ def _clip(path: Path, *more: str, size: str = "320x240", seconds: float = 1.0, r
 def clips(tmp_path_factory) -> dict[str, Path]:
     root = tmp_path_factory.mktemp("clips")
     flat = root / "flat.mov"
-    codec = ("libx265", "-tag:v", "hvc1") if _has_encoder("libx265") else ("libx264",)
+    # Without threads of its own: libx265's pools have hung on a busy computer.
+    threads = ("-x265-params", "pools=none:frame-threads=1")
+    codec = ("libx265", *threads, "-tag:v", "hvc1") if _has_encoder("libx265") else ("libx264",)
     more = ("-c:v", *codec, "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac")
     _clip(flat, *more, size="1920x1080", seconds=1.5, rate=60, sound=True)
     phone = root / "phone.mov"

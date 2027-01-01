@@ -73,6 +73,12 @@ def test_a_returned_take_gets_its_new_sample():
     assert step(pressed._replace(fields_there=False), check=old, state="rejected") == Step("fields")
 
 
+def test_a_file_that_lay_there_already_is_not_an_answer():
+    """One of a sample that was given up got there all the same: it is not sent twice, and the rest goes."""
+    pressed = WRITTEN._replace(rejected_then=True, known=frozenset({11}))
+    assert step(pressed, check=there("one.jpg"), state="rejected") == Step("file", file=2)
+
+
 def test_a_site_photo_since_the_press_ends_it():
     """Somebody handed the same kit in on the site, and it was returned as well."""
     pressed = WRITTEN._replace(rejected_then=True, known=frozenset({11}))

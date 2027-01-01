@@ -195,7 +195,8 @@ describe('OrderPrints', () => {
   });
 
   it('says the plate, the printer and when, on the card', async () => {
-    const when = '2026-09-28T09:42:00Z';
+    // This year's: of another one the card writes the year too.
+    const when = `${new Date().getFullYear()}-09-28T09:42:00Z`;
     vi.spyOn(api, 'getProjectArchives').mockResolvedValue([
       { id: 1, filename: 'a.3mf', status: 'completed', project_line_id: 10, plate_index: 2, printer_id: 3, completed_at: when, quantity: 6, defective_count: 1 },
       { id: 2, filename: 'b.3mf', status: 'printing', project_line_id: null, plate_index: 0, printer_id: 99, started_at: when },

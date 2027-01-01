@@ -13,10 +13,11 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from backend.app.models.drukarmy import DrukArmyPhoto, DrukArmySample, DrukArmyTake
 from backend.app.models.group import Group
+from backend.app.models.project import Project
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_sample import DrukArmySampleIn
@@ -115,6 +116,10 @@ class Samples(Ships):
         self.db.add(Settings(key=drukarmy_restore.HELD, value="true"))
         await self.db.commit()
 
+    async def released(self) -> None:
+        await self.db.execute(delete(Settings).where(Settings.key == drukarmy_restore.HELD))
+        await self.db.commit()
+
     # --- what is there ---
     def names(self) -> list[str]:
         return self.there.names(self.number)
@@ -139,7 +144,7 @@ class Samples(Ships):
 
 
 @pytest.fixture
-async def s(ships) -> Samples:  # noqa: F811
+async def s(ships, monkeypatch) -> Samples:  # noqa: F811
     """The same farm with a take that waits for its curator."""
     s = Samples(ships.farm, ships.user)
     s.runtime, s.answered = ships.runtime, ships.answered
@@ -149,7 +154,14 @@ async def s(ships) -> Samples:  # noqa: F811
         await restarts()
         s.runtime = ships.runtime
 
-    s.restarts = restarted
+    s.restarts, newest = restarted, drukarmy_takes.newest
+
+    async def listed(*asked):
+        """A sample goes beside the list of a round: what is read after that was asked for is later than it."""
+        s.there.clock.forward(0.001)
+        return await newest(*asked)
+
+    monkeypatch.setattr(drukarmy_takes, "newest", listed)
     await s.of(state="application")
     drukarmy_photos.photos_root().mkdir(parents=True, exist_ok=True)
     return s
@@ -257,6 +269,24 @@ async def test_offline(s):
     assert (await s.last()).reason is None
 
 
+async def test_a_list_that_was_asked_before_it_went(s, monkeypatch):
+    """The round's list of takes is looked at once the sample is there: it says nothing of it, and takes nothing
+    away from what was read since."""
+    with s.offline():
+        await s.shows(2)
+    newest = drukarmy_takes.newest
+
+    async def slow(*asked):
+        found = await newest(*asked)
+        await s.runs()
+        return found
+
+    monkeypatch.setattr(drukarmy_takes, "newest", slow)
+    await s.passes(6)
+    assert await s.verdicts() == [("there", None)]
+    assert len((await s.row()).quality["files"]) == 2
+
+
 # --- the curator answers meanwhile ------------------------------------------------------------------
 
 
@@ -299,6 +329,8 @@ async def test_a_new_sample_for_a_returned_take(s):
     await s.passes(ROUND)
     old, new = await s.samples()
     assert (old.words, new.verdict, new.words) == ("Підсушіть пластик", "rejected", None)
+    first, second = await words(s)
+    assert ("Підсушіть пластик" in first, "Підсушіть" in second, "Слабкі шари" in second) == (True, False, True)
 
 
 async def test_returned_before_it_was_pressed_and_never_read(s):
@@ -447,6 +479,54 @@ async def test_one_that_ended_lets_its_files_go(s):
     assert (await s.samples(), await s.whose()) == ([], [(None, False)] * 2)
 
 
+@pytest.mark.parametrize("status", ["cancelled", "completed"])
+async def test_an_order_closed_and_opened_again(s, status):
+    """Between two passes, or after a restore, when there is none: what was pressed before does not go any more."""
+    with s.offline():
+        await s.shows(2)
+    await s.held()
+    order = f"/api/v1/projects/{s.project}"
+    if status == "completed":
+        await s.issues(20, report=False, complete=True)
+    else:
+        assert (await s.farm.client.patch(order, json={"status": status})).status_code == 200
+    assert await s.verdicts() == [("ended", None)]
+    assert (await s.farm.client.patch(order, json={"status": "active"})).status_code == 200
+    await s.released()
+    await s.passes(ROUND)
+    assert (s.tries(), await s.verdicts()) == (0, [("ended", None)])
+
+
+@pytest.mark.parametrize("step", [f"PUT {TAKES}", SENT])
+async def test_an_order_closed_while_it_goes(s, step):
+    """What was going then fails, and that does not bring it back."""
+    order = f"/api/v1/projects/{s.project}"
+    step = step if step == SENT else f"{step}/{s.number}"
+
+    async def closes():
+        del s.there.before[step]
+        assert (await s.farm.client.patch(order, json={"status": "cancelled"})).status_code == 200
+        raise httpx.ConnectError("offline")
+
+    s.there.before[step] = closes
+    await s.shows(2)
+    assert await s.verdicts() == [("ended", None)]
+    assert (await s.farm.client.patch(order, json={"status": "active"})).status_code == 200
+    await s.passes(ROUND)
+    assert (s.names(), await s.verdicts()) == ([], [("ended", None)])
+
+
+async def test_only_the_closed_orders_sample_ends(s):
+    """Another order's goes on."""
+    with s.offline():
+        await s.shows(2)
+    other = Project(name="інше", status="active")
+    s.db.add(other)
+    await s.db.commit()
+    resp = await s.farm.client.patch(f"/api/v1/projects/{other.id}", json={"status": "cancelled"})
+    assert (resp.status_code, await s.verdicts()) == (200, [("waiting", None)])
+
+
 async def test_dropped_in_the_middle_of_a_file(s):
     inside = asyncio.Event()
 
@@ -463,6 +543,91 @@ async def test_dropped_in_the_middle_of_a_file(s):
     await s.runs()
     await s.passes(ROUND)
     assert (await s.samples(), await s.whose(), s.names()) == ([], [(None, False)] * 3, [])
+
+
+async def cut_off_once_there(s) -> list[int]:
+    """Two photos, given up when PrintArmy has the whole of the first and only its answer is missing."""
+    inside, photos = asyncio.Event(), await s.photos(2)
+
+    async def kept_and_silent():
+        del s.there.before[SENT]
+        s.there.hand_in(s.number, (await s.db.get(DrukArmyPhoto, photos[0])).stored_name)
+        await s.db.commit()
+        inside.set()
+        await asyncio.sleep(60)
+
+    s.there.before[SENT] = kept_and_silent
+    await s.presses_sample(photos)
+    await drukarmy_sync.hurry_sample(s.db, s.sample)
+    await asyncio.wait_for(inside.wait(), 10)
+    await asyncio.wait_for(drukarmy_samples.drop(s.db, s.sample), 2)
+    await s.runs()
+    await s.passes(ROUND)
+    assert (await s.samples(), await s.whose(), len(s.names())) == ([], [(None, False)] * 2, 1)
+    return photos
+
+
+async def test_what_lay_there_before_is_no_part_of_the_answer(s):
+    """A file of a sample that was given up got there all the same, and the curator returned it. A new sample that
+    has it too goes, and the old refusal is not its answer."""
+    photos = await cut_off_once_there(s)
+    s.answers("rejected", words="Підсушіть пластик")
+    await s.passes(ROUND)
+    tries = s.tries()
+    await s.shows([*photos, *await s.photos(1)])
+    await s.passes(ROUND)
+    assert (s.tries() - tries, len(s.names()), await s.verdicts()) == (2, 3, [("there", None)])
+    assert (s.there.one(s.number)["state"], {there for _, there in await s.whose()}) == ("application", {True})
+    s.answers("accepted")
+    await s.passes(ROUND)
+    assert await s.verdicts() == [("there", "accepted")]
+
+
+async def test_given_up_with_only_such_a_file_there(s):
+    photos = await cut_off_once_there(s)
+    s.there.file_answers = [(s.there.error(400, "bad_request"), False)]
+    await s.shows([*photos, *await s.photos(1)])
+    assert [row.state for row in await s.samples()] == ["refused"]
+    await drukarmy_samples.drop(s.db, s.sample)
+    assert (await s.samples(), await s.whose()) == ([], [(None, False)] * 3)
+
+
+async def test_changed_in_the_middle_of_a_file(s):
+    """It is cut off as well: nobody waits for minutes to take a wrong video out."""
+    inside = asyncio.Event()
+
+    async def slow():
+        inside.set()
+        await asyncio.sleep(60)
+
+    s.there.before[SENT] = slow
+    photos, video = await s.photos(2), await s.video()
+    await s.presses_sample([*photos, video])
+    await drukarmy_sync.hurry_sample(s.db, s.sample)
+    await asyncio.wait_for(inside.wait(), 10)
+    said = DrukArmySampleIn(photos=photos, minutes=80, comment="Без відео")
+    await asyncio.wait_for(drukarmy_samples.change(s.db, s.sample, said), 2)
+    del s.there.before[SENT]
+    assert await s.whose() == [(s.sample, False), (s.sample, False), (None, False)]
+    await s.hurries()  # at once: what nobody answered about is not of it any more
+    assert ([name[-4:] for name in s.names()], await s.verdicts()) == ([".jpg", ".jpg"], [("there", None)])
+    await s.passes(ROUND)
+    assert len(s.names()) == 2
+
+
+async def test_changed_with_the_file_nobody_answered_about(s):
+    """That one may still get there, whatever else came and went beside it meanwhile."""
+    photos = await s.photos(2)
+    s.there.file_answers = [(LOST, False)]
+    await s.shows(photos)
+    for files in ([*photos, await s.video()], photos):
+        await drukarmy_samples.change(s.db, s.sample, DrukArmySampleIn(photos=files, minutes=80, comment="Інакше"))
+        await s.hurries()
+    assert (s.tries(), await s.verdicts()) == (1, [("waiting", None)])
+    s.there.hand_in(s.number, (await s.db.get(DrukArmyPhoto, photos[0])).stored_name)
+    await s.db.commit()
+    await s.passes(6)
+    assert (s.tries(), len(set(s.names())), await s.verdicts()) == (2, 2, [("there", None)])
 
 
 # --- its video ------------------------------------------------------------------------------------------

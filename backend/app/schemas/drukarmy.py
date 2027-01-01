@@ -344,8 +344,9 @@ class DrukArmySampleOut(BaseModel):
     comment: str
     #: With those that did not go: they are not ``arrived``.
     files: list[DrukArmyPhotoOut]
-    #: What of it is being sent now; of photos – which of how many.
-    going: Literal["fields", "video", "photo"] | None
+    #: What of it is being sent now; of photos – which of how many. ``answer`` – nothing: whether the last file got
+    #: there is not known yet.
+    going: Literal["fields", "video", "photo", "answer"] | None
     number: int | None
     of: int | None
     waits_for_video: bool

@@ -7066,7 +7066,7 @@ export interface DrukArmySample {
   /** With those that did not go: they are not `arrived`. */
   files: DrukArmyPhoto[];
   /** What of it is being sent now; of photos – which of how many. */
-  going: 'fields' | 'video' | 'photo' | null;
+  going: 'fields' | 'video' | 'photo' | 'answer' | null;
   number: number | null;
   of: number | null;
   waits_for_video: boolean;
@@ -7112,7 +7112,7 @@ export interface DrukArmySampleBody {
 /** What the window of a test print opens with. */
 export interface DrukArmySampleWindow {
   /** Why what is written on the site was not read just now: it will be replaced. */
-  not_read: 'held' | 'no_answer' | null;
+  not_read: 'held' | 'no_answer' | 'disconnected' | null;
   comment: string;
   minutes: number | null;
   passed: boolean;

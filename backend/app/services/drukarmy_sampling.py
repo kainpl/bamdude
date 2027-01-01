@@ -22,7 +22,7 @@ class File(NamedTuple):
     name: str  # what it is found there by
     video: bool
     state: Literal["ready", "processing", "failed"]
-    arrived: bool  # by our own record
+    arrived: bool  # with this sample, by our own record
 
 
 class Pressed(NamedTuple):
@@ -62,9 +62,9 @@ def next_step(pressed: Pressed, files: Sequence[File], check: Check, *, state: s
         return Step("end", why="accepted")
     if pressed.unanswered:
         return Step("wait")
-    if state == "rejected" and (
-        ours or not pressed.rejected_then or any(file.number not in pressed.known for file in check.files)
-    ):
+    # What lay there at the press got there with a sample that was given up: it was returned before this one.
+    came = any(file.arrived for file in files) or any(file.number not in pressed.known for file in check.files)
+    if state == "rejected" and (came or not pressed.rejected_then):
         return Step("end", why="rejected")
     for file in left:
         if file.state == "failed":

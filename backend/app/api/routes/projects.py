@@ -1545,6 +1545,7 @@ async def update_project(
         await order_journal.record(
             db, project.id, "status_changed", {"from": status_before, "to": project.status}, actor=current_user
         )
+        await drukarmy_samples.end_closed(db, project.id)
     if responsible_change:
         await order_journal.record(db, project.id, "responsible_changed", responsible_change, actor=current_user)
     if project.status == "completed" and status_before != "completed":
@@ -1827,6 +1828,8 @@ async def fulfil_order(
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     except part_stock.PartStockError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    if data.complete:
+        await drukarmy_samples.end_closed(db, project_id)
     issue, act = done.issue, done.write_off
     report = None
     if data.report is not None:  # written with the note, or neither

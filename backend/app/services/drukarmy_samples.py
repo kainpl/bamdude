@@ -72,16 +72,18 @@ class _Uploads:
     def __init__(self) -> None:
         self.closed = False
         self.barred: Counter[int] = Counter()
+        self.last: dict[int, int] = {}  # the file of each sample that went last; after a restart it is not known
         self._going: dict[int, asyncio.Task[None]] = {}
 
     def may_go(self, sample_id: int) -> bool:
         return not self.closed and not self.barred[sample_id]
 
-    async def run(self, sample_id: int, sending: Coroutine[Any, Any, None]) -> bool:
+    async def run(self, sample_id: int, file_id: int, sending: Coroutine[Any, Any, None]) -> bool:
         """Send one file. False – it was cut off; whether it got there is not known."""
         if not self.may_go(sample_id):
             sending.close()
             return False
+        self.last[sample_id] = file_id
         task = self._going[sample_id] = asyncio.ensure_future(sending)
         try:
             await asyncio.wait({task})
@@ -187,10 +189,13 @@ async def due(db: AsyncSession) -> dict[int, int]:
     return {take_id: row.id for take_id, row in rows if is_due(row, now)}
 
 
-async def end_closed(db: AsyncSession) -> None:
+async def end_closed(db: AsyncSession, project_id: int | None = None) -> None:
     """A sample of an order that is not in work any more does not go, whether PrintArmy answers or not: the order
-    may be opened again. The caller commits."""
-    closed = select(Project.id).where(Project.status != "active")
+    may be opened again. Asked where an order is closed (``project_id``), and of all of them at every pass. The
+    caller commits."""
+    closed = select(Project.id).where(
+        Project.status != "active", True if project_id is None else Project.id == project_id
+    )
     await db.execute(
         update(DrukArmySample)
         .where(_ON_THE_WAY, DrukArmySample.project_id.in_(closed))
@@ -226,6 +231,13 @@ async def _processing(db: AsyncSession, sample_id: int) -> bool:
 async def _put(db: AsyncSession, row: DrukArmySample, **values: Any) -> None:
     """Write some columns of a sample, and nothing else of it. The caller commits."""
     await db.execute(update(DrukArmySample).where(DrukArmySample.id == row.id).values(**values))
+
+
+async def _put_waiting(db: AsyncSession, row: DrukArmySample, **values: Any) -> None:
+    """The same, and only while it still waits: its order may have been closed, or its person may have given it up,
+    while it was being sent."""
+    still = (DrukArmySample.id == row.id, DrukArmySample.state == "waiting")
+    await db.execute(update(DrukArmySample).where(*still).values(**values))
 
 
 # --- The press ---------------------------------------------------------------------------------------
@@ -337,11 +349,13 @@ async def advance(
     step = next_step(pressed, files[row.id], check, state=facts.state, order_active=status == "active")
     if step.what in ("there", "end"):
         state = "there" if step.what == "there" else "ended"
+        if state == "there":  # also those that lay there before it
+            await drukarmy_photos.mark_arrived(db, [file.id for file in files[row.id]])
         await _put(db, row, state=state, sent_at=None, try_after=None, reason=None)
         logger.info("DrukArmy: test print %s of take %s: %s %s", row.id, facts.take_id, state, step.why or "")
     elif step.what == "failed" and row.state == "waiting":
         (failed,) = (photo for photo in photos[row.id] if photo.id == step.file)
-        await _put(db, row, state="refused", reason=failed.failure, try_after=None)
+        await _put_waiting(db, row, state="refused", reason=failed.failure, try_after=None)
     goes = step.what in ("fields", "file") and row.state == "waiting" and is_due(row, now)
     await db.commit()
     if not goes or not may_send or only not in (None, row.id) or not uploads.may_go(row.id):
@@ -352,16 +366,29 @@ async def advance(
     return await _send_file(db, user, facts.take_id, row, photo)
 
 
+def _files(photos: Iterable[DrukArmyPhoto]) -> list[File]:
+    return [File(p.id, p.stored_name, p.video is not None, p.video or "ready", p.arrived) for p in photos]
+
+
+async def lying_there(db: AsyncSession, row: DrukArmySample, check: Check | None) -> frozenset[int]:
+    """Its files PrintArmy has, whatever test print they got there with: none of them goes."""
+    if check is None:
+        return frozenset()
+    return arrived(_files(await drukarmy_photos.of_sample(db, row.id)), check)
+
+
 async def _arrivals(db: AsyncSession, row: DrukArmySample, photos: Sequence[DrukArmyPhoto], check: Check) -> list[File]:
-    """The files of a sample, and which of them are there now. Of a finished one too: the last file may have got
-    there after all."""
-    files = [File(p.id, p.stored_name, p.video is not None, p.video or "ready", p.arrived) for p in photos]
+    """The files of a sample, and which of them got there with it. Of a finished one too: the last file may have
+    got there after all. One that lay there at the press is of a sample that was given up while it went: it is not
+    sent again, and the curator's answer to it is not this one's."""
+    files = _files(photos)
+    before = {file.name for file in check.files if file.number in (row.known or ())}
     there = arrived(files, check)
-    if new := [file.id for file in files if file.id in there and not file.arrived]:
+    if new := {file.id for file in files if file.id in there and not file.arrived and file.name not in before}:
         await drukarmy_photos.mark_arrived(db, new)
         await _put(db, row, sent_at=None)
         row.sent_at = None
-    return [file._replace(arrived=file.id in there) for file in files]
+    return [file._replace(arrived=file.arrived or file.id in new) for file in files]
 
 
 async def _answered(
@@ -422,7 +449,8 @@ async def _send_file(db: AsyncSession, user: User, take_id: int, row: DrukArmySa
         try:
             if path is None:
                 raise FileNotFoundError
-            return await uploads.run(row.id, drukarmy.attach(token, take_id, path, content_type=kind)) or None
+            sending = drukarmy.attach(token, take_id, path, content_type=kind)
+            return await uploads.run(row.id, photo.id, sending) or None
         except drukarmy.AnswerLost as e:
             logger.warning("DrukArmy: test print %s of take %s: %s", row.id, take_id, e)
             return False
@@ -451,7 +479,7 @@ async def _held_up(db: AsyncSession, row: DrukArmySample, error: HTTPException, 
     """Why it did not go, and when it may be tried again: by itself, or when its person says so."""
     for_good = code_of(error) in _FOR_GOOD
     state, try_after = ("refused", None) if for_good else ("waiting", drukarmy_takes._now() + PAUSE)
-    await _put(db, row, state=state, try_after=try_after, reason=words_of(error)[:500], **before)
+    await _put_waiting(db, row, state=state, try_after=try_after, reason=words_of(error)[:500], **before)
     await db.commit()
     logger.info("DrukArmy: test print %s did not go (%s)", row.id, code_of(error))
 
@@ -483,11 +511,15 @@ async def retry(db: AsyncSession, sample_id: int) -> None:
 
 
 async def change(db: AsyncSession, sample_id: int, data: DrukArmySampleIn) -> None:
-    """Send it as it is said now, with these files beside those that are there."""
-    async with _pressed(db, sample_id, "waiting", "refused") as row:
+    """Send it as it is said now, with these files beside those that are there. What is going is cut off: it may be
+    the very file its person takes out, and then nobody waits to learn what became of it."""
+    async with no_files([sample_id]), _pressed(db, sample_id, "waiting", "refused") as row:
         take = await db.get(DrukArmyTake, row.take_id, populate_existing=True)
         _anew(row)
         await _says(db, row, data, take, new=False)
+        went = uploads.last.get(sample_id)
+        if went is not None and went not in {file.id for file in await drukarmy_photos.of_sample(db, sample_id)}:
+            row.sent_at = None
 
 
 async def drop(db: AsyncSession, sample_id: int) -> None:
@@ -516,7 +548,7 @@ async def video_settled(db: AsyncSession, photo_id: int) -> tuple[int, int] | No
         return None
     take_id, row, photo = waited
     if photo.video == "failed":
-        await _put(db, row, state="refused", reason=photo.failure, try_after=None)
+        await _put_waiting(db, row, state="refused", reason=photo.failure, try_after=None)
         return None
     await _put(db, row, since=drukarmy_takes._now(), try_after=None)
     return take_id, row.id

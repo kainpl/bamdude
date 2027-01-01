@@ -152,6 +152,15 @@ describe('the window of a test print', () => {
     expect(await sample()).toHaveTextContent('The sync with PrintArmy is paused after a restore, so what is written on its site was not read and will be replaced.');
   });
 
+  it('says so when the connection of who took it ended', async () => {
+    opens({ not_read: 'disconnected' });
+    show();
+    await press('Send a test print…');
+    const shown = await sample();
+    expect(shown).toHaveTextContent('The PrintArmy connection of whoever took the request has ended, so what is written on its site was not read and will be replaced. The test print goes once they connect again.');
+    expect(shown).not.toHaveTextContent('did not answer');
+  });
+
   it('is not sent without two photos', async () => {
     serve(checked({}, { photos: [photo(1), video(3)] }));
     show();
@@ -257,6 +266,7 @@ describe('a test print on its way', () => {
     ['the time and the comment', { going: 'fields', number: null, of: null }, 'Sending: the time and the comment'],
     ['the video', { going: 'video', number: null, of: null }, 'Sending: the video'],
     ['a photo', { number: 1, of: 3 }, 'Sending: photo 1 of 3'],
+    ['a file nobody answered about', { going: 'answer', number: null, of: null }, 'Checking whether the last file arrived'],
     ['a video still processed', { going: null, number: null, of: null, waits_for_video: true }, 'The test print goes as soon as its video is ready.'],
     ['a better time', { going: null, reason: 'PrintArmy did not answer.' }, 'PrintArmy did not answer. The test print goes by itself a little later.'],
     ['nothing we look after', { going: null, files: [photo(1, { sample_id: 3 })] }, 'The test print has not been sent yet.'],
