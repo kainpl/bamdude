@@ -60,6 +60,32 @@ async def strip(ships: Ships, headers: dict | None = None) -> list[dict]:
 # --- where each stands ------------------------------------------------------------------------------
 
 
+async def test_sticker(ships):
+    recipient = {"name": "Тест Отримувач", "phone": "0000000000", "delivery_details": "Тестове відділення №12"}
+    await ships.goes(8, waybill=A, recipient=recipient)
+    url = f"{API}/reports/{ships.report}/sticker.pdf"
+    reader = await somebody(ships, "reader", READ)
+    assert (await ships.farm.client.get(url, headers=reader)).status_code == 403
+    assert (await ships.farm.client.get(url + "?dpi=0")).status_code == 422
+    for dpi in (203, 300):
+        result = await ships.farm.client.get(url, params={"dpi": dpi})
+        assert result.status_code == 200, result.content[:200]
+        assert result.headers["content-type"] == "application/pdf"
+        assert "no-store" in result.headers["cache-control"]
+        assert result.content.startswith(b"%PDF")
+    (report,) = ships.there.reports()
+    report["ttn"] = B
+    assert (await ships.farm.client.get(url)).status_code == 409
+    assert len(ships.there.reports()) == 1
+
+
+async def test_no_sticker_without_the_notes_address(ships):
+    await ships.goes(8, waybill=A)
+    result = await ships.farm.client.get(f"{API}/reports/{ships.report}/sticker.pdf")
+    assert result.status_code == 409
+    assert result.json()["detail"]["error"] == "drukarmy_sticker_address"
+
+
 async def test_there(ships):
     await ships.goes(8, waybill=A, comment="Одна коробка")
     (report,) = ships.there.reports()
