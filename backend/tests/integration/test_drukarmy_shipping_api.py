@@ -60,6 +60,62 @@ async def strip(ships: Ships, headers: dict | None = None) -> list[dict]:
 # --- where each stands ------------------------------------------------------------------------------
 
 
+async def test_sticker(ships):
+    recipient = {"name": "Тест Отримувач", "phone": "0000000000", "delivery_details": "Тестове відділення №12"}
+    await ships.goes(8, waybill=A, recipient=recipient)
+    url = f"{API}/reports/{ships.report}/sticker.pdf"
+    reader = await somebody(ships, "reader", READ)
+    assert (await ships.farm.client.get(url, headers=reader)).status_code == 403
+    assert (await ships.farm.client.get(url + "?dpi=0")).status_code == 422
+    for dpi in (203, 300):
+        result = await ships.farm.client.get(url, params={"dpi": dpi})
+        assert result.status_code == 200, result.content[:200]
+        assert result.headers["content-type"] == "application/pdf"
+        assert "no-store" in result.headers["cache-control"]
+        assert result.content.startswith(b"%PDF")
+    (report,) = ships.there.reports()
+    report["ttn"] = B
+    assert (await ships.farm.client.get(url)).status_code == 409
+    assert len(ships.there.reports()) == 1
+
+
+async def test_document_snapshot(ships):
+    from backend.tests.integration.test_drukarmy_waybills import writes
+
+    recipient = {"name": "Тест Отримувач", "phone": "0000000000", "delivery_details": "Тестове відділення №12"}
+    await ships.goes(8, waybill=A, recipient=recipient)
+    path = f"{API}/reports/{ships.report}/documents"
+    client = ships.farm.client
+    create = path + "/sticker"
+    assert (await client.get(path)).json() == []
+    assert (await client.post(create, json={"waybill": B})).status_code == 409
+    stored = await client.post(create, json={"waybill": A})
+    assert stored.status_code == 200, stored.text
+    url = f"{path}/{stored.json()['id']}"
+    pdf = (await client.get(url)).content
+    assert pdf.startswith(b"%PDF")
+    reader = await somebody(ships, "reader", READ)
+    for resource in [path, url]:
+        assert (await client.get(resource, headers=reader)).status_code == 403
+    assert (await client.post(create, headers=reader, json={"waybill": A})).status_code == 403
+    with ships.offline():
+        assert (await client.post(create, json={"waybill": A})).json() == stored.json()
+        (saved,) = (await client.get(path)).json()
+        assert saved["current"] and saved["version"] == 1 and saved["place"] is None
+        assert (await client.get(url)).content == pdf
+    await writes(ships, B)
+    assert not (await client.get(path)).json()[0]["current"]
+    assert (await client.get(url)).content == pdf
+    assert (await client.post(create, json={"waybill": A})).status_code == 409
+
+
+async def test_no_sticker_without_the_notes_address(ships):
+    await ships.goes(8, waybill=A)
+    result = await ships.farm.client.get(f"{API}/reports/{ships.report}/sticker.pdf")
+    assert result.status_code == 409
+    assert result.json()["detail"]["error"] == "drukarmy_sticker_address"
+
+
 async def test_there(ships):
     await ships.goes(8, waybill=A, comment="Одна коробка")
     (report,) = ships.there.reports()
