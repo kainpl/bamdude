@@ -80,9 +80,9 @@ export function Origins({ userId }: { userId: number }) {
       {opened && status.data && <fieldset className="flex flex-wrap items-center gap-2" disabled={busy || save.isPending}>
         <label className="grow">{t('npOrigin.key')}
           <input ref={keyInput} type="password" autoComplete="new-password" className={field}
-            disabled={!window.isSecureContext} maxLength={256} />
+            maxLength={256} />
         </label>
-        <Button type="button" size="sm" disabled={!window.isSecureContext}
+        <Button type="button" size="sm" disabled={busy}
           onClick={() => void changeKey(false)}>{t(status.data.configured ? 'npOrigin.replace' : 'npOrigin.saveKey')}</Button>
         {status.data.configured && (removing ? <>
           <Button type="button" size="sm" onClick={() => void changeKey(true)}>{t('npOrigin.confirm')}</Button>
