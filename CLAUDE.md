@@ -206,7 +206,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### The Workshop: orders, products, stock · [full text](docs/development/invariants/workshop.md)
 
-- Each shipper uses a personal Nova Poshta directory. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
+- Each shipper uses a personal Nova Poshta directory. Only an explicit connection check may query the sender list for validation. Return a status and count without sender details, carrier errors or credentials. Settings accepts a write-only key. Use the existing encryption service, fail closed without encryption and return only its presence. No fallback key, API-key sessions, automatic match of a recipient or carrier writes from the directory.
 
 - **The Workshop's rights are four domains and one filing right, asked in one place** (`api/routes/_workshop_rights.py`). Never give Operators `archives:update_all` for filing. Vault: `inv-workshop-rights-by-domain`.
 - **In the Workshop the server counts, sorts, searches and pages.** The frontend never sums or re-sorts a page. Vault: `inv-workshop-lists-and-figures-on-the-server`.

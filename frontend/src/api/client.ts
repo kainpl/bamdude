@@ -14180,6 +14180,11 @@ export interface NpOrigin {
   declared_per_unit: number;
 }
 export interface NpEntry { ref: string; name: string; city?: string | null }
+export interface NpKeyCheck {
+  status: 'ok' | 'missing' | 'unreadable' | 'denied' | 'refused' | 'unavailable';
+  senders: number | null;
+  at_least: boolean;
+}
 export interface NpStatus { configured: boolean; origins: NpOrigin[] }
 export type NpDirectory = 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
 
@@ -14188,6 +14193,7 @@ export const api = {
   setNpKey: (key: string) => request<{ configured: boolean }>('/nova-poshta/key', {
     method: 'PUT', body: JSON.stringify({ key }),
   }),
+  checkNpKey: () => request<NpKeyCheck>('/nova-poshta/key/check', { method: 'POST' }),
   removeNpKey: () => request<{ configured: boolean }>('/nova-poshta/key', { method: 'DELETE' }),
   saveNpOrigins: (origins: NpOrigin[]) => request<NpStatus>('/nova-poshta/origins', {
     method: 'PUT', body: JSON.stringify({ origins }),

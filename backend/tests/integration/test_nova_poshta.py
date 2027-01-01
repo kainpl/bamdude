@@ -9,6 +9,83 @@ ROOT = "/api/v1/nova-poshta"
 
 
 @pytest.mark.asyncio
+async def test_check_saved_key(committing_client, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from backend.app.core import encryption
+    from backend.tests.integration.test_library_folder_ownership import _make_user
+
+    client = committing_client
+    url = ROOT + "/key/check"
+    monkeypatch.setattr(encryption, "_fernet_instance", Fernet(Fernet.generate_key()))
+    key = uuid4().hex
+    assert (await client.post(url)).json()["status"] == "missing"
+    assert (await client.put(ROOT + "/key", json={"key": key})).is_success
+    other, _ = await _make_user(client, username="other", permissions=["orders:read", "orders:update", "stock:move"])
+    reader, _ = await _make_user(client, username="readonly", permissions=["orders:read"])
+    assert (await client.post(url, headers=other)).json()["status"] == "missing"
+    assert (await client.post(url, headers=reader)).status_code == 403
+    calls = []
+
+    async def carrier(self, method, endpoint, **kwargs):
+        assert method == "POST" and str(endpoint) == "https://api.novaposhta.ua/v2.0/json/"
+        calls.append(kwargs["json"])
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "info": {"totalCount": "68"},
+                "data": [{"Ref": str(uuid4()), "Description": "PRIVATE", "secret": key} for _ in range(50)],
+            },
+            request=httpx.Request("POST", endpoint),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", carrier)
+    # Use the ASGI client's original request implementation, only the carrier should be mocked.
+    result = await client.send(client.build_request("POST", url, json={"key": "ignored"}))
+    assert result.json() == {"status": "ok", "senders": 68, "at_least": False}
+    assert result.headers["cache-control"] == "no-store"
+    assert calls == [
+        {
+            "apiKey": key,
+            "modelName": "Counterparty",
+            "calledMethod": "getCounterparties",
+            "methodProperties": {"Page": "1", "Limit": "50", "CounterpartyProperty": "Sender"},
+        }
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "reply", "expected"),
+    [
+        (200, {"success": True, "data": []}, "ok"),
+        (200, {"success": True, "data": [{}] * 50}, "ok"),
+        (200, {"success": False, "errors": ["API key expired"]}, "denied"),
+        (200, {"success": False, "errors": ["PRIVATE"]}, "refused"),
+        (200, {"success": True, "data": "PRIVATE"}, "unavailable"),
+        (403, {}, "denied"),
+        (429, {}, "unavailable"),
+        (500, {}, "unavailable"),
+        (0, {}, "unavailable"),
+    ],
+)
+async def test_check_result(monkeypatch, code, reply, expected):
+    async def carrier(self, url, *, json):
+        if not code:
+            raise httpx.ReadTimeout("PRIVATE")
+        return httpx.Response(code, json=reply, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", carrier)
+    monkeypatch.setattr(np, "mfa_decrypt", lambda _: "PRIVATE")
+    assert (await np.check_key("not-encrypted")).status == "unreadable"
+    result = await np.check_key("fernet:fake")
+    assert result.status == expected and "PRIVATE" not in result.model_dump_json()
+    assert result.senders == (len(reply["data"]) if expected == "ok" else None)
+    assert result.at_least is (result.senders == 50)
+
+
+@pytest.mark.asyncio
 async def test_private_key(committing_client, monkeypatch, db_session):
     from cryptography.fernet import Fernet
     from sqlalchemy import select

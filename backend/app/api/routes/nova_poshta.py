@@ -53,6 +53,12 @@ async def replace_key(
     return {"configured": True}
 
 
+@router.post("/key/check")
+async def check_key(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> np.KeyCheck:
+    """Read the signed-in operator's sender directory once without changing the stored key."""
+    return await np.check_key(await secret(user, db))
+
+
 @router.delete("/key")
 async def remove_key(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> dict[str, bool]:
     await db.execute(update(User).where(User.account_identity == user.account_identity).values(np_secret=None))

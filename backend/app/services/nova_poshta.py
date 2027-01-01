@@ -86,8 +86,19 @@ def _key(ciphertext: str | None) -> str:
         raise Unavailable from None
 
 
-async def call(ciphertext: str | None, model: str, method: str, props: dict[str, Any]) -> list[dict]:
-    key = _key(ciphertext)
+class KeyCheck(BaseModel):
+    status: Literal["ok", "missing", "unreadable", "denied", "refused", "unavailable"]
+    senders: int | None = None
+    at_least: bool = False
+
+
+class Rejected(Unavailable):
+    def __init__(self, *, denied: bool):
+        super().__init__()
+        self.denied = denied
+
+
+async def _response(key: str, model: str, method: str, props: dict[str, Any]) -> dict:
     if not key:
         raise Unavailable
     try:
@@ -96,8 +107,27 @@ async def call(ciphertext: str | None, model: str, method: str, props: dict[str,
                 "https://api.novaposhta.ua/v2.0/json/",
                 json={"apiKey": key, "modelName": model, "calledMethod": method, "methodProperties": props},
             )
+            if response.status_code in (401, 403):
+                raise Rejected(denied=True)
             response.raise_for_status()
             data = response.json()
+            if isinstance(data, dict) and (data.get("success") is False or data.get("errors")):
+                errors = data.get("errors")
+                denied = isinstance(errors, list) and any(
+                    isinstance(error, str)
+                    and error.strip(" .").lower()
+                    in {
+                        "api key expired",
+                        "api key is expired",
+                        "api key invalid",
+                        "api key is invalid",
+                        "invalid api key",
+                        "api key not found",
+                        "api key is not valid",
+                    }
+                    for error in errors
+                )
+                raise Rejected(denied=denied)
             if (
                 isinstance(data, dict)
                 and data.get("success") is True
@@ -105,10 +135,39 @@ async def call(ciphertext: str | None, model: str, method: str, props: dict[str,
                 and isinstance(data.get("data"), list)
                 and all(isinstance(row, dict) for row in data["data"])
             ):
-                return data["data"]
+                return data
     except (httpx.HTTPError, ValueError):
         pass
     raise Unavailable
+
+
+async def call(ciphertext: str | None, model: str, method: str, props: dict[str, Any]) -> list[dict]:
+    return (await _response(_key(ciphertext), model, method, props))["data"]
+
+
+async def check_key(ciphertext: str | None) -> KeyCheck:
+    if not ciphertext:
+        return KeyCheck(status="missing")
+    try:
+        key = _key(ciphertext)
+    except Unavailable:
+        return KeyCheck(status="unreadable")
+    try:
+        result = await _response(key, *DirectoryRequest(kind="senders").request())
+    except Rejected as exc:
+        return KeyCheck(status="denied" if exc.denied else "refused")
+    except Unavailable:
+        return KeyCheck(status="unavailable")
+
+    # A page may be capped. Never send the directory or provider messages to the client.
+    count = len(result["data"])
+    info = result.get("info")
+    total = info.get("totalCount") if isinstance(info, dict) else None
+    if isinstance(total, str) and total.isascii() and total.isdigit() and len(total) <= 9:
+        total = int(total)
+    if type(total) is int and count <= total <= 999_999_999:
+        return KeyCheck(status="ok", senders=total)
+    return KeyCheck(status="ok", senders=count, at_least=count >= 50)
 
 
 async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entry]:

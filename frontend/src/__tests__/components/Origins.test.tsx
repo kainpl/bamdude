@@ -29,6 +29,36 @@ it('allows a shipper on LAN HTTP to enter and save the key without retaining it 
   }
 });
 
+it('checks only the saved key on demand and clears the result when editing', async () => {
+  const origins = vi.spyOn(api, 'npOrigins').mockResolvedValue({configured:true, origins: []});
+  const check = vi.spyOn(api,'checkNpKey').mockResolvedValue({status:'ok', senders: 68, at_least:false});
+  try {
+    const { container } = render(<Origins userId={222} />);
+    const panel = container.querySelector('details')!;
+    panel.open = true;
+    fireEvent(panel,new Event('toggle'));
+    const button = await screen.findByRole('button',{ name: /Check connection|Перевірити підключення/i });
+    expect(check).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await screen.findByText(/68/)).toBeVisible();
+    expect(check).toHaveBeenCalledExactlyOnceWith();
+    fireEvent.change(panel.querySelector('input[type="password"]')!,{target:{value:'sample'.repeat(5)}});
+    expect(screen.queryByText(/68/)).toBeNull();
+    expect(button).toBeDisabled();
+    fireEvent.change(panel.querySelector('input[type="password"]')!,{target:{value:''}});
+    check.mockResolvedValueOnce({status:'denied',senders:null,at_least:false});
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/denied|відмовила/i);
+    check.mockRejectedValueOnce(new Error('PRIVATE'));
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/session|сесію/i);
+    expect(panel).not.toHaveTextContent('PRIVATE');
+  } finally {
+    check.mockRestore();
+    origins.mockRestore();
+  }
+});
+
 it('requires a choice even for a single branch and clears stale matches', async () => {
   const search = vi.spyOn(api, 'npDirectory').mockResolvedValue([{ ref: 'one', name: 'Example' }]);
   const choose = vi.fn();

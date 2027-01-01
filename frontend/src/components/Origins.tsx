@@ -52,10 +52,28 @@ export function Origins({ userId }: { userId: number }) {
   const [busy, setBusy] = useState(false);
   const [keyError, setKeyError] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const check = useMutation({ mutationFn: () => api.checkNpKey(), retry: false, gcTime: 0 });
+  const checked = check.data;
+  const labels = {
+    missing: t('npOrigin.off'), unreadable: t('npOrigin.unreadable'), denied: t('npOrigin.denied'),
+    refused: t('npOrigin.refused'), unavailable: t('npOrigin.unavailable'),
+  };
+  function checkSavedKey() {
+    if (busy || check.isPending) return;
+    if (keyInput.current?.value.trim()) {
+      setEdited(true);
+      return;
+    }
+    setKeyError(false);
+    check.mutate();
+  }
   async function changeKey(remove: boolean) {
-    if (!keyInput.current || busy) return;
+    if (!keyInput.current || busy || check.isPending) return;
     const key = keyInput.current.value.trim();
     keyInput.current.value = '';
+    check.reset();
+    setEdited(false);
     setBusy(true);
     setKeyError(false);
     try {
@@ -74,21 +92,38 @@ export function Origins({ userId }: { userId: number }) {
   const set = (patch: Partial<NpOrigin>) => setForm(prev => prev && { ...prev, ...patch });
   return (
     <details className="mt-4 space-y-3 rounded-lg border border-bambu-gray/30 p-4 text-sm"
-      onToggle={e => setOpened(e.currentTarget.open)}>
+      onToggle={e => {
+        setOpened(e.currentTarget.open);
+        if (!e.currentTarget.open) { check.reset(); setEdited(false); setRemoving(false); }
+      }}>
       <summary className="cursor-pointer font-semibold">{t('npOrigin.title')}</summary>
       {status.isError && <p role="alert">{t('npOrigin.failed')}</p>}
-      {opened && status.data && <fieldset className="flex flex-wrap items-center gap-2" disabled={busy || save.isPending}>
+      {opened && status.data && <fieldset className="flex flex-wrap items-center gap-2" disabled={busy || save.isPending || check.isPending}>
         <label className="grow">{t('npOrigin.key')}
           <input ref={keyInput} type="password" autoComplete="new-password" className={field}
+            onChange={e => { setEdited(!!e.currentTarget.value.trim()); setKeyError(false); check.reset(); }}
             maxLength={256} />
         </label>
         <Button type="button" size="sm" disabled={busy}
           onClick={() => void changeKey(false)}>{t(status.data.configured ? 'npOrigin.replace' : 'npOrigin.saveKey')}</Button>
+        {status.data.configured && !removing && <Button type="button" size="sm" variant="secondary"
+          disabled={edited || check.isPending || status.isFetching} onClick={checkSavedKey}>
+          {check.isPending ? t('npOrigin.checking') : t('npOrigin.check')}
+        </Button>}
         {status.data.configured && (removing ? <>
           <Button type="button" size="sm" onClick={() => void changeKey(true)}>{t('npOrigin.confirm')}</Button>
           <Button type="button" size="sm" variant="secondary" onClick={() => setRemoving(false)}>{t('npOrigin.close')}</Button>
         </> : <Button type="button" size="sm" variant="secondary" onClick={() => setRemoving(true)}>{t('npOrigin.deleteKey')}</Button>)}
         <p className="w-full" role="status">{t(status.data.configured ? 'npOrigin.stored' : 'npOrigin.off')}</p>
+        {status.data.configured && edited && <p className="w-full">{t('npOrigin.unsaved')}</p>}
+        {status.data.configured && !edited && checked?.status === 'ok' && (
+          <p role="status" className={checked.senders ? 'w-full text-bambu-green' : 'w-full text-amber-500'}>
+            {checked.senders === 0 ? t('npOrigin.noSenders')
+              : t('npOrigin.connected', { total: String(checked.senders) + (checked.at_least ? '+' : '') })}
+          </p>
+        )}
+        {checked && checked.status !== 'ok' && <p role="alert" className="w-full text-amber-500">{labels[checked.status]}</p>}
+        {check.isError && <p role="alert" className="w-full text-amber-500">{t('npOrigin.checkError')}</p>}
         {!window.isSecureContext && <p>{t('npOrigin.tls')}</p>}
         {keyError && <p role="alert">{t('npOrigin.keyError')}</p>}
       </fieldset>}
