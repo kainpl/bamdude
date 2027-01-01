@@ -17,7 +17,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Match an ABI with published dependencies; the runner's default Python may be newer than the CAD matrix.
       - uses: actions/setup-python@v7
@@ -68,7 +68,7 @@ jobs:
 
       - name: Upload the evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: part-render-acceptance-macos
           path: |
