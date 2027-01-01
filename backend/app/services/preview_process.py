@@ -39,11 +39,14 @@ class PreviewProcess:
         on_spawn: Callable[[int], None] | None = None,
         launch_token: str | None = None,
         job_memory_limit: int | None = None,
+        on_line: Callable[[bytes], None] | None = None,
     ):
+        """``on_line`` gets every line of the output as it comes, on the reader's thread; it must not raise."""
         # No .env, database URL, API credentials or NATS token in renderer env. The base interpreter in a
         # Windows venv: the redirector's own child could run before the Job attach (contained_interpreter).
         interpreter, env = contained_interpreter(worker_environment(cache))
         self.tail = bytearray()
+        self._on_line = on_line
         self.process = subprocess.Popen(
             # the launch's token on the command line: how a guardian whose record never reached the disk is
             # found after its parent died (part_render_tree, consilium r2 R2.1)
@@ -78,10 +81,15 @@ class PreviewProcess:
             raise
 
     def _drain(self):
-        while block := self.process.stdout.read(4096):
+        rest = b""
+        while block := self.process.stdout.read1(4096):
             self.tail.extend(block)
             if len(self.tail) > LOG_BYTES:
                 del self.tail[:-LOG_BYTES]
+            if self._on_line is not None:
+                *lines, rest = (rest[-LOG_BYTES:] + block).split(b"\n")
+                for line in lines:
+                    self._on_line(line)
 
     def rss(self) -> int:
         try:

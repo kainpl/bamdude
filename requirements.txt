@@ -31,6 +31,11 @@ greenlet>=3.0.0
 embedded-nats==2.15.3.2
 nats-py==2.16.0
 
+# The tunnel of remote access: our own build on cloudflared's packages (github.com/kainpl/bamdude-tunnel). Its macOS
+# wheels need macOS 13, and a marker cannot say so: pip 25 on Linux fails on any marker with platform_release.
+# A Mac takes it with `pip install`; without it BamDude works and has no remote access.
+bamdude-tunnel==2026.12.2.1; sys_platform != "darwin"
+
 # Pydantic
 pydantic>=2.0.0
 pydantic-settings>=2.14.2  # GHSA-4xgf-cpjx-pc3j (secrets-dir loader; precautionary)

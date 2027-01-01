@@ -45,6 +45,8 @@ attrs==26.1.0
     #   referencing
     #   zha
     #   zigpy
+bamdude-tunnel==2026.12.2.1 ; sys_platform != 'darwin'
+    # via -r requirements.txt
 bcrypt==5.1.0
     # via passlib
 bellows==1.1.0
