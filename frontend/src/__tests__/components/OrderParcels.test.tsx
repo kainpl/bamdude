@@ -111,7 +111,17 @@ describe('the parcels', () => {
     expect(screen.queryByRole('list', { name: 'Parcels' })).toBeNull();
   });
 
-  it('are only read by who may not ship', async () => {
+  it('have their photos added and taken away by who may change the order, without the right to ship', async () => {
+    auth.granted = new Set(['orders:read', 'orders:update']);
+    serve(block({ shipping: null, photos: [photo(2)] }));
+    show();
+    const next = await screen.findByRole('group', { name: 'Photos for the next parcel' });
+    expect(within(next).getByRole('button', { name: 'Add a photo' })).toBeInTheDocument();
+    expect(within(next).getByRole('button', { name: 'Delete batch 2.jpg' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send…' })).toBeNull();
+  });
+
+  it('are only read by who may not change the order', async () => {
     auth.granted = new Set(['orders:read']);
     serve({ ...parcels({ ...REFUSED, actions: [], photos: [photo(1)] }), shipping: null, photos: [photo(2)] });
     show({}, false);

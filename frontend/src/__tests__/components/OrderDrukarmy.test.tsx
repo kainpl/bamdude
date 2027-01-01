@@ -75,7 +75,9 @@ const files = (...states: Partial<DrukArmyOrder['files'][number]>[]) => ({
   files: states.map((file, index) => ({ ...ORDER.files[0], id: index + 1, name: `part ${index}.stl`, library_file_id: null, ...file })),
 });
 const block = () => screen.findByTestId('order-drukarmy');
-const buttons = (shown: HTMLElement) => within(shown).queryAllByRole('button').map((button) => button.textContent);
+/** Without the one of the photos, which whoever may change the order always has. */
+const buttons = (shown: HTMLElement) =>
+  within(shown).queryAllByRole('button').map((button) => button.textContent).filter((words) => words !== 'Add a photo');
 
 beforeEach(() => {
   asked = 0;
@@ -109,7 +111,7 @@ describe('OrderDrukarmy', () => {
     expect(second).toHaveTextContent('bush.stl ×4');
     expect(within(second).queryByRole('link')).toBeNull();
     expect(shown).not.toHaveTextContent('Taken by');
-    expect(within(shown).queryByRole('button')).toBeNull();
+    expect(buttons(shown)).toEqual([]);
   });
 
   it('says who took it when that is somebody else', async () => {
@@ -346,7 +348,7 @@ describe('OrderDrukarmy: how the take stands', () => {
   it.each([
     ['application', 'Quality check needed'],
     ['accepted', 'In work'],
-    ['rejected', 'Another quality check needed'],
+    ['rejected', 'Returned for improvement'],
     ['fulfilled', 'Done'],
     ['cancelled', 'Cancelled'],
     ['something_new', 'something new'],

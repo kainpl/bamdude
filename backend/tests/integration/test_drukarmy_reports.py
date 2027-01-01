@@ -909,7 +909,9 @@ async def test_a_long_upload_holds_no_page(ships, monkeypatch):
     await ships.issues(20)
     await asyncio.wait_for(inside.wait(), 10)
     await ships.opens()  # what is kept
-    refused(await ships.prolongs(), 409, "drukarmy_busy")
+    resp = await ships.prolongs()
+    refused(resp, 409, "drukarmy_busy")
+    assert "посилку або зразок" in resp.json()["detail"]["message"]
     refused(await ships.farm.refuse(ships.number), 409, "drukarmy_busy")
     refused(await ships.does("retry"), 409, "drukarmy_busy")
     assert await ships.runtime.quiesce_for_restore(0.05) is False

@@ -2,7 +2,8 @@
 
 They are taken when the parcel is packed, often in a flat or at a post office, and go to other people: what
 is kept is the picture and nothing of where it was taken. They belong to the order from the moment they are
-added, to a report once it is written, and leave the disk only after the commit that let them go. The same
+added, to a report or a test print once it is written, and leave the disk only after the commit that let them
+go. The same
 tests run on PostgreSQL (``test_drukarmy_photos_postgres.py``).
 """
 
@@ -19,7 +20,7 @@ from sqlalchemy import select, update
 
 from backend.app.core.auth import generate_api_key
 from backend.app.models.api_key import APIKey
-from backend.app.models.drukarmy import DrukArmyPhoto, DrukArmyReport, DrukArmyTake
+from backend.app.models.drukarmy import DrukArmyPhoto, DrukArmyReport, DrukArmySample, DrukArmyTake
 from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.services import backup_files, drukarmy_photos
@@ -104,6 +105,16 @@ class Batch:
             await drukarmy_photos.unbind(self.db, report)
         await self.db.commit()
         await drukarmy_photos.drain()
+
+    async def sample(self, *photo_ids: int, state: str = "waiting") -> int:
+        row = DrukArmySample(take_id=self.take, project_id=self.order, state="waiting")
+        self.db.add(row)
+        await self.db.flush()
+        number = row.id
+        await drukarmy_photos.take_along(self.db, number, photo_ids, self.order)
+        await self.db.execute(update(DrukArmySample).where(DrukArmySample.id == number).values(state=state))
+        await self.db.commit()
+        return number
 
     async def goes(self) -> None:
         resp = await self.client.delete(f"/api/v1/projects/{self.order}")
@@ -227,6 +238,81 @@ async def test_the_photos_of_a_parcel_are_chosen_again_and_given_back(batch):
     assert [(await batch.row(photo)).report_id for photo in (one, two, three)] == [None, None, None]
 
 
+async def test_a_sample_takes_only_free_photos_of_its_order(batch):
+    one, two, of_a_report = await batch.added(), await batch.added(), await batch.added()
+    await batch.report(of_a_report)
+    sample = await batch.sample(one, state="ended")
+    other = await batch.sample(two)
+    assert [photo.id for photo in await drukarmy_photos.of_sample(batch.db, sample)] == [one]
+    free = await batch.added()
+    for photos, order in (([of_a_report], batch.order), ([free, one], batch.order), ([free], batch.order + 1)):
+        with pytest.raises(HTTPException) as refused:
+            await drukarmy_photos.take_along(batch.db, other, photos, order)
+        assert refused.value.status_code == 404
+        await batch.db.rollback()
+    assert ((await batch.row(free)).sample_id, (await batch.row(two)).sample_id) == (None, other)
+
+
+async def test_the_files_of_a_sample_are_chosen_again(batch):
+    """What is there already stays with it; what was not sent yet may be left out, and is free again."""
+    there, left_out, kept, new = [await batch.added() for _ in range(4)]
+    sample = await batch.sample(there, left_out, kept)
+    await drukarmy_photos.mark_arrived(batch.db, [there])
+    await drukarmy_photos.take_along(batch.db, sample, [kept, new], batch.order)
+    await batch.db.commit()
+    rows = {photo: await batch.row(photo) for photo in (there, left_out, kept, new)}
+    assert {photo: (row.sample_id, row.arrived) for photo, row in rows.items()} == {
+        there: (sample, True),
+        left_out: (None, False),
+        kept: (sample, False),
+        new: (sample, False),
+    }
+    await drukarmy_photos.set_free(batch.db, sample)
+    await batch.db.commit()
+    assert [(await batch.row(photo)).sample_id for photo in (there, kept, new)] == [sample, None, None]
+
+
+async def test_a_report_takes_no_photo_of_a_sample_and_no_video(batch):
+    of_a_sample, video = await batch.added(), await batch.added()
+    await batch.sample(of_a_sample, state="ended")
+    await batch.db.execute(update(DrukArmyPhoto).where(DrukArmyPhoto.id == video).values(video="ready", seconds=3))
+    await batch.db.commit()
+    for photo in (of_a_sample, video):
+        with pytest.raises(HTTPException) as refused:
+            await batch.report(photo)
+        assert refused.value.status_code == 404
+        await batch.db.rollback()
+
+
+async def test_free_ones_are_counted_apart(batch, monkeypatch):
+    monkeypatch.setattr(drukarmy_photos, "MAX_WAITING", 2)
+    one, two = await batch.added(), await batch.added()
+    await batch.sample(one, state="ended")
+    await batch.added()
+    assert (await batch.adds()).status_code == 409
+    await batch.db.execute(update(DrukArmyPhoto).where(DrukArmyPhoto.id == two).values(video="processing"))
+    await batch.db.commit()
+    await batch.added()  # a video is no photo
+
+
+async def test_whose_it_is_is_shown(batch):
+    free, mine, of_a_report = await batch.added(), await batch.added(), await batch.added()
+    report, sample = await batch.report(of_a_report), await batch.sample(mine)
+    await drukarmy_photos.mark_arrived(batch.db, [mine])
+    await batch.db.execute(
+        update(DrukArmyPhoto).where(DrukArmyPhoto.id == free).values(video="failed", seconds=42, failure="Broken")
+    )
+    await batch.db.commit()
+    shown = batch.farm.said(await batch.client.get(f"{API}/orders/{batch.order}/photos"))
+    assert [(p["id"], p["report_id"], p["sample_id"], p["arrived"], p["removable"]) for p in shown] == [
+        (free, None, None, False, True),
+        (mine, None, sample, True, False),
+        (of_a_report, report, None, False, False),
+    ]
+    video = {"state": "failed", "seconds": 42, "percent": None, "failure": "Broken"}
+    assert [p["video"] for p in shown] == [video, None, None]
+
+
 async def test_an_ordinary_order_has_none(batch):
     order = Project(name="п", status="active")
     batch.db.add(order)
@@ -248,12 +334,13 @@ async def test_who_may_see_and_who_may_change(batch):
     stranger, _ = await _make_user(batch.client, username="stranger", permissions=["stock:move", "orders:update"])
     path = f"{API}/orders/{batch.order}/photos"
     assert [(await batch.client.get(path, headers=who)).status_code for who in (reader, stranger)] == [200, 403]
-    for who in (reader, editor, stranger):
+    for who in (reader, stranger):
         assert (await batch.adds(headers=who)).status_code == 403
         assert (await batch.client.delete(f"{API}/photos/{photo}", headers=who)).status_code == 403
-    # Whoever ships may, not only who took the request.
-    assert (await batch.adds(headers=shipper)).status_code == 201
-    assert (await batch.client.delete(f"{API}/photos/{photo}", headers=shipper)).status_code == 204
+    # Whoever keeps the order may, not only who took the request: a picture moves no stock.
+    for who in (editor, shipper):
+        photo = (await batch.adds(headers=who)).json()["id"]
+        assert (await batch.client.delete(f"{API}/photos/{photo}", headers=who)).status_code == 204
 
 
 async def test_a_key_may_not(batch):
@@ -314,6 +401,27 @@ async def test_a_photo_of_a_report_that_has_not_arrived_stays(batch, state):
     await batch.report(photo, state=state)
     assert (await batch.client.delete(f"{API}/photos/{photo}")).status_code == 409
     await batch.files(photo)
+
+
+@pytest.mark.parametrize(("state", "status"), [("waiting", 409), ("refused", 409), ("there", 204), ("ended", 204)])
+async def test_what_of_a_sample_may_be_deleted(batch, state, status):
+    photo = await batch.added()
+    await batch.sample(photo, state=state)
+    files = await batch.files(photo)
+    assert (await batch.client.delete(f"{API}/photos/{photo}")).status_code == status
+    assert [path.exists() for path in files] == [status == 409] * 2
+
+
+async def test_a_deleted_order_takes_its_samples_along(batch):
+    sent, waiting, of_a_report = [await batch.added() for _ in range(3)]
+    await batch.sample(sent, state="ended")
+    await batch.sample(waiting)
+    await batch.report(of_a_report)
+    gone, kept = await batch.files(sent, waiting), await batch.files(of_a_report)
+    await batch.goes()
+    assert not any(path.exists() for path in gone) and all(path.exists() for path in kept)
+    assert await batch.farm.all(DrukArmySample) == []
+    assert (await batch.row(sent), await batch.row(waiting)) == (None, None)
 
 
 async def test_an_order_takes_its_photos_with_it(batch):

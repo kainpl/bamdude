@@ -14869,6 +14869,12 @@ async def _application_lifespan(app: FastAPI):
             )
     except Exception:
         logging.getLogger(__name__).exception("Timelapse edit jobs could not be reset at startup")
+    from backend.app.services.drukarmy_videos import videos as drukarmy_videos
+
+    try:
+        await drukarmy_videos.start()  # the videos of test prints cut off by the end of the last run begin anew
+    except Exception:
+        logging.getLogger(__name__).exception("PrintArmy videos could not be taken up at startup")
     # What a killed process left of a streamed model import (its own old ``.part`` files only).
     try:
         from backend.app.services import model_import
@@ -15090,6 +15096,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.label_sender import label_sender
 
     await label_sender.stop()
+    from backend.app.services.drukarmy_videos import videos as drukarmy_videos
+
+    await drukarmy_videos.stop()
     from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
 
     await drukarmy_sync_runtime.stop()  # for a start that failed; ``lifespan`` has stopped a running one
@@ -15356,7 +15365,9 @@ async def lifespan(app: FastAPI):
                 yield
             finally:
                 from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
+                from backend.app.services.drukarmy_videos import videos as drukarmy_videos
 
+                await drukarmy_videos.stop()  # one that is ready lets its test print go
                 # Before the doors close: a pair of tokens the call under way brings could not be stored any more.
                 await drukarmy_sync_runtime.stop()
                 auth_runtime.close_admission()

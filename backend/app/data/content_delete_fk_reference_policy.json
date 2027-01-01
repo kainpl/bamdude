@@ -1150,5 +1150,21 @@
     "target": "projects.id",
     "ondelete": "SET NULL",
     "policy": "The order delete takes the photos no parcel has, files and rows, and leaves the others with their parcel, the link nulled (drukarmy_photos.forget_project) - SQLite keeps FK actions off"
+  },
+  "drukarmy_samples.created_by_id": {
+    "table": "drukarmy_samples",
+    "column": "created_by_id",
+    "nullable": true,
+    "target": "users.id",
+    "ondelete": "SET NULL",
+    "policy": "retain domain history/state; explicitly detach user reference in the same transaction"
+  },
+  "drukarmy_samples.project_id": {
+    "table": "drukarmy_samples",
+    "column": "project_id",
+    "nullable": false,
+    "target": "projects.id",
+    "ondelete": "CASCADE",
+    "policy": "The order delete takes its test prints with it, after their photos and videos (drukarmy_samples.forget_project) - SQLite keeps FK actions off"
   }
 }

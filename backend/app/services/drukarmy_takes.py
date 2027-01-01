@@ -100,6 +100,7 @@ from backend.app.services.drukarmy_reading import (
     card_pictures,
     discarded,
     in_language,
+    kept_check,
     read_report,
     report_sent,
     shared_material,
@@ -155,7 +156,9 @@ async def lock_soon(take_id: int) -> AsyncIterator[None]:
         await asyncio.wait_for(mine.acquire(), _PATIENCE)
     except TimeoutError:
         raise _refusal(
-            409, "drukarmy_busy", "BamDude is sending PrintArmy a parcel of this take. Try again in a minute."
+            409,
+            "drukarmy_busy",
+            "BamDude is sending PrintArmy a parcel or a test print of this take. Try again in a minute.",
         ) from None
     try:
         yield
@@ -478,6 +481,7 @@ class Defects:
 class Reading:
     before: str | None  # the state known until now; None – never read
     facts: TakeFacts
+    words_before: str | None = None  # the curator's, from before the test print that is there now
 
 
 async def look(db: AsyncSession, user: User, take_id: int, listed: tuple[TakeFacts, datetime] | None = None) -> Reading:
@@ -547,14 +551,15 @@ async def keep(db: AsyncSession, take_id: int, facts: TakeFacts, asked_at: datet
             shipped=row.shipped,
             request_state=row.request_state,
             reports=_known_reports(row) or {},
+            check=None,
             parcels=None,
         )
         await db.commit()
         return Reading(before, newer)
-    values = {**_standing(facts, asked_at), **_agreement(row, facts, found, now)}
+    values = {**_standing(facts, asked_at, row.quality), **_agreement(row, facts, found, now)}
     await db.execute(update(DrukArmyTake).where(DrukArmyTake.da_id == take_id).values(**values))
     await db.commit()
-    return Reading(before, facts)
+    return Reading(before, facts, values["quality"]["words_before"])
 
 
 async def note(db: AsyncSession, take_id: int, **values: Any) -> None:
@@ -580,9 +585,12 @@ async def tie(db: AsyncSession, take_id: int, product_id: int) -> None:
     await db.execute(tied.execution_options(synchronize_session=False))
 
 
-def _standing(facts: TakeFacts, asked_at: datetime) -> dict[str, Any]:
-    """What a take's row keeps of the last reading, and when that reading was asked for."""
+def _standing(facts: TakeFacts, asked_at: datetime, quality: dict[str, Any] | None) -> dict[str, Any]:
+    """What a take's row keeps of the last reading, and when that reading was asked for. ``quality`` – what it
+    kept of the test print."""
+    before = facts.check.words if facts.state == "application" else (quality or {}).get("words_before")
     return {
+        "quality": {**kept_check(facts.check), "words_before": before},
         "da_state": facts.state,
         "archived": facts.archived,
         "reserved": facts.reserved,
@@ -870,7 +878,7 @@ async def _make(
     row.request_id, row.request_key = facts.request_id, facts.request_key
     row.user_id, row.account_code = actor.user.id, account
     row.project_id, row.line_id = project.id, intake.line.id
-    for name, value in {**_ANEW, **_standing(facts, asked_at)}.items():
+    for name, value in {**_ANEW, **_standing(facts, asked_at, row.quality)}.items():
         setattr(row, name, value)
     row.agreed, row.correction, row.counted = facts.reserved, -facts.shipped, sorted(facts.reports)
     row.da_product_id = built.da_product.id

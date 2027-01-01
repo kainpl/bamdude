@@ -4,6 +4,8 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import type { DrukArmyRequest, DrukArmyText, DrukArmyUnorderedTake } from '../../api/client';
+import { useUiPreferences } from '../../hooks/useUiPreferences';
+import { formatDateOnly } from '../../utils/date';
 
 export const DRUKARMY_COLORS = [
   'any',
@@ -46,6 +48,14 @@ export function useOptionWords() {
     const said = pick(value);
     return [pick(name) ?? '', said === 'true' ? t('common.yes') : said === 'false' ? t('common.no') : said];
   };
+}
+
+/** When a test print was answered, in a few words; an answer given on the site may have no date here. */
+export function useAnswered() {
+  const { t } = useTranslation();
+  const { data: preferences } = useUiPreferences();
+  return (verdict: 'accepted' | 'rejected', at: string | null | undefined) =>
+    t(`drukarmyCheck.${verdict}`, { date: formatDateOnly(at, undefined, preferences?.date_format) }).trim();
 }
 
 /** The variant in a few words, as it stands beside the product's name: "600, black". */

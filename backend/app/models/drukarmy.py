@@ -8,7 +8,8 @@ DrukArmy is the source; these rows are the links between its things and the Work
 - a *product*, its *variants* and *files*, found by DrukArmy's own keys, never by a name a person
   can change here;
 - a person's *copy* of a file in the library, and the *folders* the copies lie in;
-- a parcel's *report* and the *photos* of the batch (spec drukarmy-shipping).
+- a parcel's *report* and the *photos* of the batch (spec drukarmy-shipping);
+- a test print, the *sample* its curator looks at, with its photos and video (spec drukarmy-quality).
 
 Each table has one writer (``tests/unit/test_drukarmy_tables_have_one_writer.py``), which also
 clears the links when the other side is deleted: SQLite runs no foreign key action and may hand
@@ -274,6 +275,9 @@ class DrukArmyTake(Base):
     #: "settled"}``, the last two – the marks (``drukarmy_lists.Change.id``) of the changes its person was told of and
     #: of those they left as they are. NULL – it never did, as far as is known.
     file_changes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: What was last read of its test print (``drukarmy_reading.kept_check``), and ``words_before`` – the curator's
+    #: words as they stood while the take was last with them: nothing takes those away there (m343).
+    quality: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     #: What the person should know about how the order was made: ``[{"code", …}]``.
     notes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -344,8 +348,73 @@ class DrukArmyReport(Base):
     unshared: Mapped[str | None] = mapped_column(String(WAYBILL_MAX), nullable=True)
 
 
+#: A test print in one of these goes nowhere any more.
+FINISHED_SAMPLES = ("there", "ended")
+
+
+class DrukArmySample(Base):
+    """A test print for the take's curator (m343): an intent, like a report. The row is written by the press,
+    its files go one by one afterwards, and each is looked for by its name before it goes again."""
+
+    __tablename__ = "drukarmy_samples"
+    __table_args__ = (
+        # One on its way at a time: a second press finds it.
+        Index(
+            "ux_drukarmy_samples_one",
+            "take_id",
+            unique=True,
+            sqlite_where=text("state IN ('waiting', 'refused')"),
+            postgresql_where=text("state IN ('waiting', 'refused')"),
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    take_id: Mapped[int] = mapped_column(
+        ForeignKey("drukarmy_takes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: The order its photos are of: it goes with it.
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    # --- what is said of it ---
+    #: How long one kit prints.
+    minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: Takes the place of what the take has there; "" – empties it.
+    comment: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    # --- what stood there at the press: whose answer a refusal is ---
+    rejected_then: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    #: The numbers of the files that were there.
+    known: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    #: The curator's words then.
+    words_then: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # --- how it goes ---
+    #: ``waiting`` · ``refused`` · ``there`` – all of it, or what of it went before its person gave the rest up ·
+    #: ``ended`` – the rest is not to go: it was answered, or there is nobody to show it to.
+    state: Mapped[str] = mapped_column(String(8), nullable=False)
+    #: The time and the comment are written there.
+    fields_there: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    #: What an hour without getting there is counted from: the press, or the end of its video's processing.
+    since: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    #: The last file whose outcome is not known: written before it goes out, put back when nothing got there.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    try_after: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: Why it does not go: an English sentence of our own.
+    reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    #: What its person was told of already.
+    told: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # --- what the curator said of it ---
+    #: ``accepted`` · ``rejected``; NULL – nothing yet.
+    verdict: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    #: As in ``DrukArmyTake.quality``.
+    reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    words: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class DrukArmyPhoto(Base):
-    """A photo of what was printed for an order. It is the order's; a report takes the ones it goes with."""
+    """A photo, or a video (m343), of what was printed for an order. It is the order's; a report or a test print
+    takes the ones it goes with, and a video is never a report's."""
 
     __tablename__ = "drukarmy_photos"
     __table_args__ = {"sqlite_autoincrement": True}
@@ -359,6 +428,17 @@ class DrukArmyPhoto(Base):
     report_id: Mapped[int | None] = mapped_column(
         ForeignKey("drukarmy_reports.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    #: The test print it belongs to (m343); never beside a report.
+    sample_id: Mapped[int | None] = mapped_column(
+        ForeignKey("drukarmy_samples.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: DrukArmy has it, as a file of its test print.
+    arrived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    #: ``processing`` · ``ready`` · ``failed``; NULL – a photo. A video has no file here before it is ready.
+    video: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: Why the video was not made: an English sentence of our own.
+    failure: Mapped[str | None] = mapped_column(String(500), nullable=True)
     #: The file's name in ``DATA_DIR/drukarmy-photos``; the small copy is named after it.
     stored_name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     #: As it was on the device it came from. Shown, never used as a path.

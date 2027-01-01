@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
 from backend.app.core.permissions import Permission
-from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmyTake
+from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmySample, DrukArmyTake
 from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_report import DrukArmyReportAnswer, DrukArmyReportChange, DrukArmyReportIn
@@ -67,16 +67,16 @@ _FOR_GOOD = (
     "drukarmy_photo_lost",
 )
 # Not of the report: whoever asked for the reading has to know.
-_OF_THE_CONNECTION = ("drukarmy_unreachable", "drukarmy_ended", "drukarmy_not_connected", "cloud_credentials_changed")
+OF_THE_CONNECTION = ("drukarmy_unreachable", "drukarmy_ended", "drukarmy_not_connected", "cloud_credentials_changed")
 
 
-def is_due(row: DrukArmyReport, now: datetime) -> bool:
+def is_due(row: DrukArmyReport | DrukArmySample, now: datetime) -> bool:
     """Whether it may be tried now. A moment further away than a pause is a clock that was set back."""
     pauses = (row.try_after, row.sent_at + PAUSE if row.sent_at is not None else None)
-    return not any(_ahead(end, now) for end in pauses)
+    return not any(is_ahead(end, now) for end in pauses)
 
 
-def _ahead(end: datetime | None, now: datetime) -> bool:
+def is_ahead(end: datetime | None, now: datetime) -> bool:
     return end is not None and now < end <= now + PAUSE
 
 
@@ -134,7 +134,7 @@ async def due(db: AsyncSession) -> set[int]:
     return {
         take_id
         for take_id, row in rows
-        if (is_due(row, now) if row.state == "waiting" else not _ahead(row.try_after, now))
+        if (is_due(row, now) if row.state == "waiting" else not is_ahead(row.try_after, now))
     }
 
 
@@ -643,7 +643,7 @@ async def _send(
     except HTTPException as e:  # nothing got there
         await _held_up(db, row, e, **before)
         logger.info("DrukArmy: report %s of take %s was not sent (%s)", row.id, take_id, code_of(e))
-        if code_of(e) in _OF_THE_CONNECTION:
+        if code_of(e) in OF_THE_CONNECTION:
             raise
         return row.state == "refused"
     if number is not None:
@@ -667,7 +667,7 @@ async def not_read(db: AsyncSession, take_id: int, error: HTTPException) -> None
             await _held_up(db, row, error)
     told = _of(take_id).where(DrukArmyReport.id.in_(waybill_to_tell())).execution_options(populate_existing=True)
     for row in list(await db.scalars(told)):
-        if not _ahead(row.try_after, now):
+        if not is_ahead(row.try_after, now):
             await _put(db, row, try_after=now + PAUSE)
     await db.commit()
 
@@ -679,30 +679,42 @@ def _changed() -> HTTPException:
     return _refusal(409, "drukarmy_report_changed", "This report has changed since. Look at it again.")
 
 
-@asynccontextmanager
-async def pressed(db: AsyncSession, report_id: int, *states: str) -> AsyncIterator[DrukArmyReport]:
+def pressed(db: AsyncSession, report_id: int, *states: str) -> AbstractAsyncContextManager[DrukArmyReport]:
     """A report in one of these states, for a person to change it; committed after it."""
+    missing = HTTPException(status_code=404, detail="Report not found")
+    return held_row(db, DrukArmyReport, report_id, states, missing=missing, changed=_changed())
+
+
+@asynccontextmanager
+async def held_row[T: (DrukArmyReport, DrukArmySample)](
+    db: AsyncSession,
+    model: type[T],
+    row_id: int,
+    states: Sequence[str],
+    *,
+    missing: HTTPException,
+    changed: HTTPException,
+) -> AsyncIterator[T]:
+    """Something that goes to DrukArmy for a take, in one of these states, for a person to change it; committed
+    after it."""
     take = await db.scalar(
         select(DrukArmyTake)
-        .join(DrukArmyReport, DrukArmyReport.take_id == DrukArmyTake.id)
-        .where(DrukArmyReport.id == report_id)
+        .join(model, model.take_id == DrukArmyTake.id)
+        .where(model.id == row_id)
         .execution_options(populate_existing=True)
     )
     await db.commit()
     if take is None:
-        raise HTTPException(status_code=404, detail="Report not found")
+        raise missing
     async with drukarmy_takes.lock_soon(take.da_id):
-        if take.project_id is not None:  # before the report, as whoever deletes the order takes them
+        if take.project_id is not None:  # before the row, as whoever deletes the order takes them
             await lock_order(db, take.project_id)
-        await take_write_lock(db, DrukArmyReport.__table__, report_id)
+        await take_write_lock(db, model.__table__, row_id)
         row = await db.scalar(
-            select(DrukArmyReport)
-            .where(DrukArmyReport.id == report_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+            select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True)
         )
         if row is None or row.state not in states:
-            raise _changed()
+            raise changed
         yield row
         await db.commit()
 

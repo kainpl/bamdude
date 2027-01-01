@@ -12,7 +12,7 @@ import { mockWorkingPlanApi } from '../../fixtures/workingPlan';
  * show 4 at the very counts the server planned, before anything is edited.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type MockInstance } from 'vitest';
 import { screen, fireEvent, waitFor, within, cleanup, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -21,11 +21,14 @@ import { render, getByHint } from '../../utils';
 import { strayZeroTextNodes } from '../../domHelpers';
 import { api, ApiError } from '../../../api/client';
 import type {
+  DrukArmyCheck,
+  DrukArmySampleKit,
   Order,
   OrderForecastDetail,
   OrderNeeds,
   OrderPlan,
   PlanAlternative,
+  PlanEnqueueItem,
   PlanRow as PlanRowData,
   Permission,
   PlateRecipe,
@@ -35,6 +38,7 @@ import type {
 import { DEFAULT_PRINT_OPTIONS } from '../../../components/PrintModal/types';
 import { PlanBlock } from '../../../components/projects/PlanBlock';
 import { ORDER_VIEW_KEYS } from '../../../utils/queryInvalidation';
+import { CHECK, ORDER as TAKEN } from '../../fixtures/drukarmy';
 import { FORECAST_DEFAULTS } from '../../wireDefaults';
 
 /** What the mocked `useAuth` grants — reset in `beforeEach`, narrowed per test. */
@@ -2839,4 +2843,147 @@ describe('PlanBlock', () => {
 
   });
 
+});
+
+/** An order made of a PrintArmy request: two lines of the product that was taken, the first of them the take's, and
+ *  one of another product. */
+const takenOrder = {
+  ...order,
+  drukarmy_request_id: 48213,
+  lines: [order.lines[0], { ...order.lines[0], id: 20, sort_order: 1 }, { ...order.lines[0], id: 30, product_id: 8, product_name: 'Box', sort_order: 2 }],
+} as unknown as Order;
+const takenPlan: OrderPlan = {
+  ...plan,
+  lines: [plan.lines[0], { ...plan.lines[0], line_id: 20 }, { ...plan.lines[0], line_id: 30, product_id: 8, product_name: 'Box' }],
+};
+/** Two prints of the small plate make a kit of line 10. */
+const KIT: DrukArmySampleKit = { line_id: 10, others: [20], rows: [{ ...plan.lines[0].rows[1], count: 2 }], minutes: 60, busy: false };
+const ONE_KIT = 'Only one kit';
+const FIRST = 'PrintArmy has not accepted a test print yet. Print one kit first.';
+const TOO_EARLY = 'The curator has the test print. It is too early to print the whole batch.';
+
+describe('PlanBlock: a test print first', () => {
+  let kit: MockInstance;
+  let sent: MockInstance;
+  const checked = (check: Partial<DrukArmyCheck> | null, over: Partial<DrukArmySampleKit> = {}) => {
+    vi.spyOn(api, 'drukarmyOrder').mockResolvedValue({ ...TAKEN, line_id: 10, check: check && { ...CHECK, ...check } });
+    kit = vi.spyOn(api, 'drukarmySampleKit').mockResolvedValue({ ...KIT, ...over });
+  };
+  const send = async () => {
+    fireEvent.click(await screen.findByTestId('plan-enqueue-all'));
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    return sent.mock.calls[0][1].items.map(({ line_id, plate_id, count }: PlanEnqueueItem) => [line_id, plate_id, count]);
+  };
+  const WHOLE = [[10, 100, 1], [10, 200, 1], [20, 100, 1], [20, 200, 1], [30, 100, 1], [30, 200, 1]];
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockWorkingPlanApi();
+    auth.granted = new Set(['orders:read', 'orders:update', 'products:read', 'queue:create', 'printers:control']);
+    vi.spyOn(api, 'getOrderPlan').mockResolvedValue(takenPlan);
+    vi.spyOn(api, 'getOrderPrintOptions').mockResolvedValue({ overrides: {}, models: [] });
+    vi.spyOn(api, 'getProductPlates').mockResolvedValue(plates);
+    vi.spyOn(api, 'getUiPreferences').mockResolvedValue({ currency: 'UAH' } as never);
+    vi.spyOn(api, 'getPrinters').mockResolvedValue(farm);
+    vi.spyOn(api, 'getModelCompatibility').mockResolvedValue({ models: {} });
+    vi.spyOn(api, 'getOrderForecast').mockResolvedValue(EMPTY_FORECAST);
+    vi.spyOn(api, 'getOrderFilament').mockResolvedValue(EMPTY_NEEDS);
+    sent = vi.spyOn(api, 'enqueueOrderPlan').mockResolvedValue({ created: [] });
+  });
+
+  it.each(['needed', 'rejected'] as const)('warns while it is %s, and plans one kit', async (state) => {
+    checked({ state });
+    render(<PlanBlock order={takenOrder} canEdit />);
+    expect(await screen.findByText(FIRST)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: ONE_KIT }));
+    // The line of the take – one kit; its product's other line – nothing; the other product's line as it was.
+    expect(await send()).toEqual([[10, 200, 2], [30, 100, 1], [30, 200, 1]]);
+  });
+
+  it('plans one kit of an order that is printed already: the returned one does not count', async () => {
+    checked({ state: 'rejected' });
+    vi.spyOn(api, 'getOrderPlan').mockResolvedValue({ ...plan, lines: takenPlan.lines.map((line) => ({ ...line, rows: [], outstanding_before: [], unsatisfiable: [] })) });
+    render(<PlanBlock order={takenOrder} canEdit />);
+    expect(await screen.findByTestId('plan-empty')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: ONE_KIT }));
+    expect(await send()).toEqual([[10, 200, 2]]);
+  });
+
+  it.each([
+    ['something of the line is queued', { busy: true }],
+    ['a part of it is not sliced', { rows: [], minutes: null }],
+    ['the line is gone', { line_id: null, others: [], rows: [] }],
+  ])('has no button while %s', async (_, over) => {
+    checked({ state: 'needed' }, over);
+    render(<PlanBlock order={takenOrder} canEdit />);
+    await screen.findByText(FIRST);
+    await waitFor(() => expect(kit).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: ONE_KIT })).toBeNull();
+  });
+
+  it('has no button for a reader who plans nothing', async () => {
+    checked({ state: 'needed' });
+    render(<PlanBlock order={takenOrder} canEdit={false} />);
+    await screen.findByText(FIRST);
+    expect(screen.queryByRole('button', { name: ONE_KIT })).toBeNull();
+    expect(kit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the curator looks', 'curator', TOO_EARLY],
+    ['it is on its way', 'going', 'The curator has not seen the test print yet. It is too early to print the whole batch.'],
+  ] as const)('says it is too early while %s', async (_, state, words) => {
+    checked({ state });
+    render(<PlanBlock order={takenOrder} canEdit />);
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: ONE_KIT })).toBeNull();
+    expect(kit).not.toHaveBeenCalled();
+    // Nothing is forbidden.
+    expect(await send()).toEqual(WHOLE);
+  });
+
+  it('says it where the whole plan is confirmed, and leaves one kit there too', async () => {
+    checked({ state: 'needed' });
+    render(<PlanBlock order={takenOrder} canEdit queueRequest={{ requestedAt: 0 }} onQueueRequestClose={vi.fn()} />);
+    const review = await screen.findByRole('dialog');
+    expect(await within(review).findByText(FIRST)).toBeInTheDocument();
+    expect(await within(review).findByText('Total: 6 print runs')).toBeInTheDocument();
+    fireEvent.click(within(review).getByRole('button', { name: ONE_KIT }));
+    const button = within(review).getByRole('button', { name: 'Send to auto queue' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(sent.mock.calls[0][1].items.map(({ line_id, count }: PlanEnqueueItem) => [line_id, count])).toEqual([[10, 2], [30, 1], [30, 1]]);
+  });
+
+  it('says it when a line of the product is confirmed, and not of another product', async () => {
+    checked({ state: 'curator' });
+    const review = (lineId: number) => <PlanBlock order={takenOrder} canEdit queueRequest={{ lineId, requestedAt: 0 }} onQueueRequestClose={vi.fn()} />;
+    const { rerender } = render(review(20));
+    expect(await within(await screen.findByRole('dialog')).findByText(TOO_EARLY)).toBeInTheDocument();
+    rerender(review(30));
+    await waitFor(() => expect(within(screen.getByRole('dialog')).queryByText(TOO_EARLY)).toBeNull());
+  });
+
+  it.each([
+    ['whose test print is accepted', takenOrder, { state: 'accepted' }],
+    ['whose take is over', takenOrder, { state: 'over' }],
+    ['that needs no check', takenOrder, null],
+  ] as const)('asks nothing of an order %s', async (_, shown, check) => {
+    checked(check);
+    render(<PlanBlock order={shown} canEdit />);
+    await waitFor(() => expect(api.drukarmyOrder).toHaveBeenCalled());
+    expect(await send()).toEqual(WHOLE);
+    expect(screen.queryByText(/test print/)).toBeNull();
+    expect(kit).not.toHaveBeenCalled();
+  });
+
+  it('asks PrintArmy’s part nothing for an order of our own', async () => {
+    checked({ state: 'needed' });
+    render(<PlanBlock order={{ ...takenOrder, drukarmy_request_id: null }} canEdit />);
+    expect(await send()).toEqual(WHOLE);
+    expect(api.drukarmyOrder).not.toHaveBeenCalled();
+    expect(kit).not.toHaveBeenCalled();
+  });
 });

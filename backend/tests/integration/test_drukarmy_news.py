@@ -86,13 +86,13 @@ async def answers(kept) -> None:  # noqa: F811
         (
             "application",
             {"state": "rejected", "curator_comment": "Слабкі шари"},
-            "взяття повернуто",
+            "зразок повернуто",
             "Причина куратора: Слабкі шари",
         ),
         (
             "application",
             {"state": "rejected"},
-            "взяття повернуто",
+            "зразок повернуто",
             "Куратор повернув зразок без пояснення.",
         ),
         (
@@ -278,7 +278,7 @@ async def test_a_returned_take_is_not_cancelled_by_itself(kept):  # noqa: F811
     await kept.of(state="application", print_details={"print_weight": 600})
     kept.there.one(kept.number)["state"] = "rejected"
     await kept.lives(4)
-    assert await headlines(kept) == ["взяття повернуто"]
+    assert await headlines(kept) == ["зразок повернуто"]
 
 
 async def test_a_completed_order_not_shipped_is_told(kept):  # noqa: F811

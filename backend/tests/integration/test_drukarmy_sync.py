@@ -1213,6 +1213,27 @@ async def test_waiting_for_the_verdict_keeps_it(kept):
     assert (kept.there.one(kept.number)["state"], kept.touches()) == ("application", 9)
 
 
+async def test_what_is_kept_of_the_check(kept):
+    """The words stay there for good: which ones stood while the curator had it last is what tells new ones."""
+
+    async def read() -> tuple:
+        await kept.passes(ROUND)
+        said = (await kept.row()).quality
+        return [name for _, name, _ in said["files"]], len(said["reasons"]), said["words"], said["words_before"]
+
+    await kept.of(state="application")
+    assert await read() == ([], 0, None, None)
+    kept.there.hand_in(kept.number, "one.jpg")
+    kept.there.answer(kept.number, "rejected", words="Перше")
+    assert await read() == (["one.jpg"], 1, "Перше", None)
+    kept.there.hand_in(kept.number, "two.jpg")
+    assert await read() == (["one.jpg", "two.jpg"], 1, "Перше", "Перше")
+    kept.there.answer(kept.number, "rejected")
+    assert await read() == (["one.jpg", "two.jpg"], 1, "Перше", "Перше")
+    kept.there.answer(kept.number, "accepted", words="Друге")
+    assert await read() == (["one.jpg", "two.jpg"], 1, "Друге", "Перше")
+
+
 async def test_a_forgotten_queue_keeps_it_for_three_days(kept):
     await kept.of(print_details={"print_weight": 200})
     await kept.queues()

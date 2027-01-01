@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Download, ExternalLink, FileText, Loader2, RotateCcw, Send } from 'lucide-react';
 
-import { api, type DrukArmyNote, type DrukArmyOrder, type DrukArmyOrderFile, type Order } from '../../api/client';
+import { api, type DrukArmyNote, type DrukArmyOrder, type DrukArmyOrderFile, type DrukArmyPhoto, type Order } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import type { DateFormat } from '../../utils/date';
 import { invalidateDrukarmyFiles, invalidateOrderViews } from '../../utils/queryInvalidation';
@@ -20,19 +20,33 @@ import { NextPhotos } from './NextPhotos';
 import { OrderFiles } from './OrderFiles';
 import { OrderTake } from './OrderTake';
 import { goesNow } from './parcels';
+import { QualityCheck } from './QualityCheck';
 import { RequestModal } from './RequestModal';
 import { useVariantWords } from './requestText';
 import { Shipments } from './Shipments';
 import type { SiteParcel } from './useShipReport';
+import { useVideoUpload } from './useVideoUpload';
 
-/** Our own server is asked, and only while files, our number or a report are on their way. */
+/** Our own server is asked, and only while something is on its way: files, our number, a report, a test print. */
 const POLL_MS = 3000;
 /** DrukArmy does not answer: BamDude itself asks it again in some minutes. */
 const NO_ANSWER_POLL_MS = 30_000;
 const onTheWay = ({ state, updating, left }: DrukArmyOrderFile) => !left && (updating || state === 'waiting' || state === 'loading');
-const pollEvery = ({ take, files, shipments, sync_held }: DrukArmyOrder) => {
-  if (files.some(onTheWay) || (!sync_held && shipments.some(goesNow))) return POLL_MS;
-  if (take.sending === null) return false;
+const isProcessed = ({ video }: DrukArmyPhoto) => video?.state === 'processing';
+/** How often a page asks how far the test print is; false – nothing of it changes by itself. */
+const pollCheck = ({ check, photos, take, sync_held }: DrukArmyOrder) => {
+  const sample = check?.sample;
+  if (photos.some(isProcessed) || sample?.files.some(isProcessed)) return POLL_MS;
+  if (check?.state !== 'going' || sample?.state !== 'waiting') return false;
+  if (sample.going !== null) return POLL_MS;
+  // It is looked after all the same: the last file has just got there, or a better time is waited for.
+  return !sync_held && take.connected && (sample.reason === null ? POLL_MS : NO_ANSWER_POLL_MS);
+};
+const pollEvery = (block: DrukArmyOrder) => {
+  const { take, files, shipments, sync_held } = block;
+  const check = pollCheck(block);
+  if (files.some(onTheWay) || (!sync_held && shipments.some(goesNow)) || check === POLL_MS) return POLL_MS;
+  if (take.sending === null) return check;
   return take.no_answer ? NO_ANSWER_POLL_MS : POLL_MS;
 };
 
@@ -75,6 +89,7 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
   const preferences = useQuery({ queryKey: ['ui-preferences'], queryFn: api.getUiPreferences });
   const [cardOpen, setCardOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  const video = useVideoUpload(orderId);
   const load = useMutation({
     mutationFn: (newer: boolean) => api.drukarmyLoadFiles(orderId, newer),
     onSuccess: (answer) => keepOrderBlock(queryClient, orderId, answer),
@@ -150,13 +165,14 @@ export function OrderDrukarmy({ order, canEdit, onOrderAction, headingLevel = 2 
     >
       <div className="space-y-3">
         <OrderTake orderId={orderId} active={active} block={data} canEdit={canEdit} onOrderAction={onOrderAction} />
+        {data.check && <QualityCheck order={order} block={data} check={data.check} video={video} canEdit={canEdit} />}
         {data.shipments.length > 0 && (
           <section>
             <p className="text-sm font-medium text-white">{t('drukarmyShip.parcels')}</p>
             <Shipments shipments={data.shipments} of={{ orderId, block: data, onIssue: (there) => onOrderAction('fulfil', there) }} />
           </section>
         )}
-        <NextPhotos orderId={orderId} photos={data.photos} ships={data.shipping !== null} active={active} />
+        <NextPhotos orderId={orderId} block={data} video={video} canEdit={canEdit} active={active} />
         {data.files.length > 0 && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">

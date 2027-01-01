@@ -26,6 +26,12 @@ from backend.app.services import library_file_photos as photos
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 
+@pytest.fixture(autouse=True)
+def _open_store():
+    """A full restore in an earlier test of this process closes it for good."""
+    photos.photo_writes.reopen()
+
+
 def _jpeg() -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (32, 16), (200, 30, 30)).save(buffer, "JPEG")

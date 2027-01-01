@@ -73,6 +73,36 @@ class Parcel:
 
 
 @dataclass(frozen=True)
+class CheckFile:
+    """A file of a test print that is there, known by the name it came with."""
+
+    number: int
+    name: str
+    video: bool
+
+
+@dataclass(frozen=True)
+class Reason:
+    """Why a test print was returned, and where DrukArmy writes how to put it right."""
+
+    text: DrukArmyText
+    article: DrukArmyText
+
+
+@dataclass(frozen=True)
+class Check:
+    """What a take says of its test print. The reasons and the words stay there when a new one is sent."""
+
+    files: tuple[CheckFile, ...]
+    passed: bool  # this person has passed the check of this product
+    reasons: tuple[Reason, ...]
+    words: str | None  # the curator's
+    comment: str | None  # the maker's
+    minutes: int | None
+    has_video: bool  # the curator's own, of what is looked at
+
+
+@dataclass(frozen=True)
 class TakeFacts:
     take_id: int
     state: str
@@ -95,7 +125,7 @@ class TakeFacts:
     updated_at: datetime | None
     days: int  # without a change, until DrukArmy warns that it will take it back
     photos: bool  # of a test print, for the curator
-    verdict: DrukArmyText  # why the curator refused them, without markup
+    check: Check | None  # None – these are the stored numbers, as with ``parcels``
     request_state: str | None
     reports: Mapping[int, Report]
     parcels: tuple[Parcel, ...] | None  # None – these are the stored numbers, and nothing is said of its reports
@@ -131,6 +161,7 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
     # Whose earlier take of the product passed the check prints at once: their site says "accepted" too.
     if state == "application" and raw.get("has_accepted_before") is True:
         state = "accepted"
+    check = _check(raw)
     return TakeFacts(
         take_id=take_id,
         state=state,
@@ -156,8 +187,8 @@ def take_facts(raw: dict[str, Any]) -> TakeFacts:
         infill_type_id=_int(product.get("product_infill_type_id")),
         updated_at=_second(raw.get("updated_at")),
         days=_days(_dict(raw.get("print_details")).get("print_weight")),
-        photos=bool(_list(raw.get("quality_checks"))),
-        verdict=_verdict(raw),
+        photos=bool(check.files),
+        check=check,
         request_state=_str(request.get("state")),
         reports={
             number: read_report(entry)
@@ -232,16 +263,95 @@ def _days(weight: object) -> int:
     return math.ceil(grams / _GRAMS_A_DAY) if grams is not None and grams > 0 else _DAYS_WITHOUT_WEIGHT
 
 
-def _verdict(raw: dict[str, Any]) -> DrukArmyText:
-    reasons = [_dict(entry) for entry in _list(raw.get("reject_reasons"))]
-    comment = _words(_str(raw.get("curator_comment")))
+#: What DrukArmy writes by itself where the curator wrote nothing.
+_SERVICE_WORDS = re.compile(r"(?:approved by|auto-accepted because) .+", re.IGNORECASE)
 
-    def said(first: str, other: str) -> str | None:
-        words = [_str(r.get(first)) or _str(r.get("value")) or _str(r.get(other)) for r in reasons]
-        listed = "; ".join(word for word in words if word)
-        return f"{listed.rstrip('.')}. {comment}" if listed and comment else listed or comment or None
 
-    return DrukArmyText(uk=said("reason_uk", "reason_en"), en=said("reason_en", "reason_uk"))
+def curators_words(text: str | None) -> str | None:
+    """What the curator wrote, without markup."""
+    words = _words(_str(text))
+    return words if words and not _SERVICE_WORDS.fullmatch(words) else None
+
+
+def _check(raw: dict[str, Any]) -> Check:
+    minutes = _int(raw.get("time_to_print"))
+    return Check(
+        files=tuple(
+            CheckFile(
+                number, _str(row.get("filename")) or "", (_str(row.get("content_type")) or "").startswith(_MOVING)
+            )
+            for row in map(_dict, _list(raw.get("quality_checks")))
+            if (number := _int(row.get("id"))) is not None
+        ),
+        passed=raw.get("quality_check_passed") is True,
+        reasons=tuple(filter(None, map(_reason, map(_dict, _list(raw.get("reject_reasons")))))),
+        words=curators_words(_str(raw.get("curator_comment"))),
+        comment=_str(raw.get("quality_check_comment")),
+        minutes=minutes if minutes is not None and minutes > 0 else None,
+        has_video=raw.get("product_has_check_video") is True,
+    )
+
+
+def kept_check(check: Check) -> dict[str, Any]:
+    """As ``DrukArmyTake.quality`` keeps it."""
+    return {
+        "files": [[file.number, file.name, file.video] for file in check.files],
+        "passed": check.passed,
+        "reasons": kept_reasons(check.reasons),
+        "words": check.words,
+        "comment": check.comment,
+        "minutes": check.minutes,
+        "has_video": check.has_video,
+    }
+
+
+def kept_reasons(reasons: Sequence[Reason]) -> list[dict[str, Any]]:
+    return [{"text": reason.text.model_dump(), "article": reason.article.model_dump()} for reason in reasons]
+
+
+def read_reasons(kept: list[dict[str, Any]] | None) -> tuple[Reason, ...]:
+    return tuple(Reason(DrukArmyText(**entry["text"]), DrukArmyText(**entry["article"])) for entry in kept or ())
+
+
+def read_check(kept: dict[str, Any] | None) -> Check | None:
+    """What was last read of it; None – nothing was, yet."""
+    if kept is None:
+        return None
+    return Check(
+        files=tuple(CheckFile(*entry) for entry in kept["files"]),
+        reasons=read_reasons(kept["reasons"]),
+        **{name: kept[name] for name in ("passed", "words", "comment", "minutes", "has_video")},
+    )
+
+
+#: A recording of a voice alone is no photo either.
+_MOVING = ("video/", "audio/")
+
+
+def _reason(raw: dict[str, Any]) -> Reason | None:
+    uk, en, value = (_str(raw.get(name)) for name in ("reason_uk", "reason_en", "value"))
+    if not (uk or en or value):
+        return None
+    article = DrukArmyText(uk=_article(raw.get("article_uk_url")), en=_article(raw.get("article_en_url")))
+    return Reason(DrukArmyText(uk=uk or value or en, en=en or value or uk), article)
+
+
+def _article(value: object) -> str | None:
+    """A page of their school: they say its path on the site."""
+    link = _str(value)
+    if link and link.startswith("/") and not link.startswith("//"):
+        link = drukarmy.SITE + link
+    return link if drukarmy.is_page_link(link) else None
+
+
+def verdict(check: Check, words: str | None) -> DrukArmyText:
+    """Why the curator returned it, in one line: the reasons they chose, and what they wrote of it (``words``)."""
+
+    def said(lang: str) -> str | None:
+        listed = "; ".join(word for reason in check.reasons if (word := in_language(reason.text, lang)))
+        return f"{listed.rstrip('.')}. {words}" if listed and words else listed or words
+
+    return DrukArmyText(uk=said("uk"), en=said("en"))
 
 
 def _options(variant: dict[str, Any]) -> tuple[DrukArmyOption, ...]:

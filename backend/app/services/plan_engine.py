@@ -1275,6 +1275,25 @@ def unplanned_units(figs: LineFigures, queued: Mapping[int, int]) -> int:
     return units
 
 
+def line_candidates(
+    line: ProjectLine, recipes: Iterable[Candidate], resources: dict | None, capacity: FleetCapacity | None
+) -> list[Candidate]:
+    """The plates of its product that may print for a line: sliced, of its material, and for a printer its order
+    may use."""
+    from backend.app.services.order_resources import constrained, recipe_permitted
+
+    return [
+        row
+        for row in recipes
+        if row[2].sliced
+        and line_accepts_materials(line, row[2].materials)
+        and recipe_permitted(
+            resources, row[2].printer_model, allow_compatible=bool(capacity and capacity.allow_compatible)
+        )
+        and (not constrained(resources) or capacity is None or capacity.eligible(_model_key(row[2].printer_model)))
+    ]
+
+
 def plan_lines(
     ctx: OrderContext,
     figures: dict[int, LineFigures],
@@ -1303,7 +1322,7 @@ def plan_lines(
     The names ride out with the plan (see :class:`OrderPlan`) — they come from
     the context this function was handed, so no caller need re-read them.
     """
-    from backend.app.services.order_resources import constrained, permits, recipe_permitted
+    from backend.app.services.order_resources import constrained, permits
 
     resources = getattr(ctx.project, "printer_resources", None)
     if capacity is not None:
@@ -1322,16 +1341,7 @@ def plan_lines(
         already = queued.get(line.id) or {}
         outstanding = {pf.part_id: lacking(pf, already) for pf in parts}
         recipes = recipes_by_product.get(line.product_id) or []
-        candidates = [
-            row
-            for row in recipes
-            if row[2].sliced
-            and line_accepts_materials(line, row[2].materials)
-            and recipe_permitted(
-                resources, row[2].printer_model, allow_compatible=bool(capacity and capacity.allow_compatible)
-            )
-            and (not constrained(resources) or capacity is None or capacity.eligible(_model_key(row[2].printer_model)))
-        ]
+        candidates = line_candidates(line, recipes, resources, capacity)
         rows, surplus, line_truncated = cover(
             outstanding, candidates, counted, price_per_gram, capacity, compact_equivalent=False, deadline=deadline
         )
@@ -1616,6 +1626,15 @@ async def _current_fleet_capacity(
     )
 
 
+async def order_capacity(db: AsyncSession, resources: dict | None) -> FleetCapacity:
+    """The farm as an order may use it: the printers it is limited to, and its rule about paused queues."""
+    from backend.app.services.order_resources import includes_paused_queues, permits
+
+    capacity = await _current_fleet_capacity(db, include_paused_queues=includes_paused_queues(resources))
+    capacity.machines = [m for m in capacity.machines if permits(resources, m.printer_id, m.model)]
+    return capacity
+
+
 async def plan_for_orders(
     db: AsyncSession,
     project_ids: list[int],
@@ -1723,7 +1742,9 @@ __all__ = [
     "counted_parts_by_line",
     "cover",
     "lacking",
+    "line_candidates",
     "line_yield",
+    "order_capacity",
     "plan_for_order",
     "plan_for_orders",
     "plan_lines",

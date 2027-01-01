@@ -112,6 +112,11 @@
       "asks": "There is a report like it on the site: say whether it is this one.",
       "waits": "PrintArmy does not have it yet, and BamDude keeps trying."
     },
+    "sample_unsent": {
+      "headline": "the sample was not sent",
+      "what": "The sample did not reach PrintArmy's curator. {reason}",
+      "waits": "BamDude keeps trying."
+    },
     "no_order": "the order was deleted",
     "day": "%Y-%m-%d"
   }

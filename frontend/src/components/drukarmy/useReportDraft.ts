@@ -13,8 +13,10 @@ interface Start {
   comment?: string;
 }
 
-/** What a dispatch note tells PrintArmy, as a person fills it in: the way, the photos, the comment. */
-export function useReportDraft(photos: DrukArmyPhoto[], start: Start) {
+/** What a dispatch note tells PrintArmy, as a person fills it in: the way, the photos, the comment. A video never
+ *  goes with a parcel. */
+export function useReportDraft(files: DrukArmyPhoto[], start: Start) {
+  const photos = useMemo(() => files.filter(({ video }) => video === null), [files]);
   // Until a person says otherwise it follows what the server answers.
   const [method, setMethod] = useState<DrukArmyMethod | null>(null);
   const [picked, setPicked] = useState<number[] | null>(start.chosen ?? null);
