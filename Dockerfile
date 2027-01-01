@@ -1,5 +1,5 @@
 # Build frontend
-FROM node:22-bookworm-slim AS frontend-builder
+FROM node:26-trixie-slim AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -14,7 +14,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Generate client packages at build time; the farm never installs Node/npm for MCP.
-FROM node:22-bookworm-slim AS ai-package-builder
+FROM node:26-trixie-slim AS ai-package-builder
 WORKDIR /app
 COPY integrations/mcp-adapter/package*.json ./integrations/mcp-adapter/
 RUN --mount=type=cache,target=/root/.npm npm --prefix integrations/mcp-adapter ci --ignore-scripts
@@ -24,7 +24,6 @@ COPY backend/app/core/config.py ./backend/app/core/config.py
 RUN npm --prefix integrations/mcp-adapter run build
 
 # Production image — Debian Trixie picks up ffmpeg 5→7 and OpenSSL 3.0→3.3.
-# Frontend-builder above stays on Bookworm until Node.js publishes Trixie variants.
 FROM python:3.12-slim-trixie
 
 WORKDIR /app
