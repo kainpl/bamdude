@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
+import { Markings } from './Markings';
 import { Button } from '../Button';
 
 export function NpWaybill({ id, waybill }: { id: number; waybill: string | null }) {
@@ -28,7 +29,7 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
     <details className="my-2 space-y-2 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">{t('npBill.title')}</summary>
       {query.data?.needs_check && <p role="alert">{t('npBill.unknown')}</p>}
-      {query.data?.waybill ? <p>{t('npBill.linked', { number: query.data.waybill, places: query.data.places })}</p> :
+      {query.data?.waybill ? <><p>{t('npBill.linked', { number: query.data.waybill, places: query.data.places })}</p><Markings booking={query.data} /></> :
         query.isSuccess && <div className="flex flex-wrap items-center gap-2">
           <input className="rounded border border-bambu-gray/40 bg-bambu-dark p-2 text-white" inputMode="numeric"
             aria-label={t('npBill.number')} maxLength={14} value={number} onChange={e => setNumber(e.target.value.trim())} />

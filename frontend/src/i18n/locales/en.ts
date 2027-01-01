@@ -5410,6 +5410,12 @@ export default {
     remove: "Remove booking · ~₴{{price}}",
     check: "Issued. Check the waybill before continuing.",
   },
+  npMark: {
+    save: "Save Nova Poshta markings",
+    page: "Place {{place}}",
+    original: "Original PDF",
+    failed: "Cannot verify this set of labels. Check the shipment in Nova Poshta.",
+  },
   drukarmyShip: {
     title: 'PrintArmy',
     report: 'Report to PrintArmy',

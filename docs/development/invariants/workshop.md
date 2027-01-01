@@ -1,5 +1,7 @@
 # Invariants: The Workshop: orders, products, stock
 
+Only the booking owner may fetch private Nova Poshta markings. Place zero holds the unmodified master. Individual pages follow the carrier's sequence and must be complete, distinct and square. No shipment creation or retries on download.
+
 A carrier booking commits with the issue and optional report before the sole external save. A missing waybill holds the report, including on a full refresh. Reconcile by operation and issue instead of creating a second issue.
 
 Reserve a single carrier request per issue before saving a waybill. A lost response leaves the operation for manual reconciliation with a matching account document and operation ID. Never replay save. BAMDUDE_NP_CREATE=1 enables creation only for explicitly configured operators. Corrections and cancellation stay with the carrier pending contract validation.

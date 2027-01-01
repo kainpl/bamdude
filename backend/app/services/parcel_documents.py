@@ -33,7 +33,9 @@ def current(doc: ParcelDocument, issue: StockIssue, report: DrukArmyReport) -> b
 async def versions(db: AsyncSession, report_id: int):
     issue, report = await _issue(db, report_id)
     docs = await db.scalars(
-        select(ParcelDocument).where(ParcelDocument.issue_id == issue.id).order_by(ParcelDocument.id.desc())
+        select(ParcelDocument)
+        .where(ParcelDocument.issue_id == issue.id, ParcelDocument.kind == STICKER)
+        .order_by(ParcelDocument.id.desc())
     )
     return [
         {
@@ -51,7 +53,9 @@ async def versions(db: AsyncSession, report_id: int):
 async def read(db: AsyncSession, report_id: int, document_id: int) -> bytes:
     issue, _ = await _issue(db, report_id)
     content = await db.scalar(
-        select(ParcelDocument.content).where(ParcelDocument.id == document_id, ParcelDocument.issue_id == issue.id)
+        select(ParcelDocument.content).where(
+            ParcelDocument.id == document_id, ParcelDocument.issue_id == issue.id, ParcelDocument.kind == STICKER
+        )
     )
     if content is None:
         raise _refusal(404, "parcel_document_missing", "No such document for this report.")

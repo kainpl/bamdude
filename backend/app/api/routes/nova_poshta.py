@@ -12,7 +12,7 @@ from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.stock_issue import NpBooking
 from backend.app.models.user import User
-from backend.app.services import nova_poshta as np, np_booking, np_quote
+from backend.app.services import nova_poshta as np, np_booking, np_markings, np_quote
 
 router = APIRouter(prefix="/nova-poshta", tags=["stock"])
 
@@ -126,6 +126,41 @@ async def attach(
     issue_id: int, body: np_booking.Attach, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
 ) -> np_booking.Status:
     return await np_booking.attach(db, issue_id, user, body)
+
+
+@router.get("/issues/{issue_id}/markings")
+async def markings(issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)):
+    return await np_markings.saved(db, await np_markings.confirmed(db, user, issue_id))
+
+
+@router.post("/issues/{issue_id}/markings")
+async def obtain_markings(
+    issue_id: int, operation: UUID, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+):
+    return await np_markings.obtain(db, user, issue_id, operation)
+
+
+@router.get("/issues/{issue_id}/markings/{place}.pdf", response_class=Response)
+async def download_marking(
+    issue_id: int, place: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+):
+    from backend.app.models.stock_issue import ParcelDocument
+
+    row = await np_markings.confirmed(db, user, issue_id)
+    content = await db.scalar(
+        np_markings.current(row).where(ParcelDocument.place == place).with_only_columns(ParcelDocument.content)
+    )
+    if not content:
+        raise HTTPException(404, "No marking for this place.")
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'attachment; filename="marking-{issue_id}-{place}.pdf"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/directory")
