@@ -7,6 +7,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.app.services.slicer_api import SidecarVersion
+
 DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "slicer_wrapper"
 
 
@@ -17,7 +19,7 @@ class BundleMismatch(RuntimeError):
 @dataclass(frozen=True)
 class Bundle:
     path: Path
-    sidecar_version: int
+    sidecar_version: SidecarVersion
     commit: str
 
 
@@ -26,7 +28,10 @@ def verified_bundle(directory: Path = DIRECTORY) -> Bundle:
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         path = directory / manifest["file"]
         content = path.read_bytes()
-        found = Bundle(path=path, sidecar_version=int(manifest["sidecar_version"]), commit=manifest["commit"])
+        version = SidecarVersion.parse(manifest["sidecar_version"])
+        if version is None:
+            raise ValueError("no version")
+        found = Bundle(path=path, sidecar_version=version, commit=manifest["commit"])
         recorded = manifest["sha256"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise BundleMismatch(f"the slicer service cannot be read: {type(exc).__name__}") from exc

@@ -25,7 +25,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.app.schemas.slicer import MixEdit, PresetRef, SliceRequest
-from backend.app.services.slicer_api import ResolvedProfile
+from backend.app.services.slicer_api import ResolvedProfile, SidecarVersion
 from backend.app.utils.mixed_filaments import SlotMap
 from backend.app.utils.threemf_tools import _painted_states
 from backend.tests._fixtures.filament_padding_3826 import load_config, make_3mf
@@ -238,7 +238,9 @@ class RemapSidecar(Sidecar):
     """A sidecar of version 6 that renumbers like the CLI; ``process`` is what the process preset resolves
     to (``None``: the sidecar cannot say), ``machine`` the printer profile's values."""
 
-    def __init__(self, *, process=BBL_SLOT_KEYS, machine=None, health=(True, 6), remap_result=None, **kwargs):
+    def __init__(
+        self, *, process=BBL_SLOT_KEYS, machine=None, health=(True, SidecarVersion(1, 6)), remap_result=None, **kwargs
+    ):
         super().__init__(health=health, **kwargs)
         self.process, self.machine, self.remap_result = process, machine, remap_result
         self.remaps: list[dict] = []
@@ -496,7 +498,7 @@ async def test_orca_refused(db_session):
 async def test_old_sidecar_refused(db_session):
     """A sidecar that says it is older than the renumbering is refused before anything is sent; one that
     does not say, and slices instead of renumbering, is caught by the slot count of what came back."""
-    sidecar = RemapSidecar(health=(True, 5))
+    sidecar = RemapSidecar(health=(True, SidecarVersion(1, 5)))
     with pytest.raises(HTTPException) as refused:
         await _slice(db_session, _request(), sidecar)
     assert refused.value.facts["reason"] == "sidecar_outdated"

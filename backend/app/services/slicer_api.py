@@ -152,53 +152,74 @@ class SliceResult(NamedTuple):
 
 _shared_http_client: httpx.AsyncClient | None = None
 
+_X_Y_Z = re.compile(r"(\d+)\.(\d+)\.(\d+)", re.ASCII)
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+class SidecarVersion(NamedTuple):
+    """A version of the sidecar's code, ``x.y.z``, compared part by part as numbers."""
+
+    major: int
+    minor: int = 0
+    patch: int = 0
+
+    def __str__(self) -> str:
+        return f"{self.major}.{self.minor}.{self.patch}"
+
+    @classmethod
+    def parse(cls, text: object) -> "SidecarVersion | None":
+        said = _X_Y_Z.fullmatch(text) if isinstance(text, str) else None
+        return cls(*map(int, said.groups())) if said else None
+
+
 # The sidecar CODE version this backend was written against — the fork's
-# ``src/version.ts::SIDECAR_VERSION``, reported as ``sidecarVersion`` on its
+# ``src/version.ts::SIDECAR_VERSION``, reported as ``apiVersion`` on its
 # ``/health``. Not the slicer's version: that is pinned in ``slicer-api/.env``.
+# 1.1.0 to 1.9.0 were the whole numbers 1 to 9 (``sidecar_version_of``).
 #
 # ⚠️ We build the sidecar from the fork's branch whenever an operator rebuilds
 # the containers, so the sidecar an install runs is as old as its last build,
-# whatever BamDude it serves. Raise this number BY HAND, in the same change
-# that starts to depend on a newer sidecar, to the number the fork gave that
+# whatever BamDude it serves. Raise this version BY HAND, in the same change
+# that starts to depend on a newer sidecar, to the version the fork gave that
 # behaviour. An older sidecar is not refused — slicing goes on as far as it
 # can — the Slice dialog says the containers want rebuilding.
 #
-#   1  presets in subfolders and with "/" in the name, the 422
-#      ``preset_unresolved`` refusal, a renamed printer preset, OrcaSlicer's
-#      filament library, the ordered filament listing.
-#   2  a printer profile named as a stock preset is that stock preset (a
-#      cloud / imported copy of a 0.2 / 0.6 / 0.8 printer is no longer sliced
-#      as a user preset of its 0.4 sibling).
-#   3  nothing this backend asks for.
-#   4  a -1 the slice is sent is kept (Bambu Studio's automatic support walls
-#      and raft expansion, the bottom interface layers "the same as the top");
-#      an older sidecar replaced it with the preset's value.
-#   5  every Bambu Studio flow class in ``nozzleVolumeType`` (TPU High Flow,
-#      TPU285, E3D High Flow), and a filament's ``include`` templates resolved
-#      as the slicer's loader does.
-#   6  a project's filament slots renumbered by Bambu Studio's own remap,
-#      exported without slicing (a filament added to a project with mixed
-#      filaments, G01·Н); a filament profile per physical slot, up to 32 (an
-#      older sidecar takes 16).
-#   7  a CLI refusal answered by its number (``cli_refused``), translated by
-#      our sentence; an older sidecar's refusal keeps the text rules.
-#   8  the hotends of a direct rack (H3C, P3C), Bambu Studio only: a filament
-#      is put on a hotend of the flow it needs; an older sidecar is sent none
-#      and slices for the extruder's one flow.
-REQUIRED_SIDECAR_VERSION = 8
+#   1.1.0  presets in subfolders and with "/" in the name, the 422
+#          ``preset_unresolved`` refusal, a renamed printer preset, OrcaSlicer's
+#          filament library, the ordered filament listing.
+#   1.2.0  a printer profile named as a stock preset is that stock preset (a
+#          cloud / imported copy of a 0.2 / 0.6 / 0.8 printer is no longer sliced
+#          as a user preset of its 0.4 sibling).
+#   1.3.0  nothing this backend asks for.
+#   1.4.0  a -1 the slice is sent is kept (Bambu Studio's automatic support walls
+#          and raft expansion, the bottom interface layers "the same as the top");
+#          an older sidecar replaced it with the preset's value.
+#   1.5.0  every Bambu Studio flow class in ``nozzleVolumeType`` (TPU High Flow,
+#          TPU285, E3D High Flow), and a filament's ``include`` templates resolved
+#          as the slicer's loader does.
+#   1.6.0  a project's filament slots renumbered by Bambu Studio's own remap,
+#          exported without slicing (a filament added to a project with mixed
+#          filaments, G01·Н); a filament profile per physical slot, up to 32 (an
+#          older sidecar takes 16).
+#   1.7.0  a CLI refusal answered by its number (``cli_refused``), translated by
+#          our sentence; an older sidecar's refusal keeps the text rules.
+#   1.8.0  the hotends of a direct rack (H3C, P3C), Bambu Studio only: a filament
+#          is put on a hotend of the flow it needs; an older sidecar is sent none
+#          and slices for the extruder's one flow.
+REQUIRED_SIDECAR_VERSION = SidecarVersion(1, 8)
 
 # ⚠️ The nozzle plan (``services/slice_nozzle_plan``) compares the sidecar's
 # version with THESE, never with REQUIRED_SIDECAR_VERSION — that one moves on
 # with later packages, and what each field needs does not.
 #: The sidecar sends ``filamentMap`` and ``nozzleVolumeType`` to the CLI (older ones drop both silently).
-SIDECAR_MAP_FLOW_VERSION = 3
+SIDECAR_MAP_FLOW_VERSION = SidecarVersion(1, 3)
 #: The sidecar knows every flow name (older ones only Standard and High Flow).
-SIDECAR_ALL_FLOWS_VERSION = 5
+SIDECAR_ALL_FLOWS_VERSION = SidecarVersion(1, 5)
 #: The sidecar renumbers a project's filament slots (``filamentRemap``) and exports the 3MF without
 #: slicing it (``noSlice``); an older one ignores both and slices (G01·Н §14).
-SIDECAR_REMAP_VERSION = 6
+SIDECAR_REMAP_VERSION = SidecarVersion(1, 6)
 #: The sidecar takes a direct rack's hotends (``extruderNozzle*``); an older one drops them silently.
-SIDECAR_RACK_VERSION = 8
+SIDECAR_RACK_VERSION = SidecarVersion(1, 8)
 
 
 @dataclass(frozen=True)
@@ -244,23 +265,41 @@ class FilamentRemap:
         )
 
 
-def sidecar_version_of(health_body: object) -> int | None:
+def sidecar_version_of(health_body: object) -> SidecarVersion | None:
     """The sidecar's code version from its ``/health`` body, or None when it states none.
+
+    ``apiVersion`` is the version. An image older than it says a whole number N
+    instead (``sidecarVersion``, 1 to 9), which is 1.N.0; a newer one keeps that
+    number at 10 for a BamDude that reads nothing else.
 
     None is an ANSWER, not a failure: every image built before the version
     existed says nothing, and is therefore older than any version we can need.
-    Only a whole positive number counts — a string or a float is a body we do
-    not understand, and guessing "new enough" from it would hide the advice.
+    Anything that is not x.y.z or a whole positive number is a body we do not
+    understand, and guessing "new enough" from it would hide the advice.
     """
     if not isinstance(health_body, dict):
         return None
-    value = health_body.get("sidecarVersion")
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    if "apiVersion" in health_body:
+        return SidecarVersion.parse(health_body["apiVersion"])
+    number = health_body.get("sidecarVersion")
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
         return None
-    return value
+    return SidecarVersion(1, number)
 
 
-def sidecar_is_outdated(version: int | None) -> bool:
+def sidecar_facts(health_body: object) -> dict[str, str | None]:
+    """What a sidecar says of itself, for a person to read: its code version, the Node.js it runs on
+    and the commit its image was built from. None where it says nothing, or something else."""
+    body = health_body if isinstance(health_body, dict) else {}
+    version, node, commit = sidecar_version_of(body), SidecarVersion.parse(body.get("nodeVersion")), body.get("commit")
+    return {
+        "sidecar_version": str(version) if version else None,
+        "sidecar_node_version": str(node) if node else None,
+        "sidecar_commit": commit if isinstance(commit, str) and _COMMIT.fullmatch(commit) else None,
+    }
+
+
+def sidecar_is_outdated(version: SidecarVersion | None) -> bool:
     """Whether a sidecar of this code version is older than this backend needs."""
     return version is None or version < REQUIRED_SIDECAR_VERSION
 
@@ -855,11 +894,11 @@ class SlicerApiService:
             self._raise_refused("/health", response)
         return response.json()
 
-    async def health_version(self, timeout: float = 10.0) -> tuple[bool, int | None]:
+    async def health_version(self, timeout: float = 10.0) -> tuple[bool, SidecarVersion | None]:
         """Whether ``/health`` answered, and the sidecar's code version it names.
 
         A JSON body is an answer whatever its status: the sidecar answers 503 with its
-        ``sidecarVersion`` when the slicer's own ``--help`` did not finish in its 5 s, and
+        version when the slicer's own ``--help`` did not finish in its 5 s, and
         the farm waits 10 s for that answer. A body without a version is an answer from a
         sidecar older than any version we name. A transport error, a timeout, or a body that
         is not JSON is no answer: ``(False, None)``.

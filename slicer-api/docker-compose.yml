@@ -32,22 +32,15 @@
 #   0.33.x-desktop) the bake-bridge fails on this file (and the upstream
 #   one) with an opaque `failed to execute bake: exit status 1` — no
 #   stage error, no Dockerfile read, just early termination. `COMPOSE_BAKE=
-#   false` does NOT disable it on this build. Workaround: force the
-#   legacy classic builder for the FIRST build (run once, image is then
-#   cached and `up -d` reuses it):
+#   false` does NOT disable it on this build. Workaround: run buildx
+#   directly for the FIRST build (run once, image is then cached and
+#   `up -d` reuses it):
 #
-#     # PowerShell:
-#     $env:DOCKER_BUILDKIT="0"; $env:COMPOSE_DOCKER_CLI_BUILD="0"
-#     docker compose --profile all build
-#     $env:DOCKER_BUILDKIT=$null; $env:COMPOSE_DOCKER_CLI_BUILD=$null
-#
-#     # bash:
-#     DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0 \
-#       docker compose --profile all build
-#
-#   Or use buildx directly (BuildKit, parallel-friendly, faster):
 #     docker buildx bake -f docker-compose.yml orca-slicer-api
 #     docker buildx bake -f docker-compose.yml bambu-studio-api
+#
+#   Not `DOCKER_BUILDKIT=0`: the classic builder names no target
+#   architecture, and the OrcaSlicer image refuses to build without one.
 #
 #   After the build is cached, `docker compose --profile X up -d` works
 #   normally — the bug only fires during the build path.
@@ -76,6 +69,8 @@ services:
       dockerfile: Dockerfile
       args:
         ORCA_VERSION: "${ORCA_VERSION:-2.5.5}"
+        # The image then says on /health which commit it was built from.
+        BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
     image: bamdude-orca-slicer-api:orca${ORCA_VERSION:-2.5.5}
     container_name: orca-slicer-api
     restart: unless-stopped
@@ -104,6 +99,7 @@ services:
       dockerfile: Dockerfile.bambu-studio
       args:
         BAMBU_VERSION: "${BAMBU_VERSION:-02.09.02.65}"
+        BUILDKIT_CONTEXT_KEEP_GIT_DIR: "1"
     image: bamdude-bambu-studio-api:bambu${BAMBU_VERSION:-02.09.02.65}
     container_name: bambu-studio-api
     restart: unless-stopped

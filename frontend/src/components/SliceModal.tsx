@@ -53,6 +53,7 @@ import {
 import { hasPosition, hasRotation, type ObjectPositionMap, type ObjectRotationMap } from '../utils/objectPlacement';
 import { bedOfPrinterValues } from '../utils/printerBed';
 import { isDualNozzleModel } from '../utils/printerCapabilities';
+import { sidecarAtLeast } from '../utils/sidecarVersion';
 import { BedPlateSelect } from './slicing-setup/BedPlateSelect';
 import SliceFilamentSettings, { FilamentSettingsButton } from './slice-filament/SliceFilamentSettings';
 import { filamentVariantView, printerVariants, type FilamentVariantView } from './slice-filament/variants';
@@ -901,7 +902,7 @@ export function SliceModal({ source, onClose }: SliceModalProps) {
   // what a set put there, and the plan judges it.
   const sidesToSend = filamentSlots.map((_, i) => (profileExtruders && !sidesOffered ? 0 : (sides[i] ?? 0)));
   const showSidePickers =
-    !useEmbedded && sidesOffered && sidecarVersion != null && sidecarVersion >= SIDECAR_MAP_FLOW_VERSION;
+    !useEmbedded && sidesOffered && sidecarAtLeast(sidecarVersion, SIDECAR_MAP_FLOW_VERSION);
   const nozzleFields = nozzleRequestFields({ changedFlow, sides: sidesToSend, useEmbedded, sidecarVersion });
 
   // The fields (R2): what each list shows and what an automatic pick may take.

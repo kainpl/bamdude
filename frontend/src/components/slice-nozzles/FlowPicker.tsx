@@ -90,7 +90,7 @@ export function FlowPicker({
   disabled,
 }: {
   extruders: SliceProfileExtruder[];
-  sidecarVersion: number | null | undefined;
+  sidecarVersion: string | null | undefined;
   /** One per extruder: the class a person picked, null for Auto. */
   value: (NozzleFlowName | null)[];
   onChange: (next: (NozzleFlowName | null)[]) => void;

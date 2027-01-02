@@ -16,7 +16,7 @@ from backend.app.services import domain_authority
 from backend.app.services.bambu_mqtt import NozzleInfo
 from backend.app.services.printer_feed_snapshot import FeedSource
 from backend.app.services.slice_nozzle_plan import build_plan
-from backend.app.services.slicer_api import ResolvedProfile, SlicerApiUnavailableError
+from backend.app.services.slicer_api import ResolvedProfile, SidecarVersion, SlicerApiUnavailableError
 from backend.tests.unit.services.test_slice_nozzle_plan_flow import H2D_VALUES
 
 RED = "#FF0000"
@@ -27,7 +27,7 @@ def filament(material="PLA", colour=RED, name="Bambu PLA Basic @BBL H2D", family
 
 
 class Service:
-    def __init__(self, machine=H2D_VALUES, *, reason="ok", raises=False, health=(True, 5)):
+    def __init__(self, machine=H2D_VALUES, *, reason="ok", raises=False, health=(True, SidecarVersion(1, 5))):
         self.machine, self.reason, self.raises, self.health = machine, reason, raises, health
         self.calls: list[str] = []
         self.health_calls = 0
@@ -213,43 +213,52 @@ async def test_sidecar_2_step3_map_is_outdated(db_session, h2d):
     manager = Manager()
     _closed_right(manager, h2d.id)
     with pytest.raises(HTTPException) as raised:
-        await plan(db_session, Service(health=(True, 2)), manager)
+        await plan(db_session, Service(health=(True, SidecarVersion(1, 2))), manager)
     assert raised.value.status_code == 409
 
 
 async def test_sidecar_2_step4_map_dropped_with_log(db_session, h2d):
     manager = Manager()
     manager.add(h2d.id, sources=[FeedSource(id=0, kind="ams", material="PLA", color="FF0000", nozzles=(1,))])
-    result = await plan(db_session, Service(health=(True, 2)), manager)
+    result = await plan(db_session, Service(health=(True, SidecarVersion(1, 2))), manager)
     assert result.maps[1].sent is None and result.flow is None
     assert result.maps[1].reasons == (None,)
     assert any("too old" in line for line in result.log)
-    manual = await plan(db_session, Service(health=(True, 2)), Manager(), source=source_3mf(plates={1: "2"}))
+    manual = await plan(
+        db_session, Service(health=(True, SidecarVersion(1, 2))), Manager(), source=source_3mf(plates={1: "2"})
+    )
     assert manual.maps[1].sent is None
 
 
 async def test_sidecar_4_planned_tpu_becomes_standard_explicit_is_outdated(db_session, h2d):
     manager = Manager()
     manager.add(h2d.id, right=(0.4, "tpu_high_flow"))
-    result = await plan(db_session, Service(health=(True, 4)), manager)
+    result = await plan(db_session, Service(health=(True, SidecarVersion(1, 4))), manager)
     assert result.flow == ("Standard", "Standard")
     # The container is too old, not the profile: the preview says so.
     assert result.flow_sources[1] == ("outdated", None)
     assert any("TPU High Flow" in line for line in result.log)
     with pytest.raises(HTTPException) as raised:
-        await plan(db_session, Service(health=(True, 4)), manager, req=request(flow=[None, "TPU High Flow"]))
+        await plan(
+            db_session, Service(health=(True, SidecarVersion(1, 4))), manager, req=request(flow=[None, "TPU High Flow"])
+        )
     assert raised.value.status_code == 409
-    keeps = await plan(db_session, Service(health=(True, 4)), manager, req=request(flow=[None, "High Flow"]))
+    keeps = await plan(
+        db_session, Service(health=(True, SidecarVersion(1, 4))), manager, req=request(flow=[None, "High Flow"])
+    )
     assert keeps.flow == ("Standard", "High Flow")
 
 
 async def test_sidecar_5_under_higher_required_keeps_names(db_session, h2d, monkeypatch):
     from backend.app.services import slicer_api
 
-    monkeypatch.setattr(slicer_api, "REQUIRED_SIDECAR_VERSION", 9)
+    monkeypatch.setattr(slicer_api, "REQUIRED_SIDECAR_VERSION", SidecarVersion(1, 9))
     manager = Manager()
     manager.add(h2d.id, right=(0.4, "tpu_high_flow"))
-    assert (await plan(db_session, Service(health=(True, 5)), manager)).flow == ("Standard", "TPU High Flow")
+    assert (await plan(db_session, Service(health=(True, SidecarVersion(1, 5))), manager)).flow == (
+        "Standard",
+        "TPU High Flow",
+    )
 
 
 async def test_health_without_version_is_below_three(db_session, h2d):

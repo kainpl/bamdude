@@ -12,7 +12,7 @@ import { useState } from 'react';
 
 const found: InstalledSlicer = {
   state: 'available', reason: null, version: '02.09.02.65', checked_version: '02.09.02.65', downloaded_bytes: null,
-  restarts: 0, sidecar_version: null, path: 'C:\\Program Files\\Bambu Studio',
+  restarts: 0, sidecar_version: null, sidecar_node_version: null, sidecar_commit: null, path: 'C:\\Program Files\\Bambu Studio',
 };
 
 let saved: { source: SlicerSource; installed: InstalledSlicer };
@@ -50,6 +50,37 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('SlicerSourceCard', () => {
+  it('says which service answers at the address and which one BamDude needs', async () => {
+    health = {
+      ...health, sidecar_version: '1.10.0', sidecar_required: '1.8.0', sidecar_outdated: false,
+      sidecar_node_version: '26.15.1', sidecar_commit: 'ff37f0609951e6c61005244edfa9efb31219b216',
+    };
+    show();
+    const line = await screen.findByText('API 1.10.0 (needs 1.8.0 or later) · Node.js 26.15.1 · build ff37f06');
+    expect(line).toHaveAttribute('data-hint', 'ff37f0609951e6c61005244edfa9efb31219b216');
+    expect(screen.queryByText(/older than this BamDude needs/)).toBeNull();
+  });
+
+  it('says the same of an older container, and that it wants rebuilding', async () => {
+    health = { ...health, sidecar_version: '1.7.0', sidecar_required: '1.8.0', sidecar_outdated: true, sidecar_node_version: null, sidecar_commit: null };
+    show();
+    expect(await screen.findByText('API 1.7.0 (needs 1.8.0 or later)')).toBeInTheDocument();
+    expect(screen.getByText(/older than this BamDude needs/)).toBeInTheDocument();
+  });
+
+  it('says that an image names no version at all', async () => {
+    health = { ...health, sidecar_version: null, sidecar_required: '1.8.0', sidecar_outdated: true };
+    show();
+    expect(await screen.findByText('API version not reported (needs 1.8.0 or later)')).toBeInTheDocument();
+  });
+
+  it('says nothing of a service that did not answer', async () => {
+    health = { healthy: false, source: 'sidecar', url: 'http://nas:3001', error: 'sidecar unreachable: ConnectError' };
+    show();
+    expect(await screen.findByText('Offline')).toBeInTheDocument();
+    expect(screen.queryByText(/API (version|\d)/)).toBeNull();
+  });
+
   it('offers the slicer that was found, and keeps the address when it is chosen', async () => {
     const onChange = show();
     expect(await screen.findByText('Found: version 02.09.02.65')).toBeInTheDocument();

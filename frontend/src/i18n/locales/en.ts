@@ -9263,6 +9263,12 @@ export default {
     statusChecking: 'checking…',
     cardReady: 'Ready · v{{version}}',
     cardOffline: 'Offline',
+    // The service that runs the slicer, apart from the slicer itself.
+    api: 'API {{version}}',
+    apiUnknown: 'API version not reported',
+    apiNeeds: '(needs {{required}} or later)',
+    node: 'Node.js {{version}}',
+    build: 'build {{commit}}',
     address: 'Address',
     active: 'active',
     sidecarOutdated: 'This slicer container is older than this BamDude needs: some presets may be missing from the lists, a preset the slicer cannot resolve is sliced on its built-in defaults instead of being refused, and a setting of -1 (an automatic value) is sliced with the preset\'s value instead. Rebuild the slicer containers: in slicer-api/ run "docker compose --profile all build --no-cache", then "docker compose --profile all up -d".',

@@ -22,6 +22,7 @@ from backend.app.services.local_slicer.bundle import Bundle, verified_bundle
 from backend.app.services.local_slicer.discovery import Installed, Missing
 from backend.app.services.local_slicer.generation import Generation, StartFailed
 from backend.app.services.local_slicer.runtime import LocalSlicers
+from backend.app.services.slicer_api import SidecarVersion
 
 pytestmark = pytest.mark.asyncio
 
@@ -44,7 +45,7 @@ http.createServer((q, a) => {
   if (q.url === "/slow") return setTimeout(() => a.end("done"), 700);
   if (q.url === "/crash") process.exit(7);
   a.setHeader("content-type", "application/json");
-  a.end(JSON.stringify({ sidecarVersion: 9, checks: {} }));
+  a.end(JSON.stringify({ apiVersion: "1.9.0", sidecarVersion: 10, nodeVersion: process.versions.node, checks: {} }));
 }).listen(0, "127.0.0.1", function () {
   writeFileSync(ready + ".tmp", JSON.stringify({ port: this.address().port }));
   renameSync(ready + ".tmp", ready);
@@ -63,7 +64,7 @@ class TestGeneration:
     def make(self, tmp_path):
         script = tmp_path / "служба.mjs"
         script.write_text(textwrap.dedent(SERVICE), encoding="utf-8")
-        bundle = Bundle(script, 9, "0" * 40)
+        bundle = Bundle(script, SidecarVersion(1, 9), "0" * 40)
 
         def build(version="2.5.4", **changed):
             facts = {"node": Path(NODE), "bundle": bundle, "presets": tmp_path / "presets", **changed}
@@ -105,7 +106,7 @@ class TestGeneration:
         assert list((tmp_path / "дані ферми" / "run").iterdir()) == []
 
     async def test_another_service_behind_the_port_is_refused(self, make):
-        service = make(bundle=Bundle(make().bundle.path, 10, "0" * 40))
+        service = make(bundle=Bundle(make().bundle.path, SidecarVersion(1, 10), "0" * 40))
         with pytest.raises(StartFailed, match="health check"):
             await service.start()
 
@@ -152,6 +153,7 @@ class StandIn:
         self.kind, self.installed, self.facts, self.bundle = kind, found, facts, facts["bundle"]
         self.client = generation.LocalClient("token")
         self.base_url, self.alive, self.exit_code, self.tail = None, False, None, "node said why"
+        self.node_version = "26.15.1"
         self.stopped = 0
         StandIn.made.append(self)
 
@@ -377,10 +379,15 @@ class TestRuntime:
             "downloaded_bytes": None,
             "restarts": 0,
             "sidecar_version": None,
+            "sidecar_node_version": None,
+            "sidecar_commit": None,
         }
         assert StandIn.made == []  # looking starts nothing
         await slicers.target("bambu_studio")
-        assert (await slicers.status("bambu_studio"))["sidecar_version"] == verified_bundle().sidecar_version
+        running = await slicers.status("bambu_studio")
+        assert running["sidecar_version"] == str(verified_bundle().sidecar_version)
+        assert running["sidecar_node_version"] == "26.15.1"
+        assert running["sidecar_commit"] == verified_bundle().commit
         there.found = Missing("not_found")
         assert (await slicers.status("orcaslicer"))["state"] == "not_found"
 
