@@ -1,0 +1,127 @@
+"""Per-user Nova Poshta sender defaults. No shipments are sent by the directory."""
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.core.auth import RequirePermission
+from backend.app.core.database import get_db
+from backend.app.core.permissions import Permission
+from backend.app.models.user import User
+from backend.app.services import nova_poshta as np, np_quote
+
+router = APIRouter(prefix="/nova-poshta", tags=["stock"])
+
+
+async def shipper(
+    response: Response,
+    user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.ORDERS_UPDATE, Permission.STOCK_MOVE),
+) -> User:
+    if user is None:
+        raise HTTPException(403, "Sign in to use a personal shipping account.")
+    response.headers["Cache-Control"] = "no-store"
+    return user
+
+
+class Status(np.Origins):
+    configured: bool
+
+
+async def secret(user: User, db: AsyncSession) -> str | None:
+    return await db.scalar(select(User.np_secret).where(User.account_identity == user.account_identity))
+
+
+@router.put("/key")
+async def replace_key(
+    request: Request, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> dict[str, bool]:
+    # Never echo the input in a request validation error.
+    if request.headers.get("content-type", "").partition(";")[0] != "application/json":
+        raise HTTPException(415, "JSON required.")
+    try:
+        data = await request.json()
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Invalid key.") from None
+    key = data.get("key") if isinstance(data, dict) else None
+    if not isinstance(key, str) or not key.isascii() or not key.isalnum() or not 16 <= len(key) <= 256:
+        raise HTTPException(422, "Invalid key.")
+    try:
+        encrypted = np.encrypt(key)
+    except np.Unavailable:
+        raise HTTPException(503, "Encryption unavailable.") from None
+    old, saved = (await db.execute(select(User.np_secret, User.np_origins).where(User.id == user.id))).one()
+    await db.commit()
+    if old or saved:
+        try:
+            compatible = await np.verify_replacement(encrypted, [np.Origin.model_validate(o) for o in saved or []])
+        except np.Rejected:
+            raise HTTPException(422, "Carrier declined the proposed key.") from None
+        except np.Unavailable:
+            raise HTTPException(503, "Cannot verify the proposed key.") from None
+        if not compatible:
+            raise HTTPException(409, "Check the sender and saved origins before replacing the key.")
+    current = (
+        await db.execute(select(User.np_secret, User.np_origins).where(User.id == user.id).with_for_update())
+    ).one()
+    if current.np_secret != old or current.np_origins != saved:
+        raise HTTPException(409, "Shipping settings changed. Refresh and try again.")
+    await db.execute(update(User).where(User.account_identity == user.account_identity).values(np_secret=encrypted))
+    return {"configured": True}
+
+
+@router.post("/key/check")
+async def check_key(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> np.KeyCheck:
+    """Read the signed-in operator's sender directory once without changing the stored key."""
+    credential = await secret(user, db)
+    await db.commit()
+    return await np.check_key(credential)
+
+
+@router.delete("/key")
+async def remove_key(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> dict[str, bool]:
+    await db.execute(update(User).where(User.account_identity == user.account_identity).values(np_secret=None))
+    return {"configured": False}
+
+
+@router.get("/origins")
+async def origins(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> Status:
+    saved = await db.scalar(select(User.np_origins).where(User.id == user.id))
+    return Status(configured=bool(await secret(user, db)), origins=saved or [])
+
+
+@router.put("/origins")
+async def save_origins(body: np.Origins, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> Status:
+    await db.execute(update(User).where(User.id == user.id).values(np_origins=body.model_dump(mode="json")["origins"]))
+    return Status(configured=bool(await secret(user, db)), origins=body.origins)
+
+
+async def selected_origin(db: AsyncSession, user: User, name: str) -> np.Origin:
+    settings = await origins(user, db)
+    for item in settings.origins:
+        if item.name == name:
+            return item
+    raise HTTPException(409, "Choose an available origin.")
+
+
+@router.post("/quote")
+async def quote(
+    body: np_quote.Route, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_quote.Estimate:
+    origin = await selected_origin(db, user, body.origin)
+    credential = await secret(user, db)
+    await db.commit()
+    return await np_quote.estimate(credential, origin, body)
+
+
+@router.post("/directory")
+async def directory(
+    body: np.DirectoryRequest, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> list[np.Entry]:
+    credential = await secret(user, db)
+    await db.commit()
+    try:
+        return await np.lookup(credential, body)
+    except ValueError:
+        raise HTTPException(422, "Select a parent or enter a city name.") from None
+    except np.Unavailable:
+        raise HTTPException(503, "Nova Poshta directory unavailable.") from None

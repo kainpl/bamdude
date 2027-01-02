@@ -34,12 +34,14 @@ import {
   Mail,
   Shield,
   Tag,
-  FileText,
+  FileText, Truck,
 } from 'lucide-react';
+import { canIssue } from '../../../utils/workshopRights';
 import type { Permission } from '../../../api/client';
 
 export const SETTINGS_PAGES = [
   'general',
+  'nova-poshta',
   'slicing',
   'printing',
   'maintenance',
@@ -81,6 +83,7 @@ export const SUB_PAGES: Partial<Record<SettingsPageId, readonly SettingsSubPage[
  *  not draw (a card that waits for data) is hidden by its absence instead. */
 export interface SettingsAccess {
   isAdmin: boolean;
+  signedIn?: boolean;
   hasPermission: (permission: Permission) => boolean;
 }
 
@@ -398,6 +401,12 @@ export const SETTINGS_TREE: SettingsTreeNode[] = [
       }),
       section('network', 'card-cloud-link', 'settings.tabs.cloudLink', { keywords: 'cloud link portal remote pairing publish' }),
     ],
+  },
+  {
+    key: 'nova-poshta', kind: 'page', page: 'nova-poshta', anchor: 'page-nova-poshta',
+    labelKey: 'npOrigin.nav', icon: Truck,
+    keywords: 'nova poshta nova post shipping shipper sender delivery key api Нова пошта НП ТТН доставка ключ відправник',
+    visible: a => !!a.signedIn && a.hasPermission('orders:read') && canIssue(a.hasPermission),
   },
   {
     key: 'wled',

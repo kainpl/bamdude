@@ -254,6 +254,8 @@ _ROWS: tuple[tuple[Answer, str], ...] = (
         POST /drukarmy/sync/resume
         POST /kotushkin/device/**
         POST /kotushkin/disconnect
+        PUT /nova-poshta/key
+        DELETE /nova-poshta/key
         PUT /model-sources/manyfold/connection
         POST /model-sources/manyfold/connection/test
         PUT /settings/spoolman

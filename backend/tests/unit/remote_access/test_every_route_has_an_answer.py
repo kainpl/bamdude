@@ -1,10 +1,11 @@
 """A route nobody thought of for a request from afar fails here, not at somebody's farm."""
 
+import inspect
 import re
 import typing
 
 import pytest
-from fastapi import Depends, FastAPI, Form as FormField
+from fastapi import Depends, FastAPI, Form as FormField, Request
 from fastapi.params import Form
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from pydantic import BaseModel
@@ -132,6 +133,8 @@ SENDABLE = {
     "ProjectCreate.url",
     "ProjectUpdate.url",
     "SparePartItemUpdate.purchase_url",
+    # Where a person hands their parcels over, in the words of Nova Poshta's own directory.
+    "Origin.address",
     # A file on the printer, within its own storage.
     "ArchiveRemoteFile.path",
     "PrinterDownloadRequest.paths",
@@ -208,13 +211,16 @@ ASKABLE = {
     "GET /api/v1/printers/{printer_id}/files/gcode: path",
     "GET /api/v1/printers/{printer_id}/files/plates: path",
 }
-# A body that says nothing of what is in it: read by hand, no address and no secret.
+# A body that says nothing of what is in it, or that the route reads itself: gone through by hand, no address and no
+# secret.
 WITHOUT_A_MODEL = {
     "PATCH /api/v1/archives/{archive_id}/project-page",
     "POST /api/v1/archives/{archive_id}/geometry-preview",
     "POST /api/v1/archives/{archive_id}/slice",
     "POST /api/v1/archives/{archive_id}/slice-mixes",
     "POST /api/v1/archives/{archive_id}/slice-plan",
+    "POST /api/v1/archives/{archive_id}/timelapse/process",
+    "POST /api/v1/drukarmy/orders/{project_id}/videos",
     "POST /api/v1/inventory/spools/reset-consumed-counter-bulk",
     "POST /api/v1/library/files/{file_id}/geometry-preview",
     "POST /api/v1/library/files/{file_id}/slice",
@@ -222,7 +228,10 @@ WITHOUT_A_MODEL = {
     "POST /api/v1/library/files/{file_id}/slice-plan",
     "POST /api/v1/printers/{printer_id}/files/download-zip",
     "POST /api/v1/printers/{printer_id}/files/import-to-library",
+    "POST /api/v1/settings/overlay-logo",
     "POST /api/v1/spoolman/inventory/spools/reset-consumed-counter-bulk",
+    "PUT /api/v1/archives/tags/{tag_name}",
+    "PUT /api/v1/products/{product_id}/cover-image",
 }
 
 
@@ -237,9 +246,13 @@ def _beside_the_models(routes):
         for param in [*_params(route.dependant, "query_params"), *forms]:
             if param.alias != "token" and WORD.search(param.alias):
                 named.add(f"{where}: {param.alias}")
-        if any(_says_nothing(param.field_info.annotation) for param in _bodies(route.dependant)):
+        by_hand = READS_IT_ITSELF.search(inspect.getsource(route.endpoint))
+        if by_hand or any(_says_nothing(param.field_info.annotation) for param in _bodies(route.dependant)):
             loose.add(where)
     return named, loose
+
+
+READS_IT_ITSELF = re.compile(r"\brequest\.(json|body|form|stream)\(")
 
 
 def _says_nothing(annotation) -> bool:
@@ -265,12 +278,16 @@ def test_one_added_there_is_seen():
     @made.post("/api/v1/macros/{macro_id}/execute")
     async def body(what: dict[str, str], _=RequirePermission(Permission.PRINTERS_CONTROL)): ...
 
+    @made.post("/api/v1/printers/{printer_id}/clear-plate")
+    async def raw(request: Request, _=RequirePermission(Permission.PRINTERS_CONTROL)):
+        return await request.json()
+
     assert _beside_the_models(list(routes_of(made))) == (
         {
             "GET /api/v1/printers/{printer_id}/camera/status: stream_url",
             "POST /api/v1/printers/{printer_id}/jog: server_host",
         },
-        {"POST /api/v1/macros/{macro_id}/execute"},
+        {"POST /api/v1/macros/{macro_id}/execute", "POST /api/v1/printers/{printer_id}/clear-plate"},
     )
 
 
@@ -338,7 +355,8 @@ NEVER_OPEN = (
     "PATCH /smart-plugs/{plug_id}, POST /smart-plugs/discover/scan, POST /notifications/, POST /notifications/test-config, "
     "PATCH /label-devices/{device_id}, POST /library/folders/external, POST /virtual-printers, "
     "GET /virtual-printers/my-access-code, POST /cloud-link/pair, GET /metrics, POST /connector/files, "
-    "GET /printers/{printer_id}/overlay-status, POST /notifications/external-message"
+    "GET /printers/{printer_id}/overlay-status, POST /notifications/external-message, "
+    "PUT /nova-poshta/key, DELETE /nova-poshta/key"
 )
 ALWAYS_OPEN = (
     "GET /auth/status, POST /auth/login, POST /auth/refresh, GET /auth/me, POST /auth/2fa/verify, GET /printers/, "

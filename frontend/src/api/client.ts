@@ -14402,7 +14402,62 @@ export interface FarmStartupState {
   ready: boolean; can_resume: boolean;
 }
 
+export interface NpOrigin {
+  name: string;
+  sender: string;
+  contact: string;
+  phone: string;
+  city: string;
+  address: string;
+  kind: 'Warehouse' | 'Doors';
+  payer: 'Sender' | 'Recipient';
+  payment: 'Cash' | 'NonCash';
+  declared_uah: number;
+}
+export interface NpEntry { ref: string; name: string; phone?: string | null; city?: string | null }
+export interface NpKeyCheck {
+  status: 'ok' | 'missing' | 'unreadable' | 'denied' | 'refused' | 'unavailable';
+  senders: number | null;
+  at_least: boolean;
+}
+export interface NpStatus { configured: boolean; origins: NpOrigin[] }
+export type NpDirectory = 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
+
+export interface NpRoute {
+  declared_uah?: number;
+  origin: string;
+  city: string;
+  branch: string;
+  units: number;
+  packing: { groups: BoxGroup[] };
+}
+export interface NpEstimate {
+  places: number;
+  gross_g: number;
+  volume_g: number;
+  declared_uah: number;
+  payer: 'Sender' | 'Recipient';
+  cost_uah: string | null;
+  issues: string[];
+}
+
 export const api = {
+  npQuote: (route: NpRoute) => request<NpEstimate>('/nova-poshta/quote', {
+    method: 'POST', body: JSON.stringify(route),
+  }),
+  npOrigins: () => request<NpStatus>('/nova-poshta/origins'),
+  setNpKey: (key: string) => request<{ configured: boolean }>('/nova-poshta/key', {
+    method: 'PUT', body: JSON.stringify({ key }),
+  }),
+  checkNpKey: () => request<NpKeyCheck>('/nova-poshta/key/check', { method: 'POST' }),
+  removeNpKey: () => request<{ configured: boolean }>('/nova-poshta/key', { method: 'DELETE' }),
+  saveNpOrigins: (origins: NpOrigin[]) => request<NpStatus>('/nova-poshta/origins', {
+    method: 'PUT', body: JSON.stringify({ origins }),
+  }),
+  npDirectory: (kind: NpDirectory, parent?: string, query?: string, page = 1) =>
+    request<NpEntry[]>('/nova-poshta/directory', {
+      method: 'POST', body: JSON.stringify({ kind, parent, query, page }),
+    }),
   getFarmStartup: () => request<FarmStartupState>('/system/farm-startup'),
   resumeFarmStartup: (expected_boot_id: string, expected_hold_id: string) =>
     request<FarmStartupState>('/system/farm-startup/resume', {
