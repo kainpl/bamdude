@@ -14434,7 +14434,7 @@ export interface NpKeyCheck {
   senders: number | null;
   at_least: boolean;
 }
-export interface NpStatus { creation_enabled?: boolean; configured: boolean; origins: NpOrigin[] }
+export interface NpStatus { private_recipient_enabled?: boolean; creation_enabled?: boolean; configured: boolean; origins: NpOrigin[] }
 export type NpDirectory = 'recipients' | 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
 
 export interface NpRoute {
@@ -14458,8 +14458,9 @@ export interface NpEstimate {
 export interface NpCreate {
   operation: string;
   route: NpRoute;
-  recipient: string;
-  contact: string;
+  recipient?: string;
+  contact?: string;
+  private_recipient?: boolean;
   description: string;
   expected_uah: string;
 }

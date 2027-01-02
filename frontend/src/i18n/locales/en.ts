@@ -5539,6 +5539,9 @@ export default {
     unavailable: 'Sizes unavailable. Enter your own dimensions.',
   },
   npBatch: {
+    newContact: "Use the recipient on the dispatch note",
+    contactDetails: "{{name}} · {{phone}}. If missing, the contact will be added to the Nova Poshta address book only when you issue the goods.",
+    contactInvalid: "Enter a Ukrainian surname and given name, in that order, and a phone number in the recipient details.",
     contents: "Contents",
     once: "On confirmation the batch is issued once. If the carrier does not respond, verify the waybill on the dispatch note. The photo report waits for the number.",
     include: "Create a waybill on dispatch · ~₴{{price}}",

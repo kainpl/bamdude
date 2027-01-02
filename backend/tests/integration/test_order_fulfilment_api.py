@@ -123,7 +123,7 @@ def database_url(request, tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome", ["confirmed", "unknown", "refused", "changed"])
+@pytest.mark.parametrize("outcome", ["confirmed", "unknown", "refused", "changed", "private", "declined", "uncertain"])
 async def test_book_partial_dispatch_once(committing_client, order, monkeypatch, outcome, test_engine, db_session):
     import asyncio
     from uuid import uuid4
@@ -183,6 +183,13 @@ async def test_book_partial_dispatch_once(committing_client, order, monkeypatch,
         "recipient": {"name": "Example", "phone": phone},
         "create_waybill": create,
     }
+    private = outcome in ("private", "declined", "uncertain")
+    if private:
+        body["recipient"]["name"] = "Зразок Тест"
+        create.pop("recipient")
+        create.pop("contact")
+        create["private_recipient"] = True
+    parent, person = str(uuid4()), str(uuid4())
     calls = []
     sessions = []
     ask = np_booking.ask
@@ -214,6 +221,21 @@ async def test_book_partial_dispatch_once(committing_client, order, monkeypatch,
             ]
         if method == "getDocumentPrice":
             return [{"Cost": "90"}]
+        if method == "getCounterparties":
+            return []
+        if model == "CounterpartyGeneral":
+            assert method == "save" and props["MiddleName"] == "" and props["Phone"] == phone
+            assert props["LastName"] == "Зразок" and props["FirstName"] == "Тест"
+            if outcome == "declined":
+                raise np.Rejected(denied=False)
+            if outcome == "uncertain":
+                raise np.Unavailable
+            return [
+                {"Ref": parent, "Counterparty": "other", "ContactPerson": {"success": True, "data": [{"Ref": person}]}}
+            ]
+        if private:
+            assert props["Recipient"] == parent and props["ContactRecipient"] == person
+            assert props["RecipientAddress"] == create["route"]["branch"]
         if method == "getCounterpartyContactPersons":
             if outcome == "changed":
                 async with test_engine.begin() as conn:
@@ -233,9 +255,20 @@ async def test_book_partial_dispatch_once(committing_client, order, monkeypatch,
     before = await db_session.scalar(select(func.count()).select_from(StockItemMovement))
     await db_session.commit()
     response = await committing_client.post(_url(order), json=body)
-    assert calls[:4] == ["getWarehouses", "getWarehouses", "getDocumentPrice", "getCounterpartyContactPersons"], (
-        response.text
-    )
+    if outcome in ("declined", "uncertain"):
+        code = "np_contact_refused" if outcome == "declined" else "np_contact_unknown"
+        assert code in response.text, response.text
+        assert calls.count("save") == 1
+        assert not await db_session.scalar(select(StockIssue.id))
+        assert not await db_session.scalar(select(NpBooking.issue_id))
+        assert await db_session.scalar(select(func.count()).select_from(StockItemMovement)) == before
+        return
+    assert calls[:4] == [
+        "getWarehouses",
+        "getWarehouses",
+        "getDocumentPrice",
+        "getCounterparties" if private else "getCounterpartyContactPersons",
+    ], response.text
     if outcome == "changed":
         assert response.status_code == 409 and "np_origin" in response.text, response.text
         assert not await db_session.scalar(select(StockIssue.id))
@@ -251,7 +284,7 @@ async def test_book_partial_dispatch_once(committing_client, order, monkeypatch,
     booking = result["booking"]
     assert booking["needs_check"] is (outcome == "unknown")
     assert booking["refused"] is (outcome == "refused")
-    assert bool(booking["waybill"]) is (outcome == "confirmed")
+    assert bool(booking["waybill"]) is (outcome in ("confirmed", "private"))
     url = root + "/operations/" + create["operation"]
     assert (await committing_client.get(url)).json() == booking
     if outcome == "refused":
@@ -262,7 +295,7 @@ async def test_book_partial_dispatch_once(committing_client, order, monkeypatch,
         assert await db_session.get(NpBooking, result["issue_id"]) is None
         await db_session.commit()
     assert (await committing_client.post(_url(order), json=body)).status_code == 409
-    assert calls.count("save") == 1
+    assert calls.count("save") == (2 if private else 1)
     assert len((await db_session.scalars(select(StockIssue.id))).all()) == 1
 
 

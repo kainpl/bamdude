@@ -465,6 +465,7 @@ function FulfilmentForm({
           <Button id={cancelId} variant="secondary" onClick={onClose} disabled={pending}>
             {t('common.cancel')}
           </Button>
+          {booking?.private_recipient && <p className="text-sm">{t('npBatch.contactDetails', { name: recipient.name, phone: recipient.phone })}</p>}
           {booking && <Button variant="secondary" disabled={pending} onClick={() => setBooking(null)}>
             {t('npBatch.remove', { price: booking.expected_uah })}
           </Button>}

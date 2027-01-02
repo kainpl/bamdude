@@ -38,7 +38,8 @@ export function deliveryHints(person?: FulfilmentRecipient, source?: DrukArmyRec
       return !!point.kind && point.kind === actual.kind && !!point.number && actual.number === point.number;
     },
     recipients: (row: NpEntry) => !!name && clean(row.name) === name && (!row.phone || (!!number && phone(row.phone) === number)),
-    contacts: (row: NpEntry) => !!number && phone(row.phone) === number,
+    contacts: (row: NpEntry) => !!number && phone(row.phone) === number &&
+      (!name || clean(row.name) === name || clean(row.name).split(' ').slice(0, 2).join(' ') === name),
   };
 }
 
