@@ -310,7 +310,8 @@ async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entr
 def _entries(rows, request):
 
     result = []
-    for row in rows[:50]:
+    # Contact pages may contain 100 people even with Limit=50.
+    for row in rows:
         try:
             title = row.get("Description") or row.get("DescriptionUA")
             if not title and request.kind in ("senders", "contacts"):

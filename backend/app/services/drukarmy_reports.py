@@ -122,6 +122,24 @@ async def unsent(db: AsyncSession) -> list[tuple[int, DrukArmyReport]]:
     return found
 
 
+_REFUSAL_MESSAGES = {
+    "waybill": "Check the Nova Poshta waybill on the dispatch note before retrying this report.",
+}
+
+
+async def waiting_for_waybill(db: AsyncSession, reports: Iterable[DrukArmyReport]) -> set[int]:
+    """Only an unanswered save holds the report. A refusal already waits for a person's decision."""
+    ids = {r.issue_id for r in reports if r.issue_id is not None and r.state == "waiting"}
+    if not ids:
+        return set()
+    rows = await db.execute(
+        select(NpBooking.issue_id, NpBooking.request_data).where(
+            NpBooking.issue_id.in_(ids), NpBooking.waybill.is_(None)
+        )
+    )
+    return {issue_id for issue_id, data in rows if data.get("refused") is not True}
+
+
 async def hold_for_waybill(db: AsyncSession, issue_id: int) -> None:
     """A refused or released reservation cannot let a waiting photo report leave without its number."""
     await db.execute(
@@ -135,7 +153,7 @@ async def hold_for_waybill(db: AsyncSession, issue_id: int) -> None:
         )
         .values(
             state="refused",
-            reason="Check the Nova Poshta waybill on the dispatch note before retrying this report.",
+            reason=_REFUSAL_MESSAGES["waybill"],
         )
     )
 
@@ -146,18 +164,16 @@ async def due(db: AsyncSession) -> set[int]:
         select(DrukArmyTake.da_id, DrukArmyReport)
         .join(DrukArmyReport, DrukArmyReport.take_id == DrukArmyTake.id)
         .where(or_(DrukArmyReport.state == "waiting", DrukArmyReport.id.in_(waybill_to_tell())))
-        .where(
-            ~select(NpBooking.issue_id)
-            .where(NpBooking.issue_id == DrukArmyReport.issue_id, NpBooking.waybill.is_(None))
-            .exists()
-        )
         .execution_options(populate_existing=True)
     )
+    candidates = rows.all()
+    held = await waiting_for_waybill(db, (r for _, r in candidates))
     now = drukarmy_takes._now()
     return {
         take_id
-        for take_id, row in rows
-        if (is_due(row, now) if row.state == "waiting" else not is_ahead(row.try_after, now))
+        for take_id, row in candidates
+        if row.issue_id not in held
+        and (is_due(row, now) if row.state == "waiting" else not is_ahead(row.try_after, now))
     }
 
 
@@ -384,13 +400,7 @@ async def advance(
         rows = await of_take(db, facts.take_id)
     await _refresh(db, rows, parcels)
     # A refresh of the whole take can also reach a report not selected by due().
-    waiting = set(
-        await db.scalars(
-            select(NpBooking.issue_id).where(
-                NpBooking.issue_id.in_([row.issue_id for row in rows if row.issue_id]), NpBooking.waybill.is_(None)
-            )
-        )
-    )
+    waiting = await waiting_for_waybill(db, rows)
     going = [row for row in rows if row.state not in FINISHED_REPORTS and row.issue_id not in waiting]
     notes = await _waybills(db, going)
     await db.commit()

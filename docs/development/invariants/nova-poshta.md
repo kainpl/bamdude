@@ -24,7 +24,7 @@ Creation is opt-in via `BAMDUDE_NP_CREATE`. Recovery never issues stock again. G
 
 Read the price, branches and contact with no database transaction open. A page with 50 carrier records is full even if some rows are unusable. A private contact can match by surname and first name. Check the phone separately. A manual choice takes priority. A partial or repeated directory must not supply an automatic match.
 
-Inside the dispatch transaction compare the account, key, sender location, phone, units and packing with the validated request. A change rolls back the stock movement. Commit the note, reservation and any photo report together before the single carrier save. Wait for the number even during a refresh of the entire PrintArmy request. A refusal leaves the goods issued. Enter a verified number or retry on the note, then retry the held report. An uncertain outcome requires reconciliation.
+Inside the dispatch transaction compare the account, key, sender location, phone, units and packing with the validated request. A change rolls back the stock movement. Commit the note, reservation and any photo report together before the single carrier save. Only an unknown outcome holds the photo report, including during a full refresh. Show that it waits for the note’s waybill. A refusal leaves the goods issued and stops automatic reporting until a person retries the report, with or without a number, or chooses another delivery method. An unrelated parcel reported on the site does not block booking or retry.
 
 A local administrator may release an unknown reservation only if the owner is gone or inactive. Require confirmation, use the administrator's own key, recheck ownership and record the decision. This grants no access to link or retry on another account.
 

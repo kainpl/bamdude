@@ -450,6 +450,7 @@ describe('after «Execute»', () => {
 
   it.each([
     [{ state: 'refused' as const, reason: 'This waybill is in another report.' }, /The report was not accepted\. This waybill is in another report\. Correct it in the order\./],
+    [{ state: 'waiting' as const, waiting_for_waybill: true }, /The report is waiting for the waybill number/],
     [{ state: 'waiting' as const, reason: 'PrintArmy did not answer.' }, /PrintArmy did not answer\. The report goes by itself later\./],
     [{ state: 'asking' as const, asks: { number: 88, code: 'DA7001', waybill: null, made_at: null } }, /There is a report of as many units on the PrintArmy site\. Say in the order whether it is this one\./],
   ])('says what became of it: %o', async (over, words) => {

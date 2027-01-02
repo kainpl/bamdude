@@ -86,7 +86,7 @@ async def check_reports(db, issue, number=None):
         )
     ).all()
     for report in reports:
-        if report.state == "dropped":
+        if report.state == "dropped" or (report.issue_id is None and drukarmy_reports.of_the_site(report)):
             continue
         if report.issue_id != issue.id:
             if not number:
@@ -171,10 +171,13 @@ async def ask(db, actor, body: Create, recipient_phone) -> Asked:
         raise _refusal(409, "np_price", "The delivery price changed. Calculate the tariff again.")
     try:
         async for contacts, _ in np.contact_pages(credential, body.recipient):
-            if any(c.get("Ref") == str(body.contact) and np.contact_phone(c) == recipient_phone for c in contacts):
+            contact = next((c for c in contacts if c.get("Ref") == str(body.contact)), None)
+            if contact is not None:
+                if np.contact_phone(contact) != recipient_phone:
+                    raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
                 break
         else:
-            raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
+            raise _refusal(409, "np_contact", "Contact not found. Select the recipient again or search by phone.")
     except np.Unavailable:
         raise _refusal(
             502, "np_unavailable", "Nova Poshta did not confirm the data. Check the carrier account before retrying."

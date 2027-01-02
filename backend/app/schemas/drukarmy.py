@@ -434,6 +434,7 @@ class DrukArmyShipment(BaseModel):
     rejected: int = 0
     #: ``none`` – nobody reported it; ``waiting`` – it goes by itself; ``asking`` – is it ``asks``?; ``refused``.
     state: Literal["none", "waiting", "asking", "refused", "there"]
+    waiting_for_waybill: bool = False
     #: Why it does not go; of one that is there – why its waybill was not accepted.
     reason: str | None = None
     #: The report on the site that may be this one.

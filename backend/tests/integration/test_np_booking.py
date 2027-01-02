@@ -121,7 +121,13 @@ async def parcel(committing_client, db_session, monkeypatch):
         await check_free()
         p.calls.append(method)
         if method == "getCounterpartyContactPersons":
-            return [{"Ref": body["contact"], "Phones": phone}]
+            if getattr(p, "page_six", False):
+                return (
+                    [{"Ref": str(uuid4()), "Phones": phone} for _ in range(50)]
+                    if int(props["Page"]) < 6
+                    else [{"Ref": body["contact"], "Phones": phone}]
+                )
+            return [{"Ref": body["contact"], "Phones": getattr(p, "contact_phone", phone)}]
         if method == "save":
             assert props["Cost"] == "675"
             assert props["SeatsAmount"] == "5" and props["Weight"] == "150"
@@ -423,3 +429,39 @@ async def test_regular_user_has_no_access_to_orphan(unknown, monkeypatch):
     monkeypatch.setattr(np_booking.User, "is_admin", property(lambda _: False))
     error(await unknown.client.get(unknown.url), "np_owner")
     error(await release(unknown, True), "np_owner")
+
+
+@pytest.mark.parametrize("retrying", [False, True])
+async def test_earlier_site_report_does_not_block_new_parcel(parcel, retrying):
+    from backend.app.models.drukarmy import DrukArmyReport, DrukArmyTake
+    from backend.app.models.project import Project
+
+    project = Project(name="Synthetic")
+    parcel.db.add(project)
+    await parcel.db.flush()
+    take = DrukArmyTake(project_id=project.id, request_id=1, da_id=2, asked=520)
+    parcel.issue.project_id = project.id
+    parcel.db.add(take)
+    await parcel.db.flush()
+    parcel.db.add(DrukArmyReport(take_id=take.id, known=None, da_id=3, quantity=20, state="there", method="datn"))
+    await parcel.db.commit()
+    if retrying:
+        error(await create(parcel, "refused"), "np_refused")
+        parcel.save = "success"
+        response = await parcel.client.post(parcel.url + "/retry", json=parcel.op)
+    else:
+        response = await create(parcel)
+    assert response.status_code == 200, response.text
+
+
+async def test_contact_on_sixth_page_is_not_a_phone_mismatch(parcel):
+    parcel.page_six = True
+    response = await create(parcel)
+    error(response, "np_contact")
+    assert "250" not in response.text and "save" not in parcel.calls
+
+
+async def test_matched_contact_with_different_phone(parcel):
+    parcel.contact_phone = "380000000001"
+    error(await create(parcel), "np_phone")
+    assert "save" not in parcel.calls

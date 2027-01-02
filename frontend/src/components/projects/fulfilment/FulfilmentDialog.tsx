@@ -330,8 +330,8 @@ function FulfilmentForm({
       if (boxes.some(box => box.remember)) void qc.invalidateQueries({ queryKey: ['shipping-boxes'] });
       invalidateOrderViews(qc, { orderId: order.id });
       if (result.booking?.waybill) showToast(t('npBatch.confirmed', { number: result.booking.waybill }));
-      else if (result.booking?.refused) showToast(t('npBatch.refused'));
-      else if (result.booking?.needs_check) showToast(t('npBatch.check'));
+      else if (result.booking?.refused) showToast(t('npBatch.refused'), 'warning');
+      else if (result.booking?.needs_check) showToast(t('npBatch.check'), 'warning');
       onDone?.(result);
       if (result.issue_id != null && result.issue_code) {
         onIssued({

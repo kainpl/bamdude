@@ -131,3 +131,23 @@ async def test_private_contact_with_patronymic_on_second_page(monkeypatch):
     assert [p.ref for p in picked.entries] == [contact] and not picked.has_more
     wrong = await np.lookup_page(None, np.DirectoryRequest(kind="contacts", parent=owner, query="0500000001"))
     assert not wrong.entries
+
+
+@pytest.mark.asyncio
+async def test_picker_and_phone_lookup_keep_every_contact_on_long_page(monkeypatch):
+    parent = uuid4()
+    rows = [{"Ref": str(uuid4()), "Description": f"Contact {index}"} for index in range(100)]
+    rows[59]["Phones"] = "380500000000"
+
+    async def read(secret, model, method, props):
+        assert method == "getCounterpartyContactPersons"
+        return rows if props["Page"] == "1" else []
+
+    monkeypatch.setattr(np, "call", read)
+    req = np.DirectoryRequest(kind="contacts", parent=parent)
+    page = await np.lookup_page(None, req)
+    assert len(page.entries) == 100 and page.has_more
+    assert str(page.entries[59].ref) == rows[59]["Ref"]
+    req.query = "0500000000"
+    found = await np.lookup_page(None, req)
+    assert found.entries == [page.entries[59]] and not found.has_more

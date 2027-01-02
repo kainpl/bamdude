@@ -5594,6 +5594,7 @@ export default {
       hint: 'Read from PrintArmy now and kept only in this dispatch note.',
     },
     progress: {
+      waybill: 'The report is waiting for the waybill number on the dispatch note.',
       sending: 'Sending the report to PrintArmy…',
       there: 'PrintArmy has the report: {{code}}',
       copy: 'Copy the number',

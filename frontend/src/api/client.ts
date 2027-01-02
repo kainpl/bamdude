@@ -7218,6 +7218,7 @@ export type DrukArmyShipmentAction =
 /** One parcel of a take: a dispatch note with the report it has, if any, or a report made on DrukArmy's
  *  site (`issue_id` is null). What this reader may do about it is the server's word. */
 export interface DrukArmyShipment {
+  waiting_for_waybill?: boolean;
   report_id: number | null;
   issue_id: number | null;
   issue_code: string | null;
