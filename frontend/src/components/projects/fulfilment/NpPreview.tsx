@@ -57,7 +57,7 @@ export function NpPreview({ boxes, units }: { boxes: BoxGroup[]; units: number }
         <div aria-live="polite">
           {preview.isError ? <p>{t('npQuote.Unverified')}</p> : info && !preview.isFetching && <>
             <p>{t('npQuote.result', { places: info.places, gross: info.gross_g / 1000, volume: info.volume_g / 1000, value: info.declared_uah })}</p>
-            {info.issues.map(reason => <p className="text-amber-500" key={reason}>{t(`npQuote.${reason}`, { defaultValue: t('npQuote.Unverified') })}</p>)}
+            {info.issues.map(reason => <p className="text-amber-700 dark:text-amber-400" key={reason}>{t(`npQuote.${reason}`, { defaultValue: t('npQuote.Unverified') })}</p>)}
             {info.cost_uah !== null && <strong>{t('npQuote.estimate', { price: info.cost_uah })} · {t(`npOrigin.${info.payer}`)}</strong>}
           </>}
         </div>
