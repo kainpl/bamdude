@@ -578,5 +578,10 @@
     "table": "cloud_link",
     "column": "places",
     "policy": "How many places the portal's package has and how many are taken: counts and a date, never ids."
+  },
+  "cloud_link.remote_actions": {
+    "table": "cloud_link",
+    "column": "remote_actions",
+    "policy": "The portal's last list of what may be done from afar: names of groups of actions and their states, never ids."
   }
 }

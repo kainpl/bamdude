@@ -514,14 +514,6 @@
     },
     {
       "site": [
-        "api/routes/mfa.py::clear_failed_attempts",
-        "sqlalchemy.delete",
-        "backend.app.models.auth_ephemeral.AuthRateLimitEvent"
-      ],
-      "owner_policy": "Outside C parent purge: api/routes/mfa.py::clear_failed_attempts retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
         "api/routes/mfa.py::confirm_enable_email_otp",
         "sqlalchemy.delete",
         "backend.app.models.auth_ephemeral.AuthEphemeralToken"
@@ -1103,6 +1095,14 @@
         "backend.app.models.auth_ephemeral.AuthEphemeralToken"
       ],
       "owner_policy": "Outside C parent purge: core/auth.py::revoke_refresh_family retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "core/auth_lifetime.py::stage_end_remote_sessions",
+        "sqlalchemy.delete",
+        "backend.app.models.auth_ephemeral.AuthEphemeralToken"
+      ],
+      "owner_policy": "Outside C parent purge: core/auth_lifetime.py::stage_end_remote_sessions ends only the sessions opened from afar, in its caller's transaction; any new or changed locator requires adjudication"
     },
     {
       "site": [
