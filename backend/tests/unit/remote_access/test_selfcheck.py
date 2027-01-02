@@ -102,6 +102,21 @@ async def test_the_files_of_the_page_are_read_once_a_day(monkeypatch):
     assert [await outside.check.run_once() for _ in range(2)] == ["page_differs"] * 2
 
 
+async def test_it_sees_what_is_added_to_the_page_only_for_a_browser(monkeypatch):
+    """Cloudflare puts a counter of its own into the page of whoever asks for HTML, and into nobody else's."""
+    outside = Outside()
+    plain = outside.answer
+
+    def added(request):
+        said = plain(request)
+        if request.url.path == "/" and "text/html" in request.headers.get("accept", ""):
+            return httpx.Response(200, content=INDEX + b"<script src='https://elsewhere'></script>")
+        return said
+
+    monkeypatch.setattr(outside.check, "_transport", httpx.MockTransport(added))
+    assert await outside.check.run_once() == "page_differs"
+
+
 async def test_a_question_is_answered_once():
     outside = Outside()
     answers = []

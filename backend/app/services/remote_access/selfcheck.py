@@ -65,6 +65,10 @@ def decide(history: Sequence[Seen]) -> Verdict:
     return "restart" if misses and misses % 2 == 0 else "nothing"
 
 
+# A page is changed on the way only for whoever asks for HTML, so it is asked for as a browser does.
+_ASKS = {"User-Agent": "BamDude", "Accept": "text/html,*/*;q=0.8"}
+
+
 class SelfCheck:
     def __init__(
         self,
@@ -92,9 +96,7 @@ class SelfCheck:
         try:
             async with (
                 asyncio.timeout(_PATIENCE),
-                httpx.AsyncClient(
-                    timeout=_PATIENCE, transport=self._transport, headers={"User-Agent": "BamDude"}
-                ) as client,
+                httpx.AsyncClient(timeout=_PATIENCE, transport=self._transport, headers=_ASKS) as client,
             ):
                 return await self._look(client)
         except (httpx.HTTPError, TimeoutError) as exc:
