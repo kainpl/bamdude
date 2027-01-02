@@ -5333,6 +5333,7 @@ export interface BoxGroup extends BoxSize {
 }
 
 export interface FulfilmentBody {
+  create_waybill?: NpCreate;
   packing?: { groups: BoxGroup[] };
   lines: FulfilmentLineBody[];
   recipient: FulfilmentRecipient;
@@ -5351,6 +5352,7 @@ export interface FulfilmentBody {
 }
 
 export interface FulfilmentResult {
+  booking?: NpBooking;
   order: Order;
   /** The issue this batch opened; null when it issued nothing. */
   issue_id: number | null;
@@ -7216,6 +7218,7 @@ export type DrukArmyShipmentAction =
 /** One parcel of a take: a dispatch note with the report it has, if any, or a report made on DrukArmy's
  *  site (`issue_id` is null). What this reader may do about it is the server's word. */
 export interface DrukArmyShipment {
+  waiting_for_waybill?: boolean;
   report_id: number | null;
   issue_id: number | null;
   issue_code: string | null;
@@ -7263,6 +7266,11 @@ export interface DrukArmyShipping {
 
 /** Who a parcel goes to, as DrukArmy says it now. Stored nowhere. */
 export interface DrukArmyRecipient {
+  request_id?: number | null;
+  product_code?: string | null;
+  locality?: string | null;
+  region?: string | null;
+  np_branch?: string | null;
   name: string | null;
   phone: string | null;
   delivery_method: string | null;
@@ -14426,8 +14434,8 @@ export interface NpKeyCheck {
   senders: number | null;
   at_least: boolean;
 }
-export interface NpStatus { configured: boolean; origins: NpOrigin[] }
-export type NpDirectory = 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
+export interface NpStatus { creation_enabled?: boolean; configured: boolean; origins: NpOrigin[] }
+export type NpDirectory = 'recipients' | 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
 
 export interface NpRoute {
   declared_uah?: number;
@@ -14447,6 +14455,15 @@ export interface NpEstimate {
   issues: string[];
 }
 
+export interface NpCreate {
+  operation: string;
+  route: NpRoute;
+  recipient: string;
+  contact: string;
+  description: string;
+  expected_uah: string;
+}
+
 export interface NpBooking {
   issue_id: number;
   operation: string;
@@ -14455,6 +14472,7 @@ export interface NpBooking {
   needs_check: boolean;
   refused?: boolean;
   can_retry?: boolean;
+  release_only?: boolean;
 }
 
 export const api = {
@@ -14478,7 +14496,7 @@ export const api = {
     method: 'PUT', body: JSON.stringify({ origins }),
   }),
   npDirectory: (kind: NpDirectory, parent?: string, query?: string, page = 1) =>
-    request<NpEntry[]>('/nova-poshta/directory', {
+    request<{ entries: NpEntry[]; has_more: boolean }>('/nova-poshta/directory?paged=true', {
       method: 'POST', body: JSON.stringify({ kind, parent, query, page }),
     }),
   getFarmStartup: () => request<FarmStartupState>('/system/farm-startup'),

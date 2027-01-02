@@ -30,3 +30,4 @@ class Status(BaseModel):
     needs_check: bool
     refused: bool = False
     can_retry: bool = False
+    release_only: bool = Field(False, exclude_if=lambda value: not value)

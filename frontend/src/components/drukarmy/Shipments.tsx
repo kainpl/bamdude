@@ -85,7 +85,7 @@ function useReportWords(held: boolean) {
     const number = waybill !== code && waybill && t('drukarmyShip.askingWaybill', { waybill });
     return [code, number, formatDateTime(made_at)].filter(Boolean).join(', ');
   };
-  return ({ issue_id, quantity, state, reason, asks }: DrukArmyShipment): string | null => {
+  return ({ issue_id, quantity, state, reason, asks, waiting_for_waybill }: DrukArmyShipment): string | null => {
     switch (state) {
       case 'none':
         return t('drukarmyShip.notReported');
@@ -96,6 +96,7 @@ function useReportWords(held: boolean) {
       case 'refused':
         return t('drukarmyShip.refused', { reason });
       case 'waiting':
+        if (waiting_for_waybill) return t('drukarmyShip.progress.waybill');
         if (held) return [t('drukarmyShip.notSent'), reason].filter(Boolean).join(' ');
         return reason ? t('drukarmyShip.progress.later', { reason }) : t('drukarmyShip.onItsWay');
       case 'there':

@@ -19,7 +19,7 @@ from backend.app.models.stock_issue import NpBooking, StockIssue
 from backend.app.models.user import User
 from backend.app.schemas.np_booking import Attach as Attach, Create as Create, Status as Status
 from backend.app.schemas.shipping_boxes import Packing
-from backend.app.services import nova_poshta as np, np_quote, stock_issues
+from backend.app.services import drukarmy_reports, nova_poshta as np, np_quote, stock_issues
 from backend.app.services.drukarmy_connection import _refusal
 from backend.app.services.drukarmy_shipping import key
 
@@ -86,7 +86,7 @@ async def check_reports(db, issue, number=None):
         )
     ).all()
     for report in reports:
-        if report.state == "dropped":
+        if report.state == "dropped" or (report.issue_id is None and drukarmy_reports.of_the_site(report)):
             continue
         if report.issue_id != issue.id:
             if not number:
@@ -170,17 +170,18 @@ async def ask(db, actor, body: Create, recipient_phone) -> Asked:
     if estimate.cost_uah != body.expected_uah:
         raise _refusal(409, "np_price", "The delivery price changed. Calculate the tariff again.")
     try:
-        contacts = await np.call(
-            credential, "Counterparty", "getCounterpartyContactPersons", {"Ref": str(body.recipient)}
-        )
+        async for contacts, _ in np.contact_pages(credential, body.recipient):
+            contact = next((c for c in contacts if c.get("Ref") == str(body.contact)), None)
+            if contact is not None:
+                if np.contact_phone(contact) != recipient_phone:
+                    raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
+                break
+        else:
+            raise _refusal(409, "np_contact", "Contact not found. Select the recipient again or search by phone.")
     except np.Unavailable:
         raise _refusal(
             502, "np_unavailable", "Nova Poshta did not confirm the data. Check the carrier account before retrying."
         ) from None
-    if not any(
-        c.get("Ref") == str(body.contact) and str(c.get("Phones", "")).lstrip("+") == recipient_phone for c in contacts
-    ):
-        raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
     props = np_quote.properties(route, origin, estimate)
     props.update(
         Sender=str(origin.sender),
@@ -274,6 +275,7 @@ async def send_once(db, row, credential):
         if current.waybill:
             return status(current)
         current.request_data = {**current.request_data, "refused": True}
+        await drukarmy_reports.hold_for_waybill(db, current.issue_id)
         refused = status(current)
         await db.commit()
         return refused
@@ -401,26 +403,32 @@ async def retry(db, issue_id, user, operation):
     return await send_once(db, record, credential)
 
 
+async def check_release_owner(db, row, user, *, lock=False):
+    """Only a local administrator may recover an unknown reservation left without an active owner."""
+    if row and row.owner != user.account_identity and user.is_admin and status(row).needs_check and not row.carrier_ref:
+        query = select(User.is_active).where(User.account_identity == row.owner)
+        if lock:
+            query = query.with_for_update()
+        if not await db.scalar(query):
+            return
+    check_owner(row, user.account_identity)
+
+
 async def release(db, issue_id, user, operation, *, confirmed=False):
     """Release an ambiguous request only after a deliberate, read-only check. Never call save."""
-    owner = user.account_identity
+    actor = user.account_identity
     issue, row = await locked(db, issue_id)
-    check_owner(row, owner)
-    if (
-        not row
-        or row.operation != str(operation)
-        or row.owner != owner
-        or issue.waybill
-        or not status(row).needs_check
-        or row.carrier_ref
-    ):
+    await check_release_owner(db, row, user)
+    if not row or row.operation != str(operation) or issue.waybill or not status(row).needs_check or row.carrier_ref:
         raise conflict()
     if utcnow() - row.requested_at < timedelta(minutes=2):
         raise _refusal(
             409, "np_wait", "The previous request may still be running. Wait two minutes before checking again."
         )
+    owner = row.owner
     data = row.request_data
-    credential = await key_for(db, owner)
+    # An administrator checks their own account, never the departed person's key.
+    credential = await key_for(db, actor)
     props = data["props"]
     await db.commit()
     overridden = []
@@ -428,7 +436,7 @@ async def release(db, issue_id, user, operation, *, confirmed=False):
         original = data.get("account") == _credential_id(credential)
     except np.Unavailable:
         original = False
-    if not original:
+    if owner != actor or not original:
         if not confirmed:
             raise _refusal(
                 409,
@@ -454,16 +462,19 @@ async def release(db, issue_id, user, operation, *, confirmed=False):
         or row.waybill
         or row.carrier_ref
         or row.request_data != data
-        or await key_for(db, owner) != credential
+        or await key_for(db, actor) != credential
     ):
         raise conflict()
+    await check_release_owner(db, row, user, lock=True)
+    await drukarmy_reports.hold_for_waybill(db, issue_id)
     await db.delete(row)
     await db.commit()
     logging.getLogger(__name__).info(
-        "Nova Poshta: dispatch %s, account %s released operation %s, confirmed=%s override=%s",
+        "Nova Poshta: dispatch %s, account %s released operation %s, owner=%s confirmed=%s override=%s",
         issue_id,
-        owner,
+        actor,
         operation,
+        owner,
         confirmed,
         ",".join(overridden) or None,
     )
@@ -550,8 +561,10 @@ async def attach(db, issue_id, user, body):
         if row.waybill == body.number and row.operation == str(body.operation):
             return status(row)
         raise conflict()
-    if row and not row.waybill and not status(row).refused and row.operation != str(body.operation):
-        raise conflict()
+    if row and status(row).needs_check and row.operation != str(body.operation):
+        raise _refusal(
+            409, "np_pending", "Check the previous waybill and release its reservation before linking another number."
+        )
     await check_reports(db, issue, body.number)
     expected = (issue.waybill, row and row.operation, row and row.waybill)
     credential = await key_for(db, owner)

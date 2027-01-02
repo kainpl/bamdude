@@ -57,6 +57,7 @@ async def of_order(
     shipments, unreported = [], []
     notes = await _notes(db, row.project_id, product_id)
     asked = await _asked_about(db, [report for _, report, _ in notes if report is not None])
+    held = await drukarmy_reports.waiting_for_waybill(db, (r for _, r, _ in notes if r))
     previous = await drukarmy_reports.previous_dispatches(db, row)
     for issue, report, units in notes:
         if issue.id in previous and (report is None or report.state == "dropped"):
@@ -66,7 +67,9 @@ async def of_order(
             unreported.append((issue, units))
         actions = _of_a_note(issue, report, reader, why_not=why_not)
         pictures = photos[report.id] if report is not None else []
-        shipments.append(_shipment(report, issue, units, actions=actions, photos=pictures, asked=asked))
+        shipment = _shipment(report, issue, units, actions=actions, photos=pictures, asked=asked)
+        shipment.waiting_for_waybill = issue.id in held
+        shipments.append(shipment)
     elsewhere = {*asked, *(row.counted or ())}  # the question names it, or the order was made without it
     for report in await drukarmy_reports.of_take(db, row.da_id):
         if not drukarmy_reports.of_the_site(report) or report.da_id in elsewhere:

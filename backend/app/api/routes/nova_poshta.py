@@ -120,11 +120,13 @@ async def quote(
 
 @router.post("/directory")
 async def directory(
-    body: np.DirectoryRequest, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
-) -> list[np.Entry]:
+    body: np.DirectoryRequest, user: User = Depends(shipper), db: AsyncSession = Depends(get_db), paged: bool = False
+) -> list[np.Entry] | np.DirectoryPage:
     credential = await secret(user, db)
     await db.commit()
     try:
+        if paged:
+            return await np.lookup_page(credential, body)
         return await np.lookup(credential, body)
     except ValueError:
         raise HTTPException(422, "Select a parent or enter a city name.") from None
@@ -149,8 +151,12 @@ async def booking(
     issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
 ) -> np_booking.Status | None:
     row = await db.get(NpBooking, issue_id)
-    np_booking.check_owner(row, user.account_identity)
-    return np_booking.status(row) if row else None
+    await np_booking.check_release_owner(db, row, user)
+    if not row:
+        return None
+    result = np_booking.status(row)
+    result.release_only = row.owner != user.account_identity
+    return result
 
 
 @router.post("/issues/{issue_id}/create")

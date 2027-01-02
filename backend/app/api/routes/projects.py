@@ -183,6 +183,7 @@ from backend.app.services import (
     archive_parts,
     combination_gate,
     drukarmy_photos,
+    drukarmy_recipient,
     drukarmy_samples,
     drukarmy_sync,
     drukarmy_takes,
@@ -193,6 +194,7 @@ from backend.app.services import (
     line_config,
     line_counts,
     line_intake,
+    np_booking,
     order_filing,
     order_from_files,
     order_fulfilment,
@@ -1775,9 +1777,21 @@ async def fulfil_order(
     if data.recipient.save_as_contact:
         # Keeping the recipient writes the customer's contacts (spec issue-recipient-as-contact).
         await ensure(creds, Permission.CUSTOMERS_UPDATE)
+    if data.create_waybill is not None:
+        if current_user is None:
+            raise HTTPException(403, "A personal shipping account is required.")
+        await ensure(creds, Permission.ORDERS_READ)
+        await ensure(creds, Permission.STOCK_MOVE)
     if (data.report is not None or data.report_there is not None) and current_user is None:
         raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
     project = await _get_project(db, project_id)
+    if data.create_waybill is not None:
+        asked = await np_booking.ask(db, current_user, data.create_waybill, data.recipient.phone)
+        if not (data.recipient.delivery_method or "").strip():
+            data.recipient = data.recipient.model_copy(
+                update={"delivery_method": await drukarmy_recipient._called_here(db, "np")}
+            )
+        project = await _get_project(db, project_id, fresh=True)
     requests = []
     for line in data.lines:
         parts: dict[int, tuple[int, int]] = {}
@@ -1837,6 +1851,10 @@ async def fulfil_order(
         if current_user is None and any(group.remember for group in data.packing.groups):
             raise HTTPException(status_code=403, detail="Saving personal box sizes requires a user.")
         await stock_issues.pack(db, issue, data.packing, current_user)
+    if data.create_waybill is not None:
+        if issue is None:
+            raise HTTPException(422, "No dispatch note.")
+        booking, credential = await np_booking.reserve(db, issue, current_user, data.create_waybill, asked)
     report = None
     if data.report is not None:  # written with the note, or neither
         report = await drukarmy_sync.report(db, project_id, issue, data.report, actor=current_user)
@@ -1851,6 +1869,11 @@ async def fulfil_order(
         issue_units=issue.units if issue is not None else None,
         report_id=report.id if report is not None else None,
     )
+    if data.create_waybill is not None:
+        # Commit the document, reservation and optional photo report together before sending once.
+        out.booking = await np_booking.send_once(db, booking, credential)
+        if not out.booking.waybill:
+            return out
     if report is not None:
         await drukarmy_sync.hurry(db, report.id)
     return out

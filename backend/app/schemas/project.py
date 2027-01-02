@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_
 from backend.app.models.stock_issue import WAYBILL_MAX
 from backend.app.schemas.archive import ArchivePartDefective, ArchivePartRow
 from backend.app.schemas.drukarmy_report import DrukArmyReportIn
+from backend.app.schemas.np_booking import Create as NpCreate, Status as NpStatus
 from backend.app.schemas.order_auto_eject import AutoEjectSelection, AutoEjectSettings
 from backend.app.schemas.part_image import PartImageRef
 from backend.app.schemas.plate_fit import PlateFitConfirmation
@@ -1166,6 +1167,7 @@ class DocumentsSeenOut(DocumentsSeen):
 
 
 class FulfilmentIn(BaseModel):
+    create_waybill: NpCreate | None = None
     packing: Packing | None = None
     lines: list[FulfilmentLineIn] = Field(default_factory=list, max_length=500)
     recipient: RecipientIn = Field(default_factory=RecipientIn)
@@ -1187,6 +1189,14 @@ class FulfilmentIn(BaseModel):
 
     @model_validator(mode="after")
     def _one_report(self) -> "FulfilmentIn":
+        if self.create_waybill is not None and (
+            self.waybill
+            or self.report_there is not None
+            or self.packing is None
+            or self.seen is None
+            or (self.report is not None and self.report.method != "np")
+        ):
+            raise ValueError("Creating a waybill requires a new, packed dispatch with a document snapshot")
         if self.report is not None and self.report_there is not None:
             raise ValueError("A dispatch note has one report")
         return self
@@ -1262,6 +1272,7 @@ class FulfilmentStateOut(BaseModel):
 
 
 class FulfilmentOut(BaseModel):
+    booking: NpStatus | None = Field(None, exclude_if=lambda v: v is None)
     order: ProjectResponse
     #: The issue this batch opened; None when it issued nothing.
     issue_id: int | None = None

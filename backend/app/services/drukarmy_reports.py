@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.database import take_write_lock
 from backend.app.core.permissions import Permission
 from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmySample, DrukArmyTake
-from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
+from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_report import DrukArmyReportAnswer, DrukArmyReportChange, DrukArmyReportIn
 from backend.app.services import drukarmy, drukarmy_connection, drukarmy_photos, drukarmy_takes, stock_issues
@@ -122,6 +122,42 @@ async def unsent(db: AsyncSession) -> list[tuple[int, DrukArmyReport]]:
     return found
 
 
+_REFUSAL_MESSAGES = {
+    "waybill": "Check the Nova Poshta waybill on the dispatch note before retrying this report.",
+}
+
+
+async def waiting_for_waybill(db: AsyncSession, reports: Iterable[DrukArmyReport]) -> set[int]:
+    """Only an unanswered save holds the report. A refusal already waits for a person's decision."""
+    ids = {r.issue_id for r in reports if r.issue_id is not None and r.state == "waiting"}
+    if not ids:
+        return set()
+    rows = await db.execute(
+        select(NpBooking.issue_id, NpBooking.request_data).where(
+            NpBooking.issue_id.in_(ids), NpBooking.waybill.is_(None)
+        )
+    )
+    return {issue_id for issue_id, data in rows if data.get("refused") is not True}
+
+
+async def hold_for_waybill(db: AsyncSession, issue_id: int) -> None:
+    """A refused or released reservation cannot let a waiting photo report leave without its number."""
+    await db.execute(
+        update(DrukArmyReport)
+        .where(
+            DrukArmyReport.issue_id == issue_id,
+            DrukArmyReport.method == "np",
+            DrukArmyReport.state == "waiting",
+            DrukArmyReport.da_id.is_(None),
+            DrukArmyReport.sent_at.is_(None),
+        )
+        .values(
+            state="refused",
+            reason=_REFUSAL_MESSAGES["waybill"],
+        )
+    )
+
+
 async def due(db: AsyncSession) -> set[int]:
     """The takes, by their numbers there, with a report or a waybill to send now."""
     rows = await db.execute(
@@ -130,11 +166,14 @@ async def due(db: AsyncSession) -> set[int]:
         .where(or_(DrukArmyReport.state == "waiting", DrukArmyReport.id.in_(waybill_to_tell())))
         .execution_options(populate_existing=True)
     )
+    candidates = rows.all()
+    held = await waiting_for_waybill(db, (r for _, r in candidates))
     now = drukarmy_takes._now()
     return {
         take_id
-        for take_id, row in rows
-        if (is_due(row, now) if row.state == "waiting" else not is_ahead(row.try_after, now))
+        for take_id, row in candidates
+        if row.issue_id not in held
+        and (is_due(row, now) if row.state == "waiting" else not is_ahead(row.try_after, now))
     }
 
 
@@ -360,7 +399,9 @@ async def advance(
     if await _gone(db, user, rows, parcels):
         rows = await of_take(db, facts.take_id)
     await _refresh(db, rows, parcels)
-    going = [row for row in rows if row.state not in FINISHED_REPORTS]
+    # A refresh of the whole take can also reach a report not selected by due().
+    waiting = await waiting_for_waybill(db, rows)
+    going = [row for row in rows if row.state not in FINISHED_REPORTS and row.issue_id not in waiting]
     notes = await _waybills(db, going)
     await db.commit()
     settled = {row.da_id for row in rows if not of_the_site(row)}.union(take.counted or ())

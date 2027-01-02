@@ -41,7 +41,7 @@ class Origins(BaseModel):
 
 class DirectoryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    kind: Literal["senders", "contacts", "cities", "branches", "addresses"]
+    kind: Literal["recipients", "senders", "contacts", "cities", "branches", "addresses"]
     parent: UUID | None = None
     query: str = Field("", max_length=100)
     page: int = Field(1, ge=1, le=1000)
@@ -50,6 +50,10 @@ class DirectoryRequest(BaseModel):
         props = {"Page": str(self.page), "Limit": "50"}
         if self.query and self.kind not in ("senders", "contacts", "addresses"):
             props["FindByString"] = self.query
+        if self.kind == "recipients":
+            if len(self.query.strip()) < 2:
+                raise ValueError
+            return "Counterparty", "getCounterparties", {**props, "CounterpartyProperty": "Recipient"}
         if self.kind == "senders":
             return "Counterparty", "getCounterparties", {**props, "CounterpartyProperty": "Sender"}
         if self.kind == "cities":
@@ -59,6 +63,9 @@ class DirectoryRequest(BaseModel):
         if self.parent is None:
             raise ValueError
         if self.kind == "branches":
+            if self.query.isascii() and self.query.isdecimal():
+                # FindByString also matches street numbers and can fill the first page.
+                props["WarehouseId"] = props.pop("FindByString")
             return "Address", "getWarehouses", {**props, "CityRef": str(self.parent)}
         method = "getCounterpartyContactPersons" if self.kind == "contacts" else "getCounterpartyAddresses"
         return "Counterparty", method, {**props, "Ref": str(self.parent)}
@@ -69,6 +76,11 @@ class Entry(BaseModel):
     name: str
     city: UUID | None = None
     phone: str | None = None
+
+
+class DirectoryPage(BaseModel):
+    entries: list[Entry]
+    has_more: bool
 
 
 class Unavailable(Exception):
@@ -209,14 +221,97 @@ async def check_key(ciphertext: str | None) -> KeyCheck:
     return KeyCheck(status="ok", senders=count, at_least=count >= 50)
 
 
+def _name(value: str) -> str:
+    return " ".join(value.casefold().replace("’", "'").replace("ʼ", "'").split())
+
+
+def contact_phone(row):
+    number = str(row.get("Phones") or row.get("Phone") or "").strip()
+    number = number.translate(str.maketrans("", "", "+() -"))
+    if len(number) == 10 and number.startswith("0"):
+        number = "38" + number
+    if len(number) == 12 and number.startswith("380") and number.isascii() and number.isdigit():
+        return number
+    return None
+
+
+async def contact_pages(ciphertext, parent, *, limit=5):
+    """Read a bounded number of pages. A repeated full page never proves uniqueness."""
+    seen = set()
+    for page in range(1, limit + 1):
+        req = DirectoryRequest(kind="contacts", parent=parent, page=page)
+        rows = await call(ciphertext, *req.request())
+        refs = {str(row.get("Ref")) for row in rows}
+        if seen.intersection(refs):
+            return
+        yield rows, len(rows) < 50
+        if len(rows) < 50:
+            return
+        seen.update(refs)
+
+
+async def _private_recipient(ciphertext, name):
+    private = DirectoryRequest(kind="recipients", query="Приватна особа")
+    owners = await call(ciphertext, *private.request())
+    if len(owners) != 1 or owners[0].get("CounterpartyType") != "PrivatePerson":
+        return []
+    entries = _entries(owners, private)
+    if not entries or _name(entries[0].name) != _name(private.query):
+        return []
+    owner = entries[0]
+    contacts = DirectoryRequest(kind="contacts", parent=owner.ref)
+    match = None
+    async for rows, complete in contact_pages(ciphertext, owner.ref):
+        for row in rows:
+            people = _entries([row], contacts)
+            if not people or not people[0].phone:
+                continue
+            person = people[0]
+            given, family = row.get("FirstName"), row.get("LastName")
+            short = f"{family} {given}" if family and given else person.name
+            if _name(name) not in (_name(short), _name(person.name)):
+                continue
+            if match:
+                return [owner]
+            match = Entry(ref=owner.ref, name=short if _name(name) == _name(short) else person.name, phone=person.phone)
+        if complete and match:
+            return [match]
+    return [owner]
+
+
+async def lookup_page(ciphertext, request: DirectoryRequest) -> DirectoryPage:
+    if request.kind == "contacts" and request.parent and request.query and request.page == 1:
+        # The carrier lists the contacts of one counterparty. Filter locally, never send a phone as a search term.
+        phone = contact_phone({"Phones": request.query})
+        matches = []
+        if phone:
+            async for rows, complete in contact_pages(ciphertext, request.parent):
+                matches.extend(person for person in _entries(rows, request) if person.phone == phone)
+                if complete:
+                    return DirectoryPage(entries=matches, has_more=False)
+            return DirectoryPage(entries=[], has_more=True)
+    rows = await call(ciphertext, *request.request())
+    if (
+        not rows
+        and request.kind == "recipients"
+        and request.page == 1
+        and len(request.query.split()) >= 2
+        and _name(request.query) != "приватна особа"
+    ):
+        return DirectoryPage(entries=await _private_recipient(ciphertext, request.query), has_more=False)
+    # Count provider rows before malformed records and wrong-city branches are discarded.
+    return DirectoryPage(entries=_entries(rows, request), has_more=len(rows) >= 50)
+
+
 async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entry]:
-    return _entries(await call(ciphertext, *request.request()), request)
+    return (await lookup_page(ciphertext, request)).entries
 
 
 def _entries(rows, request):
 
     result = []
-    for row in rows[:50]:
+    # Contact pages may contain 100 people even with Limit=50.
+    for row in rows:
         try:
             title = row.get("Description") or row.get("DescriptionUA")
             if not title and request.kind in ("senders", "contacts"):
@@ -229,9 +324,7 @@ def _entries(rows, request):
                 )
             entry = Entry(ref=row["Ref"], name=title, city=row.get("CityRef") or None)
             if request.kind == "contacts":
-                number = str(row.get("Phones") or row.get("Phone") or "").strip().removeprefix("+")
-                if len(number) == 12 and number.startswith("380") and number.isascii() and number.isdigit():
-                    entry.phone = number
+                entry.phone = contact_phone(row)
             if request.kind == "branches" and entry.city != request.parent:
                 continue
             result.append(entry)

@@ -115,6 +115,157 @@ async def test_the_dialog_reads_the_orders_state_and_its_recipient(committing_cl
     }
 
 
+@pytest.fixture
+def database_url(request, tmp_path):
+    if "outcome" in request.fixturenames:
+        return f"sqlite+aiosqlite:///{tmp_path / 'dispatch.db'}"
+    return "sqlite+aiosqlite:///:memory:"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["confirmed", "unknown", "refused", "changed"])
+async def test_book_partial_dispatch_once(committing_client, order, monkeypatch, outcome, test_engine, db_session):
+    import asyncio
+    from uuid import uuid4
+
+    from cryptography.fernet import Fernet
+    from sqlalchemy import text, update
+
+    from backend.app.core import encryption
+    from backend.app.models.stock_issue import NpBooking
+    from backend.app.models.user import User
+    from backend.app.services import nova_poshta as np, np_booking
+
+    monkeypatch.setenv("BAMDUDE_NP_CREATE", "1")
+    monkeypatch.setattr(encryption, "_fernet_instance", Fernet(Fernet.generate_key()))
+    root = "/api/v1/nova-poshta"
+    phone = "380501112233"
+    origin = np.Origin(
+        name="office",
+        sender=uuid4(),
+        contact=uuid4(),
+        address=uuid4(),
+        city=uuid4(),
+        phone=phone,
+        kind="Warehouse",
+        payer="Sender",
+        payment="Cash",
+        declared_uah=500,
+    )
+    assert (await committing_client.put(root + "/key", json={"key": "a" * 32})).status_code == 200
+    assert (
+        await committing_client.put(root + "/origins", json={"origins": [origin.model_dump(mode="json")]})
+    ).status_code == 200
+    packing = {
+        "groups": [
+            {
+                "name": "Small parcel",
+                "length_mm": 210,
+                "width_mm": 145,
+                "height_mm": 85,
+                "gross_g": 8000,
+                "count": 2,
+                "units": 2,
+            }
+        ]
+    }
+    create = {
+        "operation": str(uuid4()),
+        "route": {"origin": "office", "units": 4, "city": str(uuid4()), "branch": str(uuid4()), "packing": packing},
+        "recipient": str(uuid4()),
+        "contact": str(uuid4()),
+        "expected_uah": 90,
+        "description": "Synthetic parcel",
+    }
+    body = {
+        "lines": [{"line_id": order["line_id"], "assemble": 3, "receive": 5, "issue": 4}],
+        "packing": packing,
+        "recipient": {"name": "Example", "phone": phone},
+        "create_waybill": create,
+    }
+    calls = []
+    sessions = []
+    ask = np_booking.ask
+
+    async def observed(db, *args):
+        sessions.append(db)
+        return await ask(db, *args)
+
+    async def writer():
+        async with test_engine.begin() as conn:
+            await conn.execute(text("UPDATE projects SET name = name WHERE id = :id"), {"id": order["id"]})
+
+    async def carrier(key, model, method, props):
+        assert sessions and not sessions[-1].in_transaction()
+        calls.append(method)
+        if outcome == "confirmed":
+            await asyncio.gather(asyncio.sleep(1), asyncio.wait_for(writer(), timeout=0.8))
+        if method == "getWarehouses":
+            dims = dict.fromkeys(("Length", "Width", "Height"), 100)
+            return [
+                {
+                    **props,
+                    "WarehouseStatus": "Working",
+                    "TotalMaxWeightAllowed": "100",
+                    "PlaceMaxWeightAllowed": "30",
+                    "SendingLimitationsOnDimensions": dims,
+                    "ReceivingLimitationsOnDimensions": dims,
+                }
+            ]
+        if method == "getDocumentPrice":
+            return [{"Cost": "90"}]
+        if method == "getCounterpartyContactPersons":
+            if outcome == "changed":
+                async with test_engine.begin() as conn:
+                    await conn.execute(update(User).values(np_origins=[]))
+            return [{"Ref": create["contact"], "Phones": phone}]
+        assert method == "save"
+        if outcome == "unknown":
+            raise np.Unavailable
+        if outcome == "refused":
+            raise np.Rejected(denied=False)
+        return [{"IntDocNumber": "20450000000001", "Ref": str(uuid4())}]
+
+    monkeypatch.setattr(np_booking, "ask", observed)
+    monkeypatch.setattr(np, "call", carrier)
+    assert (await committing_client.post(_url(order), json=body)).status_code == 422
+    body["seen"] = {"issue_id": 0, "write_off_id": 0}
+    before = await db_session.scalar(select(func.count()).select_from(StockItemMovement))
+    await db_session.commit()
+    response = await committing_client.post(_url(order), json=body)
+    assert calls[:4] == ["getWarehouses", "getWarehouses", "getDocumentPrice", "getCounterpartyContactPersons"], (
+        response.text
+    )
+    if outcome == "changed":
+        assert response.status_code == 409 and "np_origin" in response.text, response.text
+        assert not await db_session.scalar(select(StockIssue.id))
+        assert not await db_session.scalar(select(NpBooking.issue_id))
+        assert await db_session.scalar(select(func.count()).select_from(StockItemMovement)) == before
+        assert "save" not in calls
+        return
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["issue_units"] == 4
+    assert (await db_session.get(StockIssue, result["issue_id"])).delivery_method == "Nova Poshta"
+    await db_session.commit()
+    booking = result["booking"]
+    assert booking["needs_check"] is (outcome == "unknown")
+    assert booking["refused"] is (outcome == "refused")
+    assert bool(booking["waybill"]) is (outcome == "confirmed")
+    url = root + "/operations/" + create["operation"]
+    assert (await committing_client.get(url)).json() == booking
+    if outcome == "refused":
+        response = await committing_client.patch(
+            f"/api/v1/stock-issues/{result['issue_id']}", json={"waybill": "20450000000002"}
+        )
+        assert response.status_code == 200, response.text
+        assert await db_session.get(NpBooking, result["issue_id"]) is None
+        await db_session.commit()
+    assert (await committing_client.post(_url(order), json=body)).status_code == 409
+    assert calls.count("save") == 1
+    assert len((await db_session.scalars(select(StockIssue.id))).all()) == 1
+
+
 @pytest.mark.asyncio
 async def test_packing_is_part_of_the_batch(committing_client, db_session, order):
     size = {"name": "Small parcel", "length_mm": 210, "width_mm": 145, "height_mm": 85, "tare_g": 50}

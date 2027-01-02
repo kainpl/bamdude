@@ -123,6 +123,7 @@ async def test_there(ships):
         "quality": "good",
         "rejected": 1,
         "state": "there",
+        "waiting_for_waybill": False,
         "reason": None,
         "asks": None,
         "may_be": [],

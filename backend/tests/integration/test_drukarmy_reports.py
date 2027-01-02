@@ -199,6 +199,70 @@ async def ships(farm, clock, tmp_path, monkeypatch) -> Ships:  # noqa: F811
 # --- one note, one report -------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("held", [False, True])
+async def test_unknown_booking_holds_photos_even_on_refresh(ships, held):
+    from uuid import uuid4
+
+    from backend.app.models.stock_issue import NpBooking, StockIssue
+    from backend.app.services import drukarmy_reports
+
+    await ships.issues(12, photos=2)
+    booking = NpBooking(issue_id=ships.issue, owner=str(uuid4()), operation=str(uuid4()), places=2, request_data={})
+    ships.db.add(booking)
+    await ships.db.commit()
+    assert ships.number not in await drukarmy_reports.due(ships.db)
+    block = ships.farm.said(await ships.farm.client.get(f"{API}/orders/{ships.project}"))
+    assert block["shipments"][0]["waiting_for_waybill"] is True
+    await ships.runs()
+    await ships.passes(2 * ROUND)
+    assert await ships.states() == ["waiting"]
+    assert ships.sent() == []
+    if held:
+        await drukarmy_reports.hold_for_waybill(ships.db, ships.issue)
+        await ships.db.delete(booking)
+        await ships.db.commit()
+        await ships.passes(2 * ROUND)
+        assert await ships.states() == ["refused"]
+        assert ships.sent() == []
+        return
+    note = await ships.db.get(StockIssue, ships.issue)
+    # Confirmed carrier bookings store the canonical 14 digits, without display spacing.
+    booking.waybill = note.waybill = THERE
+    await ships.db.commit()
+    await ships.passes(2 * ROUND)
+    assert [r["ttn"] for r in ships.sent()] == [THERE]
+
+
+@pytest.mark.parametrize("method", ["np", "datn"])
+async def test_retry_report_after_refusal_leaves_without_number(ships, method):
+    from uuid import uuid4
+
+    from backend.app.i18n.api_errors import translate_sentence
+    from backend.app.models.stock_issue import NpBooking
+    from backend.app.services import drukarmy_reports
+
+    await ships.issues(12, photos=1)
+    ships.db.add(
+        NpBooking(
+            issue_id=ships.issue, owner=str(uuid4()), operation=str(uuid4()), places=1, request_data={"refused": True}
+        )
+    )
+    await drukarmy_reports.hold_for_waybill(ships.db, ships.issue)
+    await ships.db.commit()
+    await ships.runs()
+    assert ships.sent() == []
+    assert translate_sentence((await ships.report_row()).reason, "uk").startswith("Перевірте ТТН")
+    if method == "np":
+        await ships.done("retry")
+    else:
+        (photo,) = await ships.photos()
+        await ships.done("change", method="datn", photos=[photo])
+    await ships.passes(2 * ROUND)
+    assert await ships.states() == ["there"]
+    (sent,) = ships.sent()
+    assert sent["shipping_method"] == method and not sent.get("ttn")
+
+
 async def test_one_note_one_report(ships):
     await ships.goes(20, waybill=WAYBILL, photos=2, comment="Дякуємо")
     (report,) = ships.there.reports()

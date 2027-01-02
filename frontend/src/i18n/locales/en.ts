@@ -5409,6 +5409,7 @@ export default {
     },
   },
   npOrigin: {
+    recipients: "Nova Poshta recipient",
     phoneExample: '380XXXXXXXXX',
     key: 'Personal Nova Poshta API key',
     replace: "Verify and replace",
@@ -5537,6 +5538,15 @@ export default {
     check: 'Check dimensions, weight and name. If entering contents, distribute all {{units}} units.',
     unavailable: 'Sizes unavailable. Enter your own dimensions.',
   },
+  npBatch: {
+    contents: "Contents",
+    once: "On confirmation the batch is issued once. If the carrier does not respond, verify the waybill on the dispatch note. The photo report waits for the number.",
+    include: "Create a waybill on dispatch · ~₴{{price}}",
+    remove: "Remove booking · ~₴{{price}}",
+    refused: "Issued. Nova Poshta declined the waybill. Enter a number or retry from this dispatch note.",
+    confirmed: "Issued. Waybill linked · {{number}}",
+    check: "Issued. Check the waybill before continuing.",
+  },
   drukarmyShip: {
     title: 'PrintArmy',
     report: 'Report to PrintArmy',
@@ -5584,6 +5594,7 @@ export default {
       hint: 'Read from PrintArmy now and kept only in this dispatch note.',
     },
     progress: {
+      waybill: 'The report is waiting for the waybill number on the dispatch note.',
       sending: 'Sending the report to PrintArmy…',
       there: 'PrintArmy has the report: {{code}}',
       copy: 'Copy the number',

@@ -69,7 +69,7 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
           }}>{canConfirm ? t('npBill.releaseAnyway') : t('npBill.release')}</Button>}
       </>}
       {query.data?.waybill ? <><p>{t('npBill.linked', { number: query.data.waybill, places: query.data.places })}</p></> :
-        query.isSuccess && <div className="flex flex-wrap items-center gap-2">
+        query.isSuccess && !query.data?.release_only && <div className="flex flex-wrap items-center gap-2">
           <input className="rounded border border-bambu-gray/40 bg-bambu-dark p-2 text-white" inputMode="numeric"
             aria-label={t('npBill.number')} maxLength={14} value={number} onChange={e => setNumber(e.target.value.trim())} />
           <Button type="button" size="sm" variant="secondary" disabled={link.isPending || retry.isPending || release.isPending || query.isFetching || !/^[0-9]{14}$/.test(number)}

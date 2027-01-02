@@ -20,7 +20,7 @@ export function ReportProgress({ orderId, reportId }: { orderId: number; reportI
     staleTime: 0,
     refetchInterval: ({ state }) => {
       const parcel = parcelOf(state.data, reportId);
-      return !parcel || (parcel.state === 'waiting' && parcel.reason === null) ? POLL_MS : false;
+      return !parcel || (parcel.state === 'waiting' && !parcel.waiting_for_waybill && parcel.reason === null) ? POLL_MS : false;
     },
   });
   const parcel = parcelOf(data, reportId);
@@ -37,6 +37,9 @@ export function ReportProgress({ orderId, reportId }: { orderId: number; reportI
         {slip && <p className="text-bambu-gray-light">{t('drukarmyShip.progress.slip')}</p>}
       </div>
     );
+  }
+  if (parcel?.waiting_for_waybill) {
+    return <p role="status" className="text-sm text-amber-700 dark:text-amber-400">{t('drukarmyShip.progress.waybill')}</p>;
   }
   const words =
     parcel?.state === 'refused' ? t('drukarmyShip.progress.refused', { reason })

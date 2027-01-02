@@ -32,7 +32,7 @@ export function NpLookup({ kind, parent, value, choose, city }: LookupProps) {
     enabled: ready, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
   const title = t(`npOrigin.${kind}`);
-  const rows = ready ? lookup.data?.filter(item => !city || item.city === city) : undefined;
+  const rows = ready ? lookup.data?.entries.filter(item => !city || item.city === city) : undefined;
   const selected = rows?.find(item => item.ref === value);
   const buttons = directory || kind === 'cities';
   return (
@@ -58,7 +58,7 @@ export function NpLookup({ kind, parent, value, choose, city }: LookupProps) {
             {rows.map(item => <option key={item.ref} value={item.ref}>{item.name}</option>)}
           </Select>)}
         {page > 1 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page-1)}>{t('npOrigin.back')}</Button>}
-        {ready && lookup.data?.length === 50 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page+1)}>{t('npOrigin.more')}</Button>}
+        {ready && lookup.data?.has_more && page < 1000 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page+1)}>{t('npOrigin.more')}</Button>}
       </>}
     </div>
   );
