@@ -710,3 +710,63 @@ async def test_a_failed_check_keeps_an_admitted_proof_to_its_end_and_refuses_onl
         runtime.release(admitted)
         if waiting is not None:
             runtime.release(waiting)
+
+
+async def test_a_late_check_is_followed_by_the_next_one_at_once(live, monkeypatch):
+    """A check that ran out of its second has used up a tick. Left to the following tick, its successor began when
+    the proof was already over, so one slow second on a loaded computer closed every WebSocket."""
+    runtime, factory = live
+    issued, _ = await issue(factory)
+    handle = runtime.register(descriptor(issued))
+    original = runtime._read
+    reads = 0
+
+    async def slow_once(batch):
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            monkeypatch.setattr(module, "CHECK_SECONDS", 5.0)
+            await asyncio.sleep(3600)
+        return await original(batch)
+
+    try:
+        await runtime.admit(handle)
+        proof_until = handle.proof_until
+        monkeypatch.setattr(module, "RECHECK_SECONDS", 3600)
+        monkeypatch.setattr(module, "CHECK_SECONDS", 0.05)
+        monkeypatch.setattr(runtime, "_read", slow_once)
+        handle.changed.clear()
+        runtime._wake.set()
+        await asyncio.wait_for(handle.changed.wait(), EVENTUALLY)
+        assert reads == 2
+        assert handle.deliverable() and handle.proof_until > proof_until
+    finally:
+        runtime.release(handle)
+
+
+async def test_a_check_that_fails_at_once_waits_for_the_next_tick(live, monkeypatch):
+    """Repeated at once, a database that refuses in a millisecond would be asked a thousand times a second."""
+    runtime, factory = live
+    issued, _ = await issue(factory)
+    handle = runtime.register(descriptor(issued))
+    reads = 0
+
+    async def refused(batch):
+        nonlocal reads
+        reads += 1
+        raise RuntimeError("injected check failure")
+
+    try:
+        await runtime.admit(handle)
+        monkeypatch.setattr(module, "RECHECK_SECONDS", 3600)
+        monkeypatch.setattr(runtime, "_read", refused)
+        runtime._wake.set()
+        async with asyncio.timeout(EVENTUALLY):
+            while not reads:
+                await asyncio.sleep(0)
+        await asyncio.gather(runtime._check, return_exceptions=True)
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert reads == 1 and handle.deliverable()
+    finally:
+        runtime.release(handle)

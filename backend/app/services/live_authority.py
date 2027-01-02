@@ -255,11 +255,14 @@ class LiveAuthority:
     async def _refresh(self, batch):
         generations = {handle: handle.generation for handle in batch}
         started = time.monotonic()
+        late = False
+        limit = asyncio.timeout(CHECK_SECONDS)
         try:
             # The actual task, including session close, stays owned after any waiter's timeout.
-            async with asyncio.timeout(CHECK_SECONDS):
+            async with limit:
                 snapshots, metadata = await self._read(batch)
-            if not self.admitting or time.monotonic() >= started + CHECK_SECONDS:
+            late = time.monotonic() >= started + CHECK_SECONDS
+            if late or not self.admitting:
                 return
             for ref, row in metadata.items():
                 if ref not in self._pending_resources:
@@ -303,9 +306,16 @@ class LiveAuthority:
                     handle.retire(1013)
             self._resource_changed.set()
         finally:
+            # A late check has used up its tick. Left to the following one, its successor would begin when the
+            # proof is already over, so a single slow second closed every WebSocket; it begins now instead, and
+            # the proof's own bound stands. A check that failed at once waits for its tick: no loop around a
+            # database that refuses.
+            late = late or limit.expired()
             # New accepts must get a batch which began after their accept.
-            if self._pending_resources or any(
-                not h.retired and (not h.admitted or h.generation != generations.get(h)) for h in self.handles
+            if (
+                late
+                or self._pending_resources
+                or any(not h.retired and (not h.admitted or h.generation != generations.get(h)) for h in self.handles)
             ):
                 self._wake.set()
 
