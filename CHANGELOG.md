@@ -162,6 +162,7 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Fixed
 
+- **One slow second no longer breaks the live connection of every open page.** On a busy computer a single late check of who is signed in closed them all for a moment, and each page loaded everything again.
 - **Live updates no longer break off when a person limited to some printers opens a camera.** Each time a camera view or picture opened or closed, BamDude took it for a change of what that person may see, and their open pages lost the live connection for a moment and loaded everything again.
 - **Leaving a page in the middle of a request no longer fills the log with an error.** BamDude wrote the whole trace of it, though nothing had gone wrong.
 

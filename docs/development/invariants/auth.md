@@ -108,7 +108,11 @@ nothing either way: it refuses only the viewers still waiting for admission
 extended, and is retired (1013) when that proof lapses with no newer read.
 Retiring every admitted handle on one failed read closed all WebSockets
 whenever a burst of pictures made a check late on slow hardware (a NAS,
-2026-12-04). What two reads of one viewer are compared by (`Entitlements`) must
+2026-12-04). A check that ran out of its second is followed by the next one at
+once: left to the following tick, that one began when the proof was already
+over, so a single slow second still closed every WebSocket (a loaded computer,
+2027-01-02). A check that failed at once waits for its tick, and the proof's own
+bound is unchanged. What two reads of one viewer are compared by (`Entitlements`) must
 not depend on who else is in the batch: the identities of a scope's printers are
 read for a key alone, or every camera a limited person opens closes their
 WebSocket. Mutation hints do not replace durable
