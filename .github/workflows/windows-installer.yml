@@ -80,7 +80,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       # Inno Setup 6.x is pre-installed on windows-latest runners (under
       # C:\Program Files (x86)\Inno Setup 6\). No install step needed.

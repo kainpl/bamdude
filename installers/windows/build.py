@@ -364,7 +364,7 @@ def build_frontend() -> Path:
     log("running npm ci in frontend/")
     npm = shutil.which("npm")
     if not npm:
-        raise RuntimeError("npm not found on PATH — install Node.js 22 LTS")
+        raise RuntimeError("npm not found on PATH — install Node.js 26 LTS")
     subprocess.run([npm, "ci"], cwd=frontend, check=True, shell=False)
     log("running npm run build in frontend/")
     subprocess.run([npm, "run", "build"], cwd=frontend, check=True, shell=False)
@@ -379,7 +379,7 @@ def build_ai_packages() -> Path:
     output = BUILD_DIR / "ai-plugins"
     npm = shutil.which("npm")
     if not npm:
-        raise RuntimeError("npm not found on PATH — install Node.js 22 LTS")
+        raise RuntimeError("npm not found on PATH — install Node.js 26 LTS")
     subprocess.run([npm, "ci", "--ignore-scripts"], cwd=adapter, check=True, shell=False)
     subprocess.run([npm, "run", "build", "--", "--out", str(output)], cwd=adapter, check=True, shell=False)
     return output
@@ -792,7 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         log("  1. GitHub Actions: trigger '.github/workflows/windows-")
         log("     installer.yml' (Actions tab -> Windows Installer ->")
         log("     Run workflow). Downloads the .exe as a workflow artifact.")
-        log("  2. Windows VM / box: clone, install Python 3.12 + Node 22 +")
+        log("  2. Windows VM / box: clone, install Python 3.12 + Node 26 +")
         log("     Inno Setup 6, run this script.")
         log("")
         log("Unsupported escape hatch (cross-build under Wine): rerun with")

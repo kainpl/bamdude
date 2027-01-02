@@ -129,10 +129,20 @@
     "column": "part_count_adjustments",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
   },
+  "users.shipping_boxes": {
+    "table": "users",
+    "column": "shipping_boxes",
+    "policy": "This person's own box sizes: names, millimetres and grams. It names no row, and goes with the account."
+  },
   "users.inbox_events": {
     "table": "users",
     "column": "inbox_events",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
+  "telegram_chats.digest_details": {
+    "table": "telegram_chats",
+    "column": "digest_details",
+    "policy": "The event list of this chat's last digest: sentences already written and the printer ids they were filtered by. The details button asks the chat's current scope before it shows any of it; a deleted printer's id grants nothing, and ids are never reissued. It goes with the chat."
   },
   "telegram_chats.notify_events": {
     "table": "telegram_chats",
@@ -348,6 +358,11 @@
     "table": "smart_plug_meter_incidents",
     "column": "evidence",
     "policy": "Explicit opaque content/protocol/settings/history carrier: C does not interpret arbitrary JSON numbers as local parent ids. Row deletion follows its existing owner; any new known local-ID path requires a specific policy/test, not this opaque classification."
+  },
+  "stock_issues.packing": {
+    "table": "stock_issues",
+    "column": "packing",
+    "policy": "The boxes of this dispatch as they were packed: names, millimetres, grams and counts. It names no row, and goes with the note."
   },
   "stock_issues.supplier": {
     "table": "stock_issues",

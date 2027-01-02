@@ -12,7 +12,7 @@ from sqlalchemy import update
 
 from backend.app.models.group import Group
 from backend.app.models.settings import Settings
-from backend.app.models.stock_issue import StockIssueLine
+from backend.app.models.stock_issue import StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.services import drukarmy_restore
 from backend.app.services.entity_codes import code_for
@@ -58,6 +58,45 @@ async def strip(ships: Ships, headers: dict | None = None) -> list[dict]:
 
 
 # --- where each stands ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("note_number,report_number", [(A, A), ("20 4500 1234 5678", A), (A, "20 4500 1234 5678")])
+async def test_sticker(ships, note_number, report_number):
+    from pypdfium2 import PdfDocument
+
+    recipient = {"name": "Тест Отримувач", "phone": "0000000000", "delivery_details": "Тестове відділення №12"}
+    await ships.goes(8, waybill=note_number, recipient=recipient)
+    (report,) = ships.there.reports()
+    report["ttn"] = report_number
+    await ships.passes(ROUND)
+    before = (await ships.report_row()).da_waybill
+    url = f"{API}/reports/{ships.report}/sticker.pdf"
+    reader = await somebody(ships, "reader", READ)
+    assert (await ships.farm.client.get(url, headers=reader)).status_code == 403
+    assert (await ships.farm.client.get(url + "?dpi=0")).status_code == 422
+    for dpi in (203, 300):
+        result = await ships.farm.client.get(url, params={"dpi": dpi})
+        assert result.status_code == 200, result.content[:200]
+        assert result.headers["content-type"] == "application/pdf"
+        assert "no-store" in result.headers["cache-control"]
+        assert result.content.startswith(b"%PDF")
+        with PdfDocument(result.content) as document:
+            assert document[0].get_textpage().get_text_range().splitlines()[-1] == A
+    assert (await ships.db.get(StockIssue, ships.issue, populate_existing=True)).waybill == note_number
+    assert (await ships.report_row()).da_waybill == before
+    assert report["ttn"] == report_number
+    report["ttn"] = B
+    refused = await ships.farm.client.get(url)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "drukarmy_sticker_conflict"
+    assert len(ships.there.reports()) == 1
+
+
+async def test_no_sticker_without_the_notes_address(ships):
+    await ships.goes(8, waybill=A)
+    result = await ships.farm.client.get(f"{API}/reports/{ships.report}/sticker.pdf")
+    assert result.status_code == 409
+    assert result.json()["detail"]["error"] == "drukarmy_sticker_address"
 
 
 async def test_there(ships):

@@ -75,6 +75,18 @@ class DrukArmyFolderChoice(BaseModel):
 # --- Taking one --------------------------------------------------------------
 
 
+class DrukArmyLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    project_id: int = Field(gt=0)
+    line_id: int = Field(gt=0)
+    product_id: int = Field(gt=0)
+    quantity: int = Field(gt=0)
+    issued: int = Field(ge=0)
+    request_id: int = Field(gt=0)
+    reserved: int = Field(gt=0)
+    shipped: int = Field(ge=0)
+
+
 class DrukArmyOrderIn(BaseModel):
     """What the order's line says besides the take itself. ``material`` is the farm's word, ``material_name``
     PrintArmy's own for the same: the files name theirs so. ``separate_product`` – make a product of its own,

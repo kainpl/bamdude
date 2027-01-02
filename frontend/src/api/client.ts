@@ -5315,8 +5315,25 @@ export interface FulfilmentLineBody {
   parts?: FulfilmentPartBody[];
 }
 
-/** `POST /projects/{id}/fulfilment` — one «Виконати». */
+export interface BoxSize {
+  name: string;
+  length_mm: number;
+  width_mm: number;
+  height_mm: number;
+  tare_g: number;
+}
+
+export type ShippingBox = BoxSize | (Omit<BoxSize, 'name'> & { preset: 'np'; kg: number });
+
+export interface BoxGroup extends BoxSize {
+  count: number;
+  gross_g: number;
+  units: number | null;
+  remember?: boolean;
+}
+
 export interface FulfilmentBody {
+  packing?: { groups: BoxGroup[] };
   lines: FulfilmentLineBody[];
   recipient: FulfilmentRecipient;
   waybill: string | null;
@@ -5465,6 +5482,7 @@ export interface DispatchNoteLine {
 
 /** `GET /stock-issues/{id}` — the document, drawn only from its snapshot. */
 export interface DispatchNote extends StockIssueRow {
+  packing?: { groups: BoxGroup[] };
   supplier: DispatchNoteSupplier;
   lines: DispatchNoteLine[];
 }
@@ -7039,6 +7057,16 @@ export interface DrukArmyTakeResult {
   project_id: number | null;
   reason: string | null;
   own: { take_id: number; reserved: number; shipped: number; project_id: number | null }[];
+}
+
+export interface DrukArmyLinkOption {
+  project_id: number;
+  line_id: number;
+  product_id: number;
+  name: string;
+  product: string;
+  quantity: number;
+  issued: number;
 }
 
 /** A take with something left to ship and no order here. */
@@ -16079,6 +16107,21 @@ export const api = {
   drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number; known: number[] }) =>
     request<DrukArmyTakeResult>(`/drukarmy/requests/${id}/take`, { method: 'POST', body: JSON.stringify(wanted) }),
   drukarmyTakes: () => request<DrukArmyUnorderedTake[]>('/drukarmy/takes'),
+  drukarmyLinkOptions: () => request<DrukArmyLinkOption[]>('/drukarmy/takes/link-options'),
+  drukarmyLink: (take: DrukArmyUnorderedTake, option: DrukArmyLinkOption) =>
+    request<DrukArmyTakeResult>(`/drukarmy/takes/${take.take_id}/link`, {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: take.request_id,
+        reserved: take.reserved,
+        shipped: take.shipped,
+        project_id: option.project_id,
+        line_id: option.line_id,
+        product_id: option.product_id,
+        issued: option.issued,
+        quantity: option.quantity,
+      }),
+    }),
   drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>
     request<DrukArmyTakeResult>(`/drukarmy/takes/${takeId}/order`, { method: 'POST', body: JSON.stringify(wish) }),
   /** Gives back what is not shipped of a take. The order stays. */
@@ -16105,6 +16148,7 @@ export const api = {
   /** Reports a dispatch note that has no report. */
   drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
     request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
+  drukarmySticker: (reportId: number) => fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/sticker.pdf`),
   drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
   /** A `waybill` left out stays as it is. */
   drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null }) =>
@@ -18475,6 +18519,10 @@ export const api = {
   /** What each line of the order can assemble, receive and issue now. */
   getFulfilment: (orderId: number) => request<FulfilmentState>(`/projects/${orderId}/fulfilment`),
   /** One batch of the issue dialog; a refusal is the server's sentence and nothing is written. */
+  shippingBoxes: () => request<ShippingBox[]>('/stock-issues/packing/boxes'),
+  saveShippingBoxes: (sizes: BoxSize[]) => request<BoxSize[]>('/stock-issues/packing/boxes', {
+    method: 'PUT', body: JSON.stringify(sizes),
+  }),
   fulfilOrder: (orderId: number, body: FulfilmentBody) =>
     request<FulfilmentResult>(`/projects/${orderId}/fulfilment`, { method: 'POST', body: JSON.stringify(body) }),
   getStockOffers: (orderId: number) => request<StockOffer[]>(`/projects/${orderId}/stock-offers`),

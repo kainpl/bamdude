@@ -32,7 +32,7 @@ env:
   # run on a different interpreter resolves a different set of versions than the
   # one we ship, so it would be auditing something nobody installs.
   PYTHON_VERSION: '3.12'
-  NODE_VERSION: '22'
+  NODE_VERSION: '26'
 
 # Default permissions for all jobs
 permissions:
