@@ -134,6 +134,11 @@
     "column": "shipping_boxes",
     "policy": "This person's own box sizes: names, millimetres and grams. It names no row, and goes with the account."
   },
+  "users.np_origins": {
+    "table": "users",
+    "column": "np_origins",
+    "policy": "This person's own dispatch locations: names, a phone, an amount and the carrier's identifiers. It names no row, and goes with the account."
+  },
   "users.inbox_events": {
     "table": "users",
     "column": "inbox_events",

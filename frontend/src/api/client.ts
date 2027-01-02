@@ -14366,7 +14366,41 @@ export interface FarmStartupState {
   ready: boolean; can_resume: boolean;
 }
 
+export interface NpOrigin {
+  name: string;
+  sender: string;
+  contact: string;
+  phone: string;
+  city: string;
+  address: string;
+  kind: 'Warehouse' | 'Doors';
+  payer: 'Sender' | 'Recipient';
+  payment: 'Cash' | 'NonCash';
+  declared_uah: number;
+}
+export interface NpEntry { ref: string; name: string; phone?: string | null; city?: string | null }
+export interface NpKeyCheck {
+  status: 'ok' | 'missing' | 'unreadable' | 'denied' | 'refused' | 'unavailable';
+  senders: number | null;
+  at_least: boolean;
+}
+export interface NpStatus { configured: boolean; origins: NpOrigin[] }
+export type NpDirectory = 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
+
 export const api = {
+  npOrigins: () => request<NpStatus>('/nova-poshta/origins'),
+  setNpKey: (key: string) => request<{ configured: boolean }>('/nova-poshta/key', {
+    method: 'PUT', body: JSON.stringify({ key }),
+  }),
+  checkNpKey: () => request<NpKeyCheck>('/nova-poshta/key/check', { method: 'POST' }),
+  removeNpKey: () => request<{ configured: boolean }>('/nova-poshta/key', { method: 'DELETE' }),
+  saveNpOrigins: (origins: NpOrigin[]) => request<NpStatus>('/nova-poshta/origins', {
+    method: 'PUT', body: JSON.stringify({ origins }),
+  }),
+  npDirectory: (kind: NpDirectory, parent?: string, query?: string, page = 1) =>
+    request<NpEntry[]>('/nova-poshta/directory', {
+      method: 'POST', body: JSON.stringify({ kind, parent, query, page }),
+    }),
   getFarmStartup: () => request<FarmStartupState>('/system/farm-startup'),
   resumeFarmStartup: (expected_boot_id: string, expected_hold_id: string) =>
     request<FarmStartupState>('/system/farm-startup/resume', {

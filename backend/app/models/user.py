@@ -27,6 +27,8 @@ class User(Base):
 
     __tablename__ = "users"
 
+    np_origins: Mapped[list | None] = mapped_column(JSON)
+    np_secret: Mapped[str | None] = mapped_column(String(1024), deferred=True)
     shipping_boxes: Mapped[list | None] = mapped_column(JSON)
 
     id: Mapped[int] = mapped_column(primary_key=True)
