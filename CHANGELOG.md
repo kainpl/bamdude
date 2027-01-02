@@ -163,6 +163,7 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 ### Fixed
 
 - **Live updates no longer break off when a person limited to some printers opens a camera.** Each time a camera view or picture opened or closed, BamDude took it for a change of what that person may see, and their open pages lost the live connection for a moment and loaded everything again.
+- **Leaving a page in the middle of a request no longer fills the log with an error.** BamDude wrote the whole trace of it, though nothing had gone wrong.
 
 - **The Print window lists printers in natural order.** Mini-2 comes before Mini-10, including after **Show all**. Selecting all printers still sends the jobs in the same order as before. Thanks to @UVCXanth for [PR #177](https://github.com/kainpl/bamdude/pull/177).
 
