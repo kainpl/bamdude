@@ -123,7 +123,7 @@ async def _response(key: str, model: str, method: str, props: dict[str, Any]) ->
             response.raise_for_status()
             data = response.json()
             if isinstance(data, dict) and (data.get("success") is False or data.get("errors")):
-                if method == "save" and data.get("success") is not False:
+                if method == "save" and (data.get("success") is not False or data.get("data")):
                     raise Unavailable
                 errors = data.get("errors")
                 codes = data.get("errorCodes")

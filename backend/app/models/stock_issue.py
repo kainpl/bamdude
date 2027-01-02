@@ -23,6 +23,22 @@ from backend.app.models.finished_stock import utcnow
 WAYBILL_MAX = 24
 
 
+class NpBooking(Base):
+    """Persist an attempted creation before the carrier call, even if the response is lost."""
+
+    __tablename__ = "np_bookings"
+    issue_id: Mapped[int] = mapped_column(
+        ForeignKey("stock_issues.id", ondelete="RESTRICT"), primary_key=True, autoincrement=False
+    )
+    operation: Mapped[str] = mapped_column(String(36), unique=True)
+    owner: Mapped[str] = mapped_column(String(36))
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    request_data: Mapped[dict] = mapped_column(JSON)
+    waybill: Mapped[str | None] = mapped_column(String(14), unique=True)
+    carrier_ref: Mapped[str | None] = mapped_column(String(36), unique=True)
+    places: Mapped[int] = mapped_column(Integer)
+
+
 class StockIssue(Base):
     __tablename__ = "stock_issues"
     __table_args__ = (

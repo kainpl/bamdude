@@ -30,10 +30,11 @@ from backend.app.models.part_stock import ProductPartStockMovement
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.project import Project
 from backend.app.models.settings import Settings
-from backend.app.models.stock_issue import WAYBILL_MAX, StockIssue, StockIssueLine
+from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.shipping_boxes import BoxSize, Packing
 from backend.app.services import product_skus
+from backend.app.services.drukarmy_shipping import key as shipping_key
 from backend.app.services.entity_codes import code_for
 from backend.app.services.finished_stock_views import configuration_refs
 
@@ -188,7 +189,18 @@ async def pack(db: AsyncSession, issue: StockIssue, packing: Packing, user: User
 async def update(db: AsyncSession, issue: StockIssue, *, waybill: object = UNSET, note: object = UNSET) -> None:
     """The waybill number and the note — the only things an issue lets change (spec rule 21)."""
     if waybill is not UNSET:
-        issue.waybill = _waybill(waybill)  # type: ignore[arg-type]
+        new_waybill = _waybill(waybill)  # type: ignore[arg-type]
+        await db.scalar(select(StockIssue.id).where(StockIssue.id == issue.id).with_for_update())
+        reservation = await db.get(NpBooking, issue.id)
+        if reservation is not None:
+            pending = reservation.waybill is None
+            if pending and new_waybill and reservation.request_data.get("refused") is not True:
+                raise StockIssueError("Reconcile the Nova Poshta document before changing the waybill.")
+            if (pending and new_waybill) or (not pending and shipping_key(new_waybill, "np") != reservation.waybill):
+                await db.delete(reservation)
+        if issue.waybill != new_waybill:
+            issue.waybill = new_waybill
+            await db.flush()
     if note is not UNSET:
         issue.note = _clean(note)  # type: ignore[arg-type]
     await db.flush()

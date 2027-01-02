@@ -14447,7 +14447,24 @@ export interface NpEstimate {
   issues: string[];
 }
 
+export interface NpBooking {
+  issue_id: number;
+  operation: string;
+  waybill: string | null;
+  places: number;
+  needs_check: boolean;
+  refused?: boolean;
+  can_retry?: boolean;
+}
+
 export const api = {
+  releaseNpBooking: (id: number, operation: string, confirmed = false) =>
+    request<void>(`/nova-poshta/issues/${id}/release`, { method: 'POST', body: JSON.stringify({ operation, confirmed }) }),
+  retryNpBooking: (id: number, operation: string) =>
+    request<NpBooking>(`/nova-poshta/issues/${id}/retry`, { method: 'POST', body: JSON.stringify({ operation }) }),
+  npBooking: (id: number) => request<NpBooking | null>(`/nova-poshta/issues/${id}`),
+  npAttach: (id: number, operation: string, number: string) =>
+    request<NpBooking>(`/nova-poshta/issues/${id}/attach`, { method: 'POST', body: JSON.stringify({ operation, number }) }),
   npQuote: (route: NpRoute) => request<NpEstimate>('/nova-poshta/quote', {
     method: 'POST', body: JSON.stringify(route),
   }),

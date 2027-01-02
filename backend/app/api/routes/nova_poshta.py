@@ -1,14 +1,18 @@
 """Per-user Nova Poshta sender defaults. No shipments are sent by the directory."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from uuid import UUID
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.models.stock_issue import NpBooking
 from backend.app.models.user import User
-from backend.app.services import nova_poshta as np, np_quote
+from backend.app.services import nova_poshta as np, np_booking, np_quote
 
 router = APIRouter(prefix="/nova-poshta", tags=["stock"])
 
@@ -24,6 +28,7 @@ async def shipper(
 
 
 class Status(np.Origins):
+    creation_enabled: bool = Field(default_factory=np_booking.enabled)
     configured: bool
 
 
@@ -125,3 +130,56 @@ async def directory(
         raise HTTPException(422, "Select a parent or enter a city name.") from None
     except np.Unavailable:
         raise HTTPException(503, "Nova Poshta directory unavailable.") from None
+
+
+@router.get("/operations/{operation}")
+async def operation_status(
+    operation: UUID, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    row = await db.scalar(
+        select(NpBooking).where(NpBooking.owner == user.account_identity, NpBooking.operation == str(operation))
+    )
+    if not row:
+        raise HTTPException(404, "Unknown operation.")
+    return np_booking.status(row)
+
+
+@router.get("/issues/{issue_id}")
+async def booking(
+    issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status | None:
+    row = await db.get(NpBooking, issue_id)
+    np_booking.check_owner(row, user.account_identity)
+    return np_booking.status(row) if row else None
+
+
+@router.post("/issues/{issue_id}/create")
+async def create(
+    issue_id: int, body: np_booking.Create, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    return await np_booking.book(db, issue_id, user, body)
+
+
+@router.post("/issues/{issue_id}/release", status_code=204)
+async def release_booking(
+    issue_id: int,
+    operation: UUID = Body(embed=True),
+    confirmed: bool = Body(False, strict=True),
+    user: User = Depends(shipper),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await np_booking.release(db, issue_id, user, operation, confirmed=confirmed)
+
+
+@router.post("/issues/{issue_id}/retry")
+async def retry_booking(
+    issue_id: int, operation: UUID = Body(embed=True), user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    return await np_booking.retry(db, issue_id, user, operation)
+
+
+@router.post("/issues/{issue_id}/attach")
+async def attach(
+    issue_id: int, body: np_booking.Attach, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    return await np_booking.attach(db, issue_id, user, body)

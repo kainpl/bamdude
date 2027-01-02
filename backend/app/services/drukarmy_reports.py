@@ -564,7 +564,12 @@ async def _write_down(
     note = select(StockIssue).where(StockIssue.id == row.issue_id).with_for_update()
     issue = await db.scalar(note.execution_options(populate_existing=True))
     if issue is not None and issue.waybill == ours:  # else it was edited meanwhile, and both have changed
-        await stock_issues.update(db, issue, waybill=parcel.waybill)
+        try:
+            await stock_issues.update(db, issue, waybill=parcel.waybill)
+        except stock_issues.StockIssueError:
+            logger.info("DrukArmy: report %s: dispatch note %s awaits carrier reconciliation", row.id, row.issue_id)
+            await db.commit()
+            return
         await _put(db, row, agreed_waybill=parcel.waybill or "", unshared=None, reason=None, freeing=None)
         logger.info("DrukArmy: report %s: dispatch note %s has its waybill now", row.id, row.issue_id)
     await db.commit()
@@ -750,7 +755,12 @@ async def change(db: AsyncSession, report_id: int, data: DrukArmyReportChange) -
         project_id = await db.scalar(select(DrukArmyTake.project_id).where(DrukArmyTake.id == row.take_id))
         issue = await db.get(StockIssue, row.issue_id, populate_existing=True) if row.issue_id is not None else None
         if issue is not None and "waybill" in data.model_fields_set:
-            await stock_issues.update(db, issue, waybill=data.waybill)
+            try:
+                await stock_issues.update(db, issue, waybill=data.waybill)
+            except stock_issues.StockIssueError as exc:
+                raise _refusal(
+                    409, "np_pending", "Reconcile the Nova Poshta document before changing the waybill."
+                ) from exc
         row.method, row.comment = data.method, _clean(data.comment)
         _anew(row)
         await db.flush()

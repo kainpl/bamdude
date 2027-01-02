@@ -122,7 +122,11 @@ async def test_personal_origins(committing_client, monkeypatch):
         **{k: str(uuid4()) for k in ["sender", "contact", "city", "address"]},
     )
     url = ROOT + "/origins"
-    assert (await committing_client.get(url)).json() == {"configured": False, "origins": []}
+    assert (await committing_client.get(url)).json() == {
+        "configured": False,
+        "origins": [],
+        "creation_enabled": False,
+    }
     for bad in [[row, row], [dict(row, apiKey="forbidden")], [dict(row, phone="bad")]]:
         assert (await committing_client.put(url, json={"origins": bad})).status_code == 422
     legacy = dict(row)

@@ -1994,6 +1994,38 @@
     },
     {
       "site": [
+        "services/np_booking.py::attach",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Replace the outdated or refused booking under the dispatch lock after the carrier confirmed the replacement."
+    },
+    {
+      "site": [
+        "services/np_booking.py::book",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Replace a refused booking only after checking carrier history and locking the original dispatch again."
+    },
+    {
+      "site": [
+        "services/np_booking.py::release",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Remove only the requesting account’s ambiguous reservation after a complete negative carrier check and a locked comparison."
+    },
+    {
+      "site": [
+        "services/np_booking.py::retry",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Replace the explicitly refused reservation in the same transaction as the new reservation for the same dispatch."
+    },
+    {
+      "site": [
         "services/obico_history.py::ObicoHistory._delete_locked",
         "sqlalchemy.delete",
         "backend.app.models.obico_event.ObicoEvent"
@@ -2703,6 +2735,14 @@
         "backend.app.models.spoolman_usage_history.SpoolmanUsageHistory"
       ],
       "owner_policy": "Outside C parent purge: services/spoolman_usage_history.py::delete_row retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/stock_issues.py::update",
+        "db.delete",
+        "reservation"
+      ],
+      "owner_policy": "A manual number supersedes an explicitly refused booking inside the stock issue transaction."
     },
     {
       "site": [

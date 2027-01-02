@@ -114,6 +114,7 @@ NOT_OURS = {
     "stock_write_off_lines.configuration": _WORDS,
     "project_events.payload": _WORDS,
     "stock_issues.packing": "box dimensions, weights and counts name no product",
+    "np_bookings.request_data": "the carrier request and its quote, no product references",
     "stock_issues.supplier": "who issued it",
     "stock_write_offs.supplier": "who wrote it off",
     "print_queue.plate_id": _INDEX,
