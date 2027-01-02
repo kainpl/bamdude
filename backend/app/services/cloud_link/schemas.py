@@ -88,12 +88,35 @@ class UplinkPrinter(_Model):
 # --- handshake -------------------------------------------------------------
 
 
+class RemoteAction(_Model):
+    key: str
+    default: str
+    # Widest first.
+    states: list[str]
+
+
+class RemoteOffer(_Model):
+    """What it takes to open this farm from afar, and what may be allowed there."""
+
+    # The fingerprint of the page the farm serves.
+    page: str
+    # The version of the tunnel program.
+    tunnel: str
+    actions: list[RemoteAction]
+
+
 class HelloData(_Model):
     instance_id: str
     secret: str
     agent_version: str
     envelope_versions: list[int]
     capabilities: list[str]
+    # OPTIONAL: only a farm that can be opened from afar says it.
+    remote: RemoteOffer | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_the_unset_optional(self, handler: SerializerFunctionWrapHandler) -> dict:
+        return {key: value for key, value in handler(self).items() if key != "remote" or value is not None}
 
 
 class Hello(_Base):
@@ -299,6 +322,22 @@ class PrinterSlots(_Base):
     data: PrinterSlotsData
 
 
+# --- the access from afar --------------------------------------------------
+
+
+class TunnelStateData(_Model):
+    # off, needs_key, starting, open, unreachable – and there may be more of them one day.
+    state: Annotated[str, Field(min_length=1, max_length=40)]
+    reason: Annotated[str, Field(max_length=40)] | None
+
+
+class TunnelState(_Base):
+    """How the access from afar is here: after the handshake and whenever it changed."""
+
+    type: Literal["tunnel_state"]
+    data: TunnelStateData
+
+
 AnyFrame = (
     Hello
     | HelloOk
@@ -313,6 +352,7 @@ AnyFrame = (
     | CmdResult
     | PrinterClaims
     | PrinterSlots
+    | TunnelState
 )
 Frame = Annotated[AnyFrame, Field(discriminator="type")]
 
@@ -329,7 +369,9 @@ def parse_frame(raw: dict) -> AnyFrame:
     try:
         return _adapter.validate_python(raw)
     except ValidationError as e:
-        raise ValueError(str(e)) from e
+        # Without what was sent: a frame may carry the key of the tunnel, and callers write this down.
+        said = e.errors(include_url=False, include_context=False, include_input=False)
+        raise ValueError("; ".join(f"{'.'.join(map(str, one['loc']))}: {one['msg']}" for one in said)) from e
 
 
 def new_frame_id() -> str:

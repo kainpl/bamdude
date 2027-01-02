@@ -1176,7 +1176,8 @@ export function GeneralPage({ onOpenPage }: { onOpenPage: (page: SettingsLocatio
                       <Button
                         className="mt-3"
                         onClick={() => applyUpdateMutation.mutate(updateCheck?.latest_version ?? undefined)}
-                        disabled={applyUpdateMutation.isPending}
+                        disabled={applyUpdateMutation.isPending || !hasPermission('updates:apply')}
+                        data-hint={hasPermission('updates:apply') ? undefined : t('settings.noUpdateApplyPermission')}
                       >
                         {applyUpdateMutation.isPending ? (
                           <Loader2 className="w-4 h-4 animate-spin" />

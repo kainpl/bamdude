@@ -9,6 +9,7 @@ read an area's file before changing code its rules name.
 |---|---|
 | [platform](platform.md) | async I/O and MQTT clients, the collector, request transactions, null updates, API refusal translation, case folding, i18n, child-process logging, the serials told to the portal, security headers |
 | [auth](auth.md) | always-on auth, credential lifetimes, 2FA/OIDC, rate limits, permissions, API-key printer scope, camera and media tokens, token-in-URL routes, integration credentials, live delivery |
+| [remote-access](remote-access.md) | the farm opened from afar: its one entrance and two fences, the side of a session, the switch, the tunnel's key and the time of a package, the one build of the page |
 | [mcp](mcp.md) | the MCP endpoint: request-local authority, current job, period totals, diagnostic history, HTTP setup |
 | [database-and-restore](database-and-restore.md) | startup order and the SQLite → PostgreSQL import, import repair, portable backup and restore, backup files, Git restore and export, content deletion, restore-owned uploads and Virtual Printers |
 | [printers](printers.md) | live layers and the observed run, command acknowledgements, the crash-start pause, Stop, macros, deleted and archived printers, jog, H2C rack, preheat, drying, Virtual Printer, next pause, Obico |

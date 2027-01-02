@@ -15,6 +15,7 @@ import { SliceModal, type SliceSource } from '../../components/SliceModal';
 import { SliceJobTrackerProvider } from '../../contexts/SliceJobTrackerContext';
 import { FlowPicker } from '../../components/slice-nozzles/FlowPicker';
 import type { SlicePlanPreview, SliceProfileExtruders } from '../../api/client';
+import { sidecarAtLeast } from '../../utils/sidecarVersion';
 
 const H2D = 'Bambu Lab H2D 0.4 nozzle';
 const PROCESS = '0.20mm Mine';
@@ -43,14 +44,14 @@ const PLAN: SlicePlanPreview = {
 type Sent = { url: string; body: Record<string, unknown> };
 
 function serve({
-  sidecarVersion = 5,
+  sidecarVersion = '1.5.0',
   plan = PLAN,
   plates = [{ index: 1, name: 'Plate 1' }],
   embedded = false,
   pipelines = [],
   extruders = DUAL,
 }: {
-  sidecarVersion?: number;
+  sidecarVersion?: string;
   plan?: SlicePlanPreview;
   plates?: { index: number; name: string; manual_filament_map?: boolean }[];
   embedded?: boolean;
@@ -98,8 +99,8 @@ function serve({
             version: '2.5.0',
             url: 'http://sidecar',
             sidecar_version: sidecarVersion,
-            sidecar_required: 5,
-            sidecar_outdated: sidecarVersion < 5,
+            sidecar_required: '1.5.0',
+            sidecar_outdated: !sidecarAtLeast(sidecarVersion, '1.5.0'),
           })
         : HttpResponse.json({ healthy: false, error: 'offline', url: null }),
     ),
@@ -283,7 +284,7 @@ describe('SliceModal – the flow and side pickers', () => {
     rtlRender(
       <FlowPicker
         extruders={[{ extruder: 1, side: 'single', classes: ['Standard', 'High Flow', 'TPU High Flow'], default: 'Standard' }]}
-        sidecarVersion={4}
+        sidecarVersion="1.4.0"
         value={[null]}
         onChange={() => undefined}
       />,
@@ -295,7 +296,7 @@ describe('SliceModal – the flow and side pickers', () => {
     rtlRender(
       <FlowPicker
         extruders={[...DUAL.sides, { extruder: 3, side: 'single', classes: ['Standard', 'High Flow'], default: 'Standard' }]}
-        sidecarVersion={5}
+        sidecarVersion="1.5.0"
         value={[null, null, null]}
         onChange={() => undefined}
         planned={[
@@ -314,7 +315,7 @@ describe('SliceModal – the flow and side pickers', () => {
     rtlRender(
       <FlowPicker
         extruders={[{ extruder: 1, side: 'rack', classes: ['Standard', 'High Flow', 'TPU285'], default: 'Standard' }]}
-        sidecarVersion={8}
+        sidecarVersion="1.8.0"
         value={[null]}
         onChange={() => undefined}
         planned={[{ extruder: 1, side: null, flow: null, source: 'rack', printer_id: 3, printer_name: 'H3C Farm' }]}
@@ -362,7 +363,7 @@ describe('SliceModal – the flow and side pickers', () => {
   });
 
   it('sidecar 2 hides side and flow pickers', async () => {
-    const sent = serve({ sidecarVersion: 2 });
+    const sent = serve({ sidecarVersion: '1.2.0' });
     open();
 
     await waitFor(() => expect(sent.printerValues()).toBeGreaterThan(0), { timeout: 3000 });

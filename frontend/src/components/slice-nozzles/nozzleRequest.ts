@@ -3,24 +3,25 @@
 // goes out – the plan fills every other entry itself, by its own rules (§6, §8), which the
 // frontend does not have.
 import type { NozzleFlowName, SliceRequest } from '../../api/client';
+import { sidecarAtLeast } from '../../utils/sidecarVersion';
 
 export type FilamentSide = 0 | 1 | 2;
 
 /** The sidecar takes a flow list and a filament map from this version on. */
-export const SIDECAR_MAP_FLOW_VERSION = 3;
+export const SIDECAR_MAP_FLOW_VERSION = '1.3.0';
 /** From this version on the sidecar takes every Bambu Studio flow class, not only Standard and High Flow. */
-export const SIDECAR_ALL_FLOWS_VERSION = 5;
+export const SIDECAR_ALL_FLOWS_VERSION = '1.5.0';
 
 const FIRST_FLOWS: readonly NozzleFlowName[] = ['Standard', 'High Flow'];
 
-/** The classes a picker may offer: none below sidecar 3 or while its version is not known,
- * Standard and High Flow up to 4, all of them from 5. */
+/** The classes a picker may offer: none below sidecar 1.3.0 or while its version is not known,
+ * Standard and High Flow before 1.5.0, all of them from it. */
 export function flowsOffered(
   classes: readonly NozzleFlowName[],
-  sidecarVersion: number | null | undefined,
+  sidecarVersion: string | null | undefined,
 ): NozzleFlowName[] {
-  if (sidecarVersion == null || sidecarVersion < SIDECAR_MAP_FLOW_VERSION) return [];
-  if (sidecarVersion < SIDECAR_ALL_FLOWS_VERSION) return classes.filter((c) => FIRST_FLOWS.includes(c));
+  if (!sidecarAtLeast(sidecarVersion, SIDECAR_MAP_FLOW_VERSION)) return [];
+  if (!sidecarAtLeast(sidecarVersion, SIDECAR_ALL_FLOWS_VERSION)) return classes.filter((c) => FIRST_FLOWS.includes(c));
   return [...classes];
 }
 
@@ -40,7 +41,7 @@ export function nozzleRequestFields({
   /** One per filament, in `filament_presets` order. */
   sides: readonly FilamentSide[];
   useEmbedded: boolean;
-  sidecarVersion: number | null | undefined;
+  sidecarVersion: string | null | undefined;
 }): Pick<SliceRequest, 'nozzle_volume_type' | 'filament_map'> {
   // A slice with the file's own settings takes the file's flow and map (§8).
   if (useEmbedded) return {};

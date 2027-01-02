@@ -37,6 +37,7 @@ from backend.app.models.cloud_link import (
     CloudLinkAudit,
     CloudLinkPrinter,
 )
+from backend.app.services.remote_access.switch import turn_off
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,8 @@ async def save_credentials(session: AsyncSession, instance_id: str, secret: str)
     and left standing they would tell the settings page the farm is revoked
     while it holds a brand-new working credential — sending the user off to
     re-pair a link that is already paired. The portal's answer about places
-    goes too: this may be another account.
+    goes too: this may be another account. For the same reason the farm is not
+    open from afar with it: that is asked of a person anew.
 
     ``enabled`` is deliberately untouched. Holding a credential and choosing to
     use it are two decisions, and pairing must not be a back door into the one
@@ -129,6 +131,8 @@ async def save_credentials(session: AsyncSession, instance_id: str, secret: str)
     row.revoked = False
     row.last_error = None
     await _forget_slots(session, row)
+    await session.flush()
+    await turn_off(session)
     await session.commit()
     return row
 
@@ -164,6 +168,8 @@ async def clear_credentials(session: AsyncSession) -> CloudLink:
     row.instance_secret_encrypted = None
     row.serials_agreed_at = None
     await _forget_slots(session, row)
+    await session.flush()
+    await turn_off(session)
     await session.commit()
     return row
 

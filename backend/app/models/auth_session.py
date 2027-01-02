@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from backend.app.core.database import Base
@@ -19,6 +19,8 @@ class AuthSession(Base):
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     auth_source: Mapped[str] = mapped_column(String(20), nullable=False)
     remember_me: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: Made through the address in the cloud (m345). A session opens only the side it was made on.
+    remote: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

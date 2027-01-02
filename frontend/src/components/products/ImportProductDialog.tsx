@@ -123,9 +123,10 @@ export function ImportProductDialog({ onClose }: ImportProductDialogProps) {
   }
 
   const refusal = run.isError
-    ? run.error instanceof ApiError && run.error.status === 413
+    ? run.error instanceof ApiError && run.error.status === 413 && run.error.code !== 'remote_file_too_big'
       ? // 413's server sentence names a byte count nobody reads; everything else is the
-        // server's own words, because it knows what was wrong with the archive.
+        // server's own words, because it knows what was wrong with the archive – or ours,
+        // where the file was too big for the way from afar and never left.
         t('products.import.tooLarge')
       : (run.error as Error).message
     : undefined;

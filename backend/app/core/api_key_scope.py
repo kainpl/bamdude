@@ -50,6 +50,7 @@ from typing import Any
 from fastapi import HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import ClientDisconnect
 
 from backend.app.core.printer_scope import (
     Scope,
@@ -324,6 +325,9 @@ async def _json_body(request: Request) -> Any:
         return await request.json()
     except ValueError:
         return None  # the route answers the malformed body itself
+    except ClientDisconnect:
+        # Nobody waits for the answer. FastAPI says the same of a body it reads itself.
+        raise HTTPException(400, "There was an error parsing the body") from None
 
 
 async def _queues_of_items(db: AsyncSession, item_ids: set[int]) -> set[int]:

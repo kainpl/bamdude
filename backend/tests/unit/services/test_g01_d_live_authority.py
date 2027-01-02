@@ -49,8 +49,12 @@ async def issue(factory):
         user = User(username="live-owner", role="admin", is_active=True)
         db.add(user)
         await db.flush()
-        first = await stage_session(db, VerifiedOutcome(capture_account(user), "local"), remember_me=False)
-        second = await stage_session(db, VerifiedOutcome(capture_account(user), "local"), remember_me=False)
+        first = await stage_session(
+            db, VerifiedOutcome(capture_account(user), "local"), remember_me=False, remote=False
+        )
+        second = await stage_session(
+            db, VerifiedOutcome(capture_account(user), "local"), remember_me=False, remote=False
+        )
         await db.commit()
         return first, second
 
@@ -423,7 +427,7 @@ async def test_unrelated_signin_does_not_discard_a_current_viewers_inflight_batc
             other = User(username="unrelated-login", role="admin", is_active=True)
             db.add(other)
             await db.flush()
-            await stage_session(db, VerifiedOutcome(capture_account(other), "local"), remember_me=False)
+            await stage_session(db, VerifiedOutcome(capture_account(other), "local"), remember_me=False, remote=False)
             await db.commit()
         assert handle.generation == generation
         release.set()

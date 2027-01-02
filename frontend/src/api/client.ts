@@ -24,9 +24,12 @@ import type { MonitorSnapshot, MonitorView } from '../features/monitor/types';
 import type { PrintOptions as PrintDialogOptions } from '../components/PrintModal/types';
 import { isMonitorKioskLocation } from '../features/monitor/location';
 import { createPrinterStatusBatcher } from './printerStatusBatch';
+import i18next from 'i18next';
 import { getInterfaceLanguage } from '../i18n/languages';
 import { createIdBatcher } from '../utils/idBatch';
+import { isFromAfar } from '../utils/fromAfar';
 import { bumpPresetContext } from '../utils/presetContext';
+import { reloadClosedFarm } from '../utils/remoteReload';
 import { farmRead, farmReadBudget } from './farmReadBudget';
 
 export type PrintStateAction =
@@ -477,8 +480,17 @@ function partImageQuery(v: string | null, size: PartImageSize): string {
   return v ? `?v=${encodeURIComponent(v)}&size=${size}` : `?size=${size}`;
 }
 
+/** Cloudflare carries no larger request to the farm, and says so only once all of it has been sent. */
+export const REMOTE_UPLOAD_LIMIT = 100_000_000;
+
+function refuseTooBigFromAfar(files: Blob[]): void {
+  if (!isFromAfar() || files.reduce((sum, file) => sum + file.size, 0) <= REMOTE_UPLOAD_LIMIT) return;
+  throw new ApiError(i18next.t('remote.fileTooBig'), 413, 'remote_file_too_big');
+}
+
 /**
- * A multipart upload, which `request()` cannot carry.
+ * A multipart upload, which `request()` cannot carry. The one place that makes a form: from afar every one of them
+ * is measured first.
  *
  * `request()` sets `Content-Type: application/json` on every call; with a
  * `FormData` body that header would replace the one the browser writes, and the
@@ -495,15 +507,19 @@ function partImageQuery(v: string | null, size: PartImageSize): string {
  * bare "Not authenticated" toast and lost the file the operator had picked,
  * while every JSON call beside it recovered silently.
  *
- * A `FormData` body survives the retry: `fetch` serialises it per call, it is
- * not a consumed stream.
+ * A field without a value (`null`, `undefined`) is left out.
  */
 async function sendForm<T>(
   endpoint: string,
-  formData: FormData,
+  fields: Record<string, string | File | null | undefined>,
   method: 'POST' | 'PUT' = 'POST',
   __isRetry = false,
 ): Promise<T> {
+  const formData = new FormData();
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== null && value !== undefined) formData.append(name, value);
+  }
+  refuseTooBigFromAfar(Object.values(fields).filter((value) => value instanceof File));
   if (authToken && !__isRetry && isTokenNearExpiry()) {
     await refreshAccessToken();
   }
@@ -528,7 +544,7 @@ async function sendForm<T>(
   if (!response.ok) {
     // Either throws, or says "refreshed — send it again".
     await handleErrorResponse(response, __isRetry);
-    return sendForm<T>(endpoint, formData, method, true);
+    return sendForm<T>(endpoint, fields, method, true);
   }
   const contentLength = response.headers.get('content-length');
   if (response.status === 204 || contentLength === '0') {
@@ -550,6 +566,7 @@ export interface FollowedUpload {
  */
 async function sendFile<T>(endpoint: string, file: File, on: FollowedUpload, __isRetry = false): Promise<T> {
   on.signal.throwIfAborted();
+  refuseTooBigFromAfar([file]);
   if (authToken && !__isRetry && isTokenNearExpiry()) {
     await refreshAccessToken();
     on.signal.throwIfAborted();
@@ -878,6 +895,7 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   signal?.throwIfAborted();
   const message = formatErrorDetail(error.detail, response.status);
   const code = refusalCode(error.detail);
+  if (code === 'remote_closed') reloadClosedFarm();
 
   if (response.status === 401) {
     const refreshable = !__isRetry && REFRESH_ERROR_MESSAGES.some(m => message.includes(m));
@@ -6827,6 +6845,26 @@ export interface CloudLinkStatus {
   places: CloudLinkPlaces | null;
   /** With `places`: the word beside each opened printer, by its id. */
   printer_slots: Record<string, string>;
+  remote: RemoteAccessStatus;
+}
+
+/** The farm opened from afar: what a person chose, what became of it, who is in. */
+export interface RemoteAccessStatus {
+  enabled: boolean;
+  /** The portal on the line can open farms. */
+  offered: boolean;
+  state: 'off' | 'needs_key' | 'starting' | 'open' | 'unreachable';
+  /** Why it is so. An open set: the portal has words of its own. */
+  reason: string | null;
+  address: string | null;
+  groups: { key: string; state: RemoteGroupState; default: RemoteGroupState }[];
+  never: string[];
+  until: string | null;
+  seconds_left: number | null;
+  sessions: number;
+  /** The administrators whom a password alone lets in. */
+  password_only: string[];
+  oidc_return: string | null;
 }
 
 /** `of: null` – no limit. */
@@ -8305,8 +8343,10 @@ export interface InstalledSlicer {
   checked_version: string | null;
   downloaded_bytes: number | null;
   restarts: number;
-  /** Its service is a sidecar of our own; null while it does not run. */
-  sidecar_version: number | null;
+  /** Its service is a sidecar of our own; the three are null while it does not run. */
+  sidecar_version: string | null;
+  sidecar_node_version: string | null;
+  sidecar_commit: string | null;
   /** The program's folder. Administrators only. */
   path?: string | null;
 }
@@ -8321,12 +8361,16 @@ export interface SlicerHealth extends Partial<Omit<InstalledSlicer, 'version' | 
   url: string | null;
   version?: string | null;
   error?: string;
-  // The sidecar's own code version (not the slicer's `version`), the one this
-  // backend needs, and whether the running sidecar is older. Sent for a
+  // The sidecar's own code version `x.y.z` (not the slicer's `version`), the
+  // one this backend needs, and whether the running sidecar is older; the
+  // Node.js it runs on and the commit its image was built from. Sent for a
   // healthy sidecar only; `sidecar_version` is null for an image built before
-  // the version existed, which counts as older.
-  sidecar_version?: number | null;
-  sidecar_required?: number;
+  // the version existed, which counts as older, and the last two for an image
+  // older than 1.10.0.
+  sidecar_version?: string | null;
+  sidecar_node_version?: string | null;
+  sidecar_commit?: string | null;
+  sidecar_required?: string;
   sidecar_outdated?: boolean;
 }
 
@@ -13259,7 +13303,7 @@ export type Permission =
   | 'printer_sensor_history:read'
   | 'system:read'
   | 'farm:resume'
-  | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore'
+  | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore' | 'updates:apply'
   | 'git:backup' | 'git:restore'
   | 'cloud:auth' | 'orca_cloud:auth' | 'threedfp:auth' | 'drukarmy:auth' | 'cloud_link:manage'
   | 'makerworld:view' | 'makerworld:import'
@@ -13625,6 +13669,20 @@ export interface UserResponse {
   /** N62: limited to some printers by a group (a key: by its list or its owner). */
   printers_restricted?: boolean;
   created_at: string;
+  /** The page opened from afar; `null` at home. */
+  remote?: RemoteView | null;
+}
+
+/** What may be done of one group of actions from afar. */
+export type RemoteGroupState = 'full' | 'view' | 'hidden';
+
+export interface RemoteView {
+  groups: Record<string, RemoteGroupState>;
+  /** The end of the package, and how long it is till then by the farm's clock; `null` – no end. */
+  until: string | null;
+  seconds_left: number | null;
+  /** This person may turn the access off. On again – only at home. */
+  may_close: boolean;
 }
 
 /** Just enough to resolve a user id to a display name (`GET /users/slim`).
@@ -13757,6 +13815,9 @@ export interface AuthStatus {
    */
   auth_enabled: boolean;
   requires_setup: boolean;
+  /** Said from afar alone: that it is so, and the files the farm's own page is made of. */
+  remote?: boolean;
+  page_entry?: string[];
 }
 
 export interface EncryptionRowCounts {
@@ -14152,34 +14213,15 @@ export interface PACalibHistoryEntryOut {
   n_coef: number;
 }
 
-/** Upload a CSV to the spool import endpoint (#1576). Multipart, so it bypasses
- *  `request<T>()` (which sends JSON): the browser must set the form-data
- *  boundary itself. `dryRun` toggles preview-only vs. real import. */
-async function uploadSpoolsCsv<T>(file: File, dryRun: boolean, options?: CsvImportOptions): Promise<T> {
-  const form = new FormData();
-  form.append('file', file);
-  const headers: Record<string, string> = {};
-  if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+/** Upload a CSV to the spool import endpoint (#1576). `dryRun` toggles preview-only vs. real import. */
+function uploadSpoolsCsv<T>(file: File, dryRun: boolean, options?: CsvImportOptions): Promise<T> {
   const params = new URLSearchParams();
   if (dryRun) params.set('dry_run', 'true');
   if (options?.encoding && options.encoding !== 'auto') params.set('encoding', options.encoding);
   if (options?.delimiter && options.delimiter !== 'auto') params.set('delimiter', options.delimiter);
   if (options?.decimal && options.decimal !== 'auto') params.set('decimal', options.decimal);
   const qs = params.toString();
-  const response = await fetch(`${API_BASE}/inventory/spools/import${qs ? `?${qs}` : ''}`, {
-    method: 'POST',
-    headers,
-    body: form,
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    // detail may be a plain string or a structured {code, message} object
-    // (e.g. the 413 too-large response). Surface the human message either way.
-    const detail = error?.detail;
-    const message = typeof detail === 'string' ? detail : detail?.message;
-    throw new Error(message || `HTTP ${response.status}`);
-  }
-  return response.json();
+  return sendForm<T>(`/inventory/spools/import${qs ? `?${qs}` : ''}`, { file });
 }
 
 // ── CSV import/export (#1576) ──────────────────────────────────────────────
@@ -15674,24 +15716,8 @@ export const api = {
     request<{ status: string }>(`/archives/${id}/timelapse`, {
       method: 'DELETE',
     }),
-  uploadArchiveTimelapse: async (archiveId: number, file: File): Promise<{ status: string; filename: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/timelapse/upload`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadArchiveTimelapse: (archiveId: number, file: File): Promise<{ status: string; filename: string }> =>
+    sendForm(`/archives/${archiveId}/timelapse/upload`, { file }),
   // Timelapse Editor
   getTimelapseInfo: (archiveId: number) =>
     request<{
@@ -15753,24 +15779,8 @@ export const api = {
   // short-lived copy of its own.
   getArchivePhotoUrl: (archiveId: number, filename: string) =>
     withMediaToken(`${API_BASE}/archives/${archiveId}/photos/${encodeURIComponent(filename)}`),
-  uploadArchivePhoto: async (archiveId: number, file: File): Promise<{ status: string; filename: string; photos: string[] }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/photos`, {
-      headers,
-      method: 'POST',
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadArchivePhoto: (archiveId: number, file: File): Promise<{ status: string; filename: string; photos: string[] }> =>
+    sendForm(`/archives/${archiveId}/photos`, { file }),
   deleteArchivePhoto: (archiveId: number, filename: string) =>
     request<{ status: string; photos: string[] | null }>(`/archives/${archiveId}/photos/${encodeURIComponent(filename)}`, {
       method: 'DELETE',
@@ -15811,24 +15821,8 @@ export const api = {
     const safe = filename.replace(/[/\\?#]/g, '_');
     return `${API_BASE}/archives/${archiveId}/source-dl/${token}/${encodeURIComponent(safe.endsWith('.3mf') ? safe : safe + '.3mf')}`;
   },
-  uploadSource3mf: async (archiveId: number, file: File): Promise<{ status: string; filename: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/source`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadSource3mf: (archiveId: number, file: File): Promise<{ status: string; filename: string }> =>
+    sendForm(`/archives/${archiveId}/source`, { file }),
   deleteSource3mf: (archiveId: number) =>
     request<{ status: string }>(`/archives/${archiveId}/source`, {
       method: 'DELETE',
@@ -15858,24 +15852,8 @@ export const api = {
     document.body.removeChild(a);
     window.URL.revokeObjectURL(url);
   },
-  uploadF3d: async (archiveId: number, file: File): Promise<{ status: string; filename: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/f3d`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadF3d: (archiveId: number, file: File): Promise<{ status: string; filename: string }> =>
+    sendForm(`/archives/${archiveId}/f3d`, { file }),
   deleteF3d: (archiveId: number) =>
     request<{ status: string }>(`/archives/${archiveId}/f3d`, {
       method: 'DELETE',
@@ -15999,11 +15977,8 @@ export const api = {
       message: string;
     }>(`/archives/${archiveId}/retry-download`, { method: 'POST' }),
   /** Complete an archive that has no print file with the sliced 3MF it printed. */
-  attachPrintFile: (archiveId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<{ status: 'attached'; filename: string }>(`/archives/${archiveId}/print-file`, formData);
-  },
+  attachPrintFile: (archiveId: number, file: File) =>
+    sendForm<{ status: 'attached'; filename: string }>(`/archives/${archiveId}/print-file`, { file }),
   reprintArchive: (
     archiveId: number,
     printerId: number,
@@ -16084,38 +16059,24 @@ export const api = {
   },
   importBackup: async (file: File, calibrationReceipt?: string): Promise<BackupRestoreResult> => {
     // New simplified restore - replaces database + all directories
-    const formData = new FormData();
-    formData.append('file', file);
-    if (calibrationReceipt) {
-      formData.append('accept_calibration_residual', 'true');
-      formData.append('calibration_receipt', calibrationReceipt);
-    }
-    const url = `${API_BASE}/settings/restore`;
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      // A refusal is {detail: {error, message}} or {detail: "sentence"} — never the success shape.
-      const detail = (body as { detail?: unknown }).detail;
-      const structured = detail && typeof detail === 'object' ? (detail as { error?: unknown; message?: unknown; receipt?: unknown; duplicate_groups?: unknown }) : null;
-      const message = structured && typeof structured.message === 'string' ? structured.message : typeof detail === 'string' ? detail : '';
-      const code = structured && typeof structured.error === 'string' ? structured.error : undefined;
+    try {
+      return await sendForm<BackupRestoreResult>('/settings/restore', {
+        file,
+        ...(calibrationReceipt
+          ? { accept_calibration_residual: 'true', calibration_receipt: calibrationReceipt }
+          : {}),
+      });
+    } catch (refusal) {
+      if (!(refusal instanceof ApiError)) throw refusal;
+      const { status, message, code, calibrationReceipt: receipt, duplicateGroups } = refusal;
       return {
-        success: false, message, ...(code ? { code } : {}),
-        ...(code === 'calibration_restore_confirmation_required' && typeof structured?.receipt === 'string'
-          && typeof structured.duplicate_groups === 'number' && Number.isSafeInteger(structured.duplicate_groups)
-          && structured.duplicate_groups > 0
-          ? { receipt: structured.receipt, duplicateGroups: structured.duplicate_groups } : {}),
+        success: false,
+        // A refusal that says nothing: the page has a sentence of its own.
+        message: message === `HTTP ${status}` ? '' : message,
+        ...(code ? { code } : {}),
+        ...(receipt && duplicateGroups ? { receipt, duplicateGroups } : {}),
       };
     }
-    return body as { success: boolean; message: string; code?: string };
   },
   optimizeDatabase: () =>
     request<{ success: boolean; message: string; db_size: number; wal_size: number }>('/settings/optimize-db', { method: 'POST' }),
@@ -16144,11 +16105,7 @@ export const api = {
   // The installation's logo for the stream overlay (`logo=1`). One per
   // installation; uploading and removing it needs `settings:update`.
   getOverlayLogoInfo: () => request<OverlayLogoInfo>('/settings/overlay-logo/info'),
-  uploadOverlayLogo: (file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<OverlayLogoInfo>('/settings/overlay-logo', formData);
-  },
+  uploadOverlayLogo: (file: File) => sendForm<OverlayLogoInfo>('/settings/overlay-logo', { file }),
   deleteOverlayLogo: () => request<OverlayLogoInfo>('/settings/overlay-logo', { method: 'DELETE' }),
   /** The saved logo for a signed-in page, as a blob (the route needs the session's header). */
   getOverlayLogo: (revision: string) =>
@@ -16285,11 +16242,8 @@ export const api = {
   /** The parcel reported on the site is this dispatch note. */
   drukarmyReportNote: (reportId: number, issueId: number) =>
     request<void>(`/drukarmy/reports/${reportId}/note`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) }),
-  drukarmyAddPhoto: (orderId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/photos`, formData);
-  },
+  drukarmyAddPhoto: (orderId: number, file: File) =>
+    sendForm<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/photos`, { file }),
   /** What comes back is being processed: the page reads how far it is. */
   drukarmyAddVideo: (orderId: number, file: File, on: FollowedUpload) =>
     sendFile<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/videos?${new URLSearchParams({ name: file.name })}`, file, on),
@@ -16403,6 +16357,9 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ printer_ids }),
     }),
+  openRemoteAccess: () => request<CloudLinkStatus>('/cloud-link/remote/enable', { method: 'POST' }),
+  closeRemoteAccess: () => request<CloudLinkStatus>('/cloud-link/remote/disable', { method: 'POST' }),
+  endRemoteSessions: () => request<CloudLinkStatus>('/cloud-link/remote/end-sessions', { method: 'POST' }),
   setCloudLinkEnabled: (enabled: boolean) =>
     request<CloudLinkStatus>('/cloud-link/enabled', {
       method: 'PUT',
@@ -18245,12 +18202,8 @@ export const api = {
   deleteDowntimeRecord: (recordId: number) =>
     request<{ deleted: number }>(`/downtime/records/${recordId}`, { method: 'DELETE' }),
   /** One photo per request (PNG, JPEG or WebP); saved again without its metadata. */
-  uploadDowntimePhoto: (recordId: number, file: File, caption?: string | null) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (caption) formData.append('caption', caption);
-    return sendForm<DowntimePhoto>(`/downtime/records/${recordId}/photos`, formData);
-  },
+  uploadDowntimePhoto: (recordId: number, file: File, caption?: string | null) =>
+    sendForm<DowntimePhoto>(`/downtime/records/${recordId}/photos`, { file, caption: caption || null }),
   updateDowntimePhoto: (recordId: number, photoId: number, caption: string | null) =>
     request<DowntimePhoto>(`/downtime/records/${recordId}/photos/${photoId}`, {
       method: 'PATCH',
@@ -18544,24 +18497,8 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ ids }),
     }),
-  uploadExternalLinkIcon: async (id: number, file: File): Promise<ExternalLink> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/external-links/${id}/icon`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadExternalLinkIcon: (id: number, file: File): Promise<ExternalLink> =>
+    sendForm(`/external-links/${id}/icon`, { file }),
   deleteExternalLinkIcon: (id: number) =>
     request<ExternalLink>(`/external-links/${id}/icon`, { method: 'DELETE' }),
   getExternalLinkIconUrl: (id: number) => `${API_BASE}/external-links/${id}/icon`,
@@ -19113,12 +19050,8 @@ export const api = {
   /** The category travels as a form field beside the file: it decides which
    *  extension allowlist the server checks, which is the only thing standing
    *  between this route and an executable in the attachments directory. */
-  uploadProductAttachment: (productId: number, file: File, category: AttachmentCategory) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('category', category);
-    return sendForm<ProductAttachment>(`/products/${productId}/attachments`, formData);
-  },
+  uploadProductAttachment: (productId: number, file: File, category: AttachmentCategory) =>
+    sendForm<ProductAttachment>(`/products/${productId}/attachments`, { file, category }),
   /** Bearer-authenticated download — fetch it and save the blob; an `<a href>`
    *  cannot carry the token and would 401 into a file that looks corrupt. */
   getProductAttachmentUrl: (productId: number, filename: string) =>
@@ -19151,15 +19084,12 @@ export const api = {
     }),
   /** Uploads a DEDICATED cover — stored beside the gallery and deliberately not
    *  listed in it. Same route as the pick; the server branches on the body. */
-  uploadProductCover: (productId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<{ status: string; filename: string; size: number }>(
+  uploadProductCover: (productId: number, file: File) =>
+    sendForm<{ status: string; filename: string; size: number }>(
       `/products/${productId}/cover-image`,
-      formData,
+      { file },
       'PUT',
-    );
-  },
+    ),
   /** A part's picture (spec part-thumbnails §11.1). `v` and `size` go INTO the address, before the
    *  token `withMediaToken` stamps: with the current `v` the server lets the browser keep it. */
   partImageUrl: (partId: number, v: string | null, size: PartImageSize = 'sm') =>
@@ -19188,11 +19118,8 @@ export const api = {
     partId: number,
     body: { source: 'auto' } | { source: 'instance'; instance: PartImageInstanceKey },
   ) => request<ProductPart>(`/product-parts/${partId}/image`, { method: 'PUT', body: JSON.stringify(body) }),
-  uploadPartPhoto: (partId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<ProductPart>(`/product-parts/${partId}/image/photo`, formData);
-  },
+  uploadPartPhoto: (partId: number, file: File) =>
+    sendForm<ProductPart>(`/product-parts/${partId}/image/photo`, { file }),
   deletePartPhoto: (partId: number) =>
     request<ProductPart>(`/product-parts/${partId}/image/photo`, { method: 'DELETE' }),
   rerenderPartImages: (productId: number, full = false) =>
@@ -19259,37 +19186,17 @@ export const api = {
    *  here belongs to this product" is not what an operator said by importing
    *  into their Downloads folder. Omitted entirely when nothing was picked —
    *  the server then reuses or makes a root folder named after the product. */
-  importProduct: (file: File, folderId?: number | null) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (folderId != null) formData.append('folder_id', String(folderId));
-    return sendForm<ProductImportResponse>('/products/import', formData);
-  },
+  importProduct: (file: File, folderId?: number | null) =>
+    sendForm<ProductImportResponse>('/products/import', { file, folder_id: folderId?.toString() }),
 
   // Project Attachments
-  uploadProjectAttachment: async (projectId: number, file: File): Promise<{
+  uploadProjectAttachment: (projectId: number, file: File): Promise<{
     status: string;
     filename: string;
     original_name: string;
     attachments: ProjectAttachment[];
-  }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/projects/${projectId}/attachments`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  }> =>
+    sendForm(`/projects/${projectId}/attachments`, { file }),
   getProjectAttachmentUrl: (projectId: number, filename: string) =>
     `${API_BASE}/projects/${projectId}/attachments/${encodeURIComponent(filename)}`,
   /** An order attachment's bytes, for the viewer and the download (WS-13 E4 G04) — `fetchAuthorizedBlob`. */
@@ -19304,28 +19211,12 @@ export const api = {
   // B.2 (#1155) — Project cover image. The GET URL is consumed by an
   // <img src> tag, so it threads through withMediaToken() to satisfy the
   // route's media-token gate (<img> tags can't send Authorization headers).
-  uploadProjectCoverImage: async (projectId: number, file: File): Promise<{
+  uploadProjectCoverImage: (projectId: number, file: File): Promise<{
     status: string;
     filename: string;
     size: number;
-  }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/projects/${projectId}/cover-image`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  }> =>
+    sendForm(`/projects/${projectId}/cover-image`, { file }),
   getProjectCoverImageUrl: (projectId: number) =>
     withMediaToken(`${API_BASE}/projects/${projectId}/cover-image`),
   deleteProjectCoverImage: (projectId: number) =>
@@ -19554,12 +19445,10 @@ export const api = {
     folderId?: number | null,
     generateStlThumbnails: boolean = true
   ): Promise<LibraryFileUploadResponse> => {
-    const formData = new FormData();
-    formData.append('file', file);
     const params = new URLSearchParams();
     if (folderId) params.set('folder_id', String(folderId));
     params.set('generate_stl_thumbnails', String(generateStlThumbnails));
-    return sendForm<LibraryFileUploadResponse>(`/library/files?${params}`, formData);
+    return sendForm<LibraryFileUploadResponse>(`/library/files?${params}`, { file });
   },
   /** The rows of the target folder under these names that the caller may give a new version. */
   libraryNameCheck: (folderId: number | null, names: string[]) =>
@@ -19567,11 +19456,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ folder_id: folderId, names }),
     }),
-  stageLibraryVersion: (fileId: number, file: File) => {
-    const form = new FormData();
-    form.append('file', file);
-    return sendForm<VersionComparison>(`/library/files/${fileId}/versions/stage`, form);
-  },
+  stageLibraryVersion: (fileId: number, file: File) =>
+    sendForm<VersionComparison>(`/library/files/${fileId}/versions/stage`, { file }),
   stagePreviousLibraryVersion: (fileId: number) =>
     request<VersionComparison>(`/library/files/${fileId}/versions/stage-previous`, { method: 'POST' }),
   commitLibraryVersion: (fileId: number, body: VersionCommitBody) =>
@@ -19601,14 +19487,12 @@ export const api = {
     createFolderFromZip: boolean = false,
     generateStlThumbnails: boolean = true
   ): Promise<ZipExtractResponse> => {
-    const formData = new FormData();
-    formData.append('file', file);
     const params = new URLSearchParams();
     if (folderId) params.set('folder_id', String(folderId));
     params.set('preserve_structure', String(preserveStructure));
     params.set('create_folder_from_zip', String(createFolderFromZip));
     params.set('generate_stl_thumbnails', String(generateStlThumbnails));
-    return sendForm<ZipExtractResponse>(`/library/files/extract-zip?${params}`, formData);
+    return sendForm<ZipExtractResponse>(`/library/files/extract-zip?${params}`, { file });
   },
   updateLibraryFile: (id: number, data: LibraryFileUpdate) =>
     request<LibraryFile>(`/library/files/${id}`, {
@@ -19618,11 +19502,8 @@ export const api = {
   // -- photos attached to a library file (m233) --
   getLibraryFilePhotos: (fileId: number) => request<LibraryFilePhoto[]>(`/library/files/${fileId}/photos`),
   /** One photo per request: the server answers for exactly this file. */
-  uploadLibraryFilePhoto: (fileId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<LibraryFilePhoto>(`/library/files/${fileId}/photos`, formData);
-  },
+  uploadLibraryFilePhoto: (fileId: number, file: File) =>
+    sendForm<LibraryFilePhoto>(`/library/files/${fileId}/photos`, { file }),
   updateLibraryFilePhoto: (fileId: number, photoId: number, caption: string | null) =>
     request<LibraryFilePhoto>(`/library/files/${fileId}/photos/${photoId}`, {
       method: 'PATCH',
@@ -20160,18 +20041,7 @@ export const api = {
     request<LocalPresetsResponse>('/local-presets/'),
   getLocalPresetDetail: (id: number) =>
     request<LocalPresetDetail>(`/local-presets/${id}`),
-  importLocalPresets: (formData: FormData) =>
-    fetch(`${API_BASE}/local-presets/import`, {
-      method: 'POST',
-      headers: authToken ? { 'Authorization': `Bearer ${authToken}` } : {},
-      body: formData,
-    }).then(async (res) => {
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `HTTP ${res.status}`);
-      }
-      return res.json() as Promise<ImportResponse>;
-    }),
+  importLocalPresets: (file: File) => sendForm<ImportResponse>('/local-presets/import', { file }),
   createLocalPreset: (data: { name: string; preset_type: string; setting: Record<string, unknown> }) =>
     request<LocalPreset>('/local-presets/', {
       method: 'POST',

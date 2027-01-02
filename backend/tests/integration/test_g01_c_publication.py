@@ -36,7 +36,9 @@ async def principal(factory):
         db.add(user)
         await db.flush()
         account = capture_account(user)
-        issued = await stage_session(db, VerifiedOutcome(account, "local"), remember_me=False, issue_refresh=False)
+        issued = await stage_session(
+            db, VerifiedOutcome(account, "local"), remember_me=False, remote=False, issue_refresh=False
+        )
         await db.commit()
         return account, issued.capture
 

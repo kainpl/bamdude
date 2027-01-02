@@ -10,6 +10,10 @@ for per-IP limits. Both buckets run in parallel: a successful login clears
 the bucket for that user, which is why bruteforcers see the IP bucket fill
 up long before they find a valid username.
 
+Who comes from afar has buckets of their own: a stranger who knows the farm's
+address and a name would otherwise keep that person from signing in at home,
+where the access is turned off.
+
 Known trade-off (L-2 in upstream security inventory): the SELECT + INSERT
 aren't atomic, so two concurrent failed attempts can both observe the count
 below the threshold and both proceed. The race window is microseconds and
@@ -25,6 +29,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.core.remote_arrival import arrived_remote
 from backend.app.models.auth_ephemeral import AuthRateLimitEvent, EventType
 
 # Sliding-window lookback for all buckets below.
@@ -36,6 +41,12 @@ MAX_LOGIN_ATTEMPTS_PER_USERNAME = 10
 MAX_LOGIN_ATTEMPTS_PER_IP = 20
 MAX_PASSWORD_RESET_PER_USERNAME = 3
 MAX_PASSWORD_RESET_PER_IP = 10
+
+
+def event_here(event_type: str) -> str:
+    """The event as it is kept for the side this request came from. One character: the column holds twenty."""
+    event = str(getattr(event_type, "value", event_type))
+    return f"~{event}" if arrived_remote() else event
 
 
 async def check_rate_limit(
@@ -55,7 +66,7 @@ async def check_rate_limit(
     result = await db.execute(
         select(AuthRateLimitEvent).where(
             AuthRateLimitEvent.username == username_key,
-            AuthRateLimitEvent.event_type == event_type,
+            AuthRateLimitEvent.event_type == event_here(event_type),
             AuthRateLimitEvent.occurred_at > cutoff,
         )
     )
@@ -72,7 +83,7 @@ async def record_failed_attempt(
     event_type: str = EventType.TWO_FA_ATTEMPT,
 ) -> None:
     """Record a failed attempt for rate-limiting purposes."""
-    db.add(AuthRateLimitEvent(username=username.lower(), event_type=event_type))
+    db.add(AuthRateLimitEvent(username=username.lower(), event_type=event_here(event_type)))
     await db.commit()
 
 
@@ -85,7 +96,7 @@ async def clear_failed_attempts(
     await db.execute(
         delete(AuthRateLimitEvent).where(
             AuthRateLimitEvent.username == username.lower(),
-            AuthRateLimitEvent.event_type == event_type,
+            AuthRateLimitEvent.event_type == event_here(event_type),
         )
     )
     await db.commit()

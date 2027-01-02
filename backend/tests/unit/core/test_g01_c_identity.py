@@ -47,7 +47,9 @@ async def owner_and_session(factory, name="identity-owner", *, source="local", r
         user = User(username=name, role="admin", is_active=True, auth_source=source)
         db.add(user)
         await db.flush()
-        issued = await stage_session(db, VerifiedOutcome(capture_account(user), source), remember_me=remember)
+        issued = await stage_session(
+            db, VerifiedOutcome(capture_account(user), source), remember_me=remember, remote=False
+        )
         await db.commit()
         return user, issued
 
@@ -107,11 +109,13 @@ async def test_same_second_end_sessions_rejects_old_outcome_and_all_derivatives(
     assert caught.value.status_code == 401
     async with sessions() as db:
         with pytest.raises(HTTPException):
-            await stage_session(db, stale, remember_me=False)
+            await stage_session(db, stale, remember_me=False, remote=False)
         await db.rollback()
         current = await db.get(User, user.id)
         assert current.session_generation == stale.account.generation + 1
-        fresh = await stage_session(db, VerifiedOutcome(capture_account(current), "local"), remember_me=False)
+        fresh = await stage_session(
+            db, VerifiedOutcome(capture_account(current), "local"), remember_me=False, remote=False
+        )
         await db.commit()
     assert (await auth._validate_jwt_authority(fresh.access_token)).capture == fresh.capture
 
@@ -120,7 +124,9 @@ async def test_logout_one_sid_preserves_other_sid_and_independent_credentials(se
     user, first = await owner_and_session(sessions)
     async with sessions() as db:
         current = await db.get(User, user.id)
-        second = await stage_session(db, VerifiedOutcome(capture_account(current), "local"), remember_me=False)
+        second = await stage_session(
+            db, VerifiedOutcome(capture_account(current), "local"), remember_me=False, remote=False
+        )
         await db.commit()
     key, token = await independent_credentials(sessions, user)
     async with sessions() as db:
@@ -184,7 +190,11 @@ async def test_refresh_race_preserves_family_and_true_replay_retires_access(sess
         assert (await auth.verify_and_consume_refresh_token(db, issued.raw_refresh))[2] == "ok"
         principal = await validate_captured(db, issued.capture)
         rotated = await stage_session(
-            db, VerifiedOutcome(capture_account(principal.user), "local"), remember_me=False, existing_sid=issued.sid
+            db,
+            VerifiedOutcome(capture_account(principal.user), "local"),
+            remember_me=False,
+            remote=False,
+            existing_sid=issued.sid,
         )
         await db.commit()
     async with sessions() as db:
@@ -210,7 +220,11 @@ async def test_refresh_remains_sliding_and_preserves_explicit_preference_under_s
         await db.commit()
         current = await db.get(User, user.id)
         rotated = await stage_session(
-            db, VerifiedOutcome(capture_account(current), "local"), remember_me=True, existing_sid=issued.sid
+            db,
+            VerifiedOutcome(capture_account(current), "local"),
+            remember_me=True,
+            remote=False,
+            existing_sid=issued.sid,
         )
         await db.commit()
         record = await db.get(AuthSession, issued.sid)
@@ -245,7 +259,7 @@ async def test_setup_access_only_has_real_session_without_new_refresh_cookie(ses
         db.add(user)
         await db.flush()
         issued = await stage_session(
-            db, VerifiedOutcome(capture_account(user), "local"), remember_me=False, issue_refresh=False
+            db, VerifiedOutcome(capture_account(user), "local"), remember_me=False, remote=False, issue_refresh=False
         )
         await db.commit()
         claims = jwt.decode(issued.access_token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
@@ -556,7 +570,9 @@ async def test_final_restore_actor_requires_proven_drain_and_never_reopens_norma
             assert principal.user.account_identity == user.account_identity
             assert not auth_runtime.admitting
             with pytest.raises(HTTPException) as normal_refused:
-                await stage_session(db, VerifiedOutcome(capture_account(principal.user), "local"), remember_me=False)
+                await stage_session(
+                    db, VerifiedOutcome(capture_account(principal.user), "local"), remember_me=False, remote=False
+                )
             assert normal_refused.value.status_code == 503
             await db.rollback()
         assert not auth_runtime._transactions

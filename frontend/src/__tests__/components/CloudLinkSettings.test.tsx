@@ -39,6 +39,11 @@ const pairedStatus = {
   serials_agreed: true,
   places: null,
   printer_slots: {},
+  // The farm opened from afar has its own tests: RemoteAccessCard.test.tsx.
+  remote: {
+    enabled: false, offered: false, state: 'off', reason: 'switched_off', address: null, groups: [], never: [],
+    until: null, seconds_left: null, sessions: 0, password_only: [], oidc_return: null,
+  },
 };
 
 const unpairedStatus = {

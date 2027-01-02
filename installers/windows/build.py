@@ -317,6 +317,7 @@ def verify_requirements(python_dir: Path) -> None:
         "embedded-postgres",
         "embedded-nats",
         "nats-py",
+        "bamdude-tunnel",
         "platenest",
         "pypdfium2",
     ]
@@ -343,8 +344,11 @@ def verify_requirements(python_dir: Path) -> None:
     for exe in ("postgres.exe", "initdb.exe", "pg_ctl.exe"):
         if not (pg_bin / exe).exists():
             raise RuntimeError(f"bundled PostgreSQL is incomplete: {pg_bin / exe} is missing")
-    subprocess.run([str(py), "-c", "from embedded_nats import binary_path; assert binary_path().is_file()"], check=True)
-    log(f"verified staged Python: {len(names)} key packages + PostgreSQL/NATS binaries present")
+    for package in ("embedded_nats", "bamdude_tunnel"):
+        subprocess.run(
+            [str(py), "-c", f"from {package} import binary_path; assert binary_path().is_file()"], check=True
+        )
+    log(f"verified staged Python: {len(names)} key packages + PostgreSQL/NATS/tunnel binaries present")
 
 
 def build_frontend() -> Path:

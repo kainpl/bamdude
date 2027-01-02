@@ -8,6 +8,8 @@ from sqlalchemy import JSON, BigInteger, DateTime, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.database import Base
+from backend.app.core.permissions import ALL_PERMISSIONS
+from backend.app.core.remote_arrival import limits_here
 
 if TYPE_CHECKING:
     from backend.app.models.group import Group
@@ -15,6 +17,9 @@ if TYPE_CHECKING:
 
 
 ADMIN_GROUP_NAME = "Administrators"
+
+# ``User.remote_limits`` of a record no credential was checked for.
+AS_THE_REQUEST = object()
 
 
 class User(Base):
@@ -144,38 +149,62 @@ class User(Base):
         lazy="select",
     )
 
-    @property
-    def is_admin(self) -> bool:
-        """Check if user is an admin.
+    # What is left of this person's rights from afar; None – all of them. Set by the check of the credential this
+    # record was read for. A record read without one answers as the request it was read in. (No annotation: the
+    # mapping would take it for a column.)
+    remote_limits = AS_THE_REQUEST
 
-        Returns True if:
-        - User has legacy role='admin', OR
-        - User belongs to the Administrators group
-        """
+    def _limits(self):
+        return limits_here() if self.remote_limits is AS_THE_REQUEST else self.remote_limits
+
+    @property
+    def is_from_afar(self) -> bool:
+        return self._limits() is not None
+
+    @property
+    def is_administrator(self) -> bool:
+        """Is the account an administrator's: the legacy role, or the Administrators group. The same on either side:
+        who is told, whose printers and filaments are not cut, whom the last-administrator rule counts."""
         if self.role == "admin":
             return True
         return any(g.name == ADMIN_GROUP_NAME for g in self.groups)
 
-    def get_permissions(self) -> set[str]:
-        """Get all permissions from all groups the user belongs to.
+    @property
+    def is_admin(self) -> bool:
+        """May this person do everything here. Nobody may from afar: an administrator has every right the list of
+        groups leaves, and what asks for an administrator refuses."""
+        return self.is_administrator and not self.is_from_afar
 
-        Returns a set of permission strings. Permissions are additive across groups.
-        """
+    def granted_permissions(self) -> set[str]:
+        """The rights of the groups the person belongs to, whichever side they came from."""
         permissions: set[str] = set()
         for group in self.groups:
             if group.permissions:
                 permissions.update(group.permissions)
         return permissions
 
+    def holds(self, permission: str) -> bool:
+        """Does the account itself have the right, whatever is left of it from afar."""
+        return self.is_administrator or permission in self.granted_permissions()
+
+    def get_permissions(self) -> set[str]:
+        """The rights of the person's groups; from afar, what the list leaves of them (of all, for an administrator)."""
+        limits = self._limits()
+        if limits is None:
+            return self.granted_permissions()
+        mine = ALL_PERMISSIONS if self.is_administrator else self.granted_permissions()
+        return {permission for permission in mine if limits.allows(permission)}
+
     def has_permission(self, permission: str) -> bool:
         """Check if user has a specific permission.
 
         Admins have all permissions. For other users, checks if the permission
-        exists in any of their groups.
+        exists in any of their groups. From afar the list has to leave it as well.
         """
-        if self.is_admin:
-            return True
-        return permission in self.get_permissions()
+        limits = self._limits()
+        if limits is not None and not limits.allows(permission):
+            return False
+        return self.holds(permission)
 
     def has_all_permissions(self, *permissions: str) -> bool:
         """Check if user has ALL specified permissions.

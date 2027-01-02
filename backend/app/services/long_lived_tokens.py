@@ -36,6 +36,7 @@ from backend.app.core.auth import _scan_api_key, hash_password_async, reserve_au
 from backend.app.core.auth_lifetime import capture_long_lived, guard_accounts, utcnow, validate_captured
 from backend.app.core.auth_runtime import auth_runtime
 from backend.app.core.database import async_session
+from backend.app.core.remote_arrival import arrived_remote
 from backend.app.models.long_lived_token import LongLivedToken
 
 # Issue #1108 hard cap. Bump here if policy changes — UI default is shorter
@@ -181,6 +182,8 @@ async def create_token(
 
 
 async def verify_token(db, token, *, scope="camera_stream"):
+    if arrived_remote():
+        return None  # a kiosk on the farm's own network, never a page opened from afar
     # Raw-secret verification owns short sessions; never commits a handler's DB.
     task = auth_runtime.spawn(_resolve_token(token, scope))
     return await asyncio.shield(task)

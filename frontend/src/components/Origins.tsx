@@ -144,13 +144,13 @@ export function Origins({ userId }: { userId: number }) {
         <p className="w-full" role="status">{t(status.data.configured ? 'npOrigin.stored' : 'npOrigin.off')}</p>
         {status.data.configured && edited && <p className="w-full">{t('npOrigin.unsaved')}</p>}
         {status.data.configured && !edited && checked?.status === 'ok' && (
-          <p role="status" className={checked.senders ? 'w-full text-bambu-green' : 'w-full text-amber-500'}>
+          <p role="status" className={checked.senders ? 'w-full text-bambu-green' : 'w-full text-amber-700 dark:text-amber-400'}>
             {checked.senders === 0 ? t('npOrigin.noSenders')
               : t('npOrigin.connected', { total: String(checked.senders) + (checked.at_least ? '+' : '') })}
           </p>
         )}
-        {checked && checked.status !== 'ok' && <p role="alert" className="w-full text-amber-500">{labels[checked.status]}</p>}
-        {check.isError && <p role="alert" className="w-full text-amber-500">{t('npOrigin.checkError')}</p>}
+        {checked && checked.status !== 'ok' && <p role="alert" className="w-full text-amber-700 dark:text-amber-400">{labels[checked.status]}</p>}
+        {check.isError && <p role="alert" className="w-full text-amber-700 dark:text-amber-400">{t('npOrigin.checkError')}</p>}
         {!window.isSecureContext && <p>{t('npOrigin.tls')}</p>}
         {keyError && <p role="alert">{keyError}</p>}
       </fieldset>}

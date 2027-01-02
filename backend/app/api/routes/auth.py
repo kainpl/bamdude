@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.app.api.routes._own_account import own_account
 from backend.app.api.routes.settings import get_external_login_url
 from backend.app.core.admin_membership import LAST_ADMIN_DEMOTION, require_other_active_admin
 from backend.app.core.auth import (
@@ -64,6 +65,8 @@ from backend.app.core.auth_lifetime import (
 from backend.app.core.auth_runtime import auth_runtime
 from backend.app.core.oidc_env import env_bool
 from backend.app.core.permissions import DEFAULT_GROUPS
+from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import first_sign_in_at_home
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
 from backend.app.models.group import Group
@@ -75,7 +78,6 @@ from backend.app.schemas.auth import (
     ForgotPasswordConfirmRequest,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
-    GroupBrief,
     LDAPProvisionRequest,
     LDAPSearchResultResponse,
     LoginRequest,
@@ -100,29 +102,11 @@ from backend.app.services.email_service import (
     save_smtp_settings,
     send_email,
 )
-
-
-def _user_to_response(user: User) -> UserResponse:
-    """Convert a User model to UserResponse schema."""
-    from backend.app.core.printer_scope import user_restricted
-
-    return UserResponse(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        role=user.role,
-        is_active=user.is_active,
-        is_admin=user.is_admin,
-        auth_source=getattr(user, "auth_source", "local"),
-        groups=[GroupBrief(id=g.id, name=g.name) for g in user.groups],
-        permissions=sorted(user.get_permissions()),
-        printers_restricted=user_restricted(user),
-        created_at=user.created_at.isoformat(),
-    )
+from backend.app.services.remote_access.page import own_page
 
 
 async def _issue_refresh_cookie(db, response, request, *, verified: VerifiedOutcome, remember_me: bool, family_id=None):
-    issued = await stage_session(db, verified, remember_me=remember_me, existing_sid=family_id)
+    issued = await stage_session(db, verified, remember_me=remember_me, existing_sid=family_id, remote=arrived_remote())
     kwargs = {
         "key": REFRESH_TOKEN_COOKIE_NAME,
         "value": issued.raw_refresh,
@@ -474,7 +458,11 @@ async def setup_auth(request: SetupRequest, db: AsyncSession = Depends(get_auth_
         admin_user = result.scalar_one()
 
         issued = await stage_session(
-            db, VerifiedOutcome(capture_account(admin_user), "local"), remember_me=False, issue_refresh=False
+            db,
+            VerifiedOutcome(capture_account(admin_user), "local"),
+            remember_me=False,
+            remote=arrived_remote(),
+            issue_refresh=False,
         )
         await db.commit()
         access_token = issued.access_token
@@ -485,7 +473,7 @@ async def setup_auth(request: SetupRequest, db: AsyncSession = Depends(get_auth_
             admin_created=True,
             access_token=access_token,
             token_type="bearer",
-            user=_user_to_response(admin_user),
+            user=own_account(admin_user),
         )
     except HTTPException:
         raise
@@ -505,9 +493,14 @@ async def get_auth_status(db: AsyncSession = Depends(get_auth_db)):
     ``requires_setup`` is ``True`` iff no active admin user exists. Auth itself
     is always on - the legacy ``auth_enabled`` field is kept as ``True`` for
     backward compatibility with older frontends.
+
+    From afar it also says so, and which files this farm's page is made of: a page left open over an update of the
+    farm finds other names there and loads itself anew.
     """
-    requires_setup = not await has_any_admin(db)
-    return {"auth_enabled": True, "requires_setup": requires_setup}
+    answer = {"auth_enabled": True, "requires_setup": not await has_any_admin(db)}
+    if arrived_remote():
+        answer |= {"remote": True, "page_entry": (await own_page()).entry}
+    return answer
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -624,6 +617,8 @@ async def login(
             elif not user:
                 if not ldap_config.auto_provision:
                     ldap_user = None
+                elif arrived_remote():
+                    raise first_sign_in_at_home()
                 else:
                     user = await _provision_ldap_user(db, ldap_user, ldap_config)
                     newly_provisioned = True
@@ -746,7 +741,7 @@ async def login(
     return LoginResponse(
         access_token=issued.access_token,
         token_type="bearer",
-        user=_user_to_response(issued.user),
+        user=own_account(issued.user),
     )
 
 
@@ -790,7 +785,7 @@ async def refresh_access_token(request: Request, response: Response, db: AsyncSe
         family_id=family,
     )
     await db.commit()
-    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=_user_to_response(issued.user))
+    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=own_account(issued.user))
 
 
 @router.get("/me", response_model=UserResponse)
@@ -835,7 +830,7 @@ async def get_current_user_info(
                 detail="Could not validate credentials",
                 headers={"WWW-Authenticate": "Bearer"},
             ) from exc
-        return _user_to_response(authority.user)
+        return own_account(authority.user)
 
     # No credentials provided
     raise HTTPException(
@@ -1159,9 +1154,9 @@ async def get_advanced_auth_status(db: AsyncSession = Depends(get_auth_db)):
     return {
         "advanced_auth_enabled": advanced_auth_enabled,
         "smtp_configured": smtp_configured,
-        "password_reset_available": is_password_reset_available(
-            smtp_configured=smtp_configured, local_login_enabled=local_login_enabled
-        ),
+        # From afar it is refused, so it is not offered.
+        "password_reset_available": not arrived_remote()
+        and is_password_reset_available(smtp_configured=smtp_configured, local_login_enabled=local_login_enabled),
         "local_login_enabled": local_login_enabled,
         "autologin_provider_id": autologin_provider_id,
         # Whether the login page asks to keep an autologin sign-in past the tab (upstream #4082).
@@ -1852,7 +1847,7 @@ async def provision_ldap_user(
     new_user = result.scalar_one()
     await db.commit()
     logger.info("Manually provisioned LDAP user %s (id=%d)", new_user.username, new_user.id)
-    return _user_to_response(new_user)
+    return own_account(new_user)
 
 
 # =============================================================================

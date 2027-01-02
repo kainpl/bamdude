@@ -182,6 +182,7 @@ export function LoginPage() {
         nonce_mismatch: t('login.oidcErrors.nonceMismatch'),
         missing_sub_claim: t('login.oidcErrors.missingSubClaim'),
         no_linked_account: t('login.oidcErrors.noLinkedAccount'),
+        first_sign_in_at_home: t('login.oidcErrors.firstSignInAtHome'),
         account_inactive: t('login.oidcErrors.accountInactive'),
         user_resolution_failed: t('login.oidcErrors.userResolutionFailed'),
         internal_error: t('login.oidcErrors.internalError'),

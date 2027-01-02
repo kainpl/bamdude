@@ -30,6 +30,8 @@ from backend.app.core.config import settings as app_settings
 from backend.app.core.credential_config import canonical_url, lock_credential_config, merge_secret_fields
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import refused_from_afar
 from backend.app.core.schema_repair_state import SchemaRepairPending
 from backend.app.core.tasks import spawn_background_task
 from backend.app.i18n.api_errors import json_error
@@ -133,6 +135,10 @@ ADMIN_SETTING_FIELDS = frozenset(
 )
 
 
+def _not_the_callers() -> HTTPException:
+    return refused_from_afar() if arrived_remote() else HTTPException(403, "Requires admin role for protected settings")
+
+
 async def _enforce_admin_settings(db: AsyncSession, changes: dict, user: User | None) -> None:
     protected = ADMIN_SETTING_FIELDS & changes.keys()
     if not protected or (user is not None and user.is_admin):
@@ -140,12 +146,12 @@ async def _enforce_admin_settings(db: AsyncSession, changes: dict, user: User | 
     # A write-only value has no legitimate equal-value full-form baggage.
     # Refuse before reading/comparing it, including empty and null guesses.
     if protected & SETTINGS_SECRETS:
-        raise HTTPException(status_code=403, detail="Requires admin role for protected settings")
+        raise _not_the_callers()
     current = (await _load_settings(db, effective_env=False)).model_dump()
     if any(key in protected and opaque_service_url(current.get(key)) for key in SERVICE_CREDENTIAL_URL_FIELDS):
-        raise HTTPException(status_code=403, detail="Requires admin role for protected settings")
+        raise _not_the_callers()
     if any(changes[key] != current.get(key) for key in protected):
-        raise HTTPException(status_code=403, detail="Requires admin role for protected settings")
+        raise _not_the_callers()
     # Equal protected fields are accepted as read-only full-form baggage. Do
     # not persist them: another administrator may change policy after our read.
     for key in protected:
@@ -155,7 +161,7 @@ async def _enforce_admin_settings(db: AsyncSession, changes: dict, user: User | 
 async def _refuse_by_role(db: AsyncSession, changes: dict, actions, user: User | None) -> None:
     """A save's refusals that depend on the caller's role alone (403); equal protected baggage is dropped."""
     if actions and not (user is not None and user.is_admin):
-        raise HTTPException(403, "Requires admin role for protected settings")
+        raise _not_the_callers()
     await _enforce_admin_settings(db, changes, user)
 
 
@@ -1911,6 +1917,10 @@ async def _restore_backup(
         from backend.app.services.drukarmy_restore import hold_in_prepared_copy
 
         await _file_work(hold_in_prepared_copy, prepared.path)
+        # Nor is it open from afar: its address and package were given to the farm the copy was made of.
+        from backend.app.services.remote_access_restore import close_in_prepared_copy
+
+        await _file_work(close_in_prepared_copy, prepared.path)
         # What lay on the printers when the backup was taken is not what lies there now (reprint spec §10).
         from backend.app.services.printer_file_reuse import clear_in_prepared_copy
 
@@ -1966,6 +1976,11 @@ async def _restore_backup(
                 if not await drukarmy_sync_runtime.quiesce_for_restore():
                     raise HTTPException(409, "PrintArmy takes are still being read; retry restore in a minute")
 
+                # Nobody from afar meets a farm whose doors are closing. It opens again with the restart that every
+                # refusal from here on asks for.
+                from backend.app.services.remote_access.service import remote_access
+
+                await remote_access.stop()
                 # Close all admission before yielding to any shutdown/drain.
                 # A failed drain refuses replacement and stays held until restart.
                 auth_runtime.close_admission()

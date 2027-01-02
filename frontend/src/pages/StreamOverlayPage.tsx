@@ -23,6 +23,7 @@ import {
 import { StreamOverlayV2 } from '../components/StreamOverlayV2';
 import { OverlayCanvas } from '../components/OverlayCanvas';
 import { useOverlayLogo } from '../hooks/useOverlayLogo';
+import { useFromAfar } from '../utils/fromAfar';
 
 type TFunction = (key: string, options?: Record<string, unknown>) => string;
 
@@ -543,7 +544,9 @@ export function StreamOverlayPage() {
   // A refused token ends it: nothing is retried once the feed says 401/403.
   // Nobody can press Retry on a broadcast, so after its bounded attempts the
   // overlay shows "No signal" and tries again once a minute.
-  const showsCamera = id > 0 && config.showCamera && !kioskRefused && !!status;
+  // From afar there is no live video, and a picture every few seconds is no broadcast: the figures alone.
+  const fromAfar = useFromAfar();
+  const showsCamera = id > 0 && config.showCamera && !kioskRefused && !!status && !fromAfar;
   const {
     phase: streamPhase,
     generation: streamGeneration,

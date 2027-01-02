@@ -1,4 +1,4 @@
-"""Cloud Link settings API — the seven calls the settings page makes.
+"""Cloud Link settings API — the calls the settings page makes.
 
 Thin by design. The store owns persistence, ``pairing`` owns the one outward
 HTTPS call, the service owns the task. What is decided *here* is four things,
@@ -44,16 +44,19 @@ Two shapes worth naming:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.auth import RequirePermission
+from backend.app.core.auth import RequirePermission, RequirePermissionFromBothSides
+from backend.app.core.auth_lifetime import stage_end_remote_sessions
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
-from backend.app.models.cloud_link import CloudLinkAudit
+from backend.app.core.remote_arrival import arrived_remote
+from backend.app.models.cloud_link import CloudLink, CloudLinkAudit
 from backend.app.models.printer import Printer
 from backend.app.models.user import User
 from backend.app.schemas.cloud_link import (
@@ -63,6 +66,7 @@ from backend.app.schemas.cloud_link import (
     CloudLinkPairRequest,
     CloudLinkPublishSetRequest,
     CloudLinkStatus,
+    RemoteAccessStatus,
 )
 from backend.app.services.cloud_link.claims import slot_words
 from backend.app.services.cloud_link.pairing import PairingError, pair
@@ -76,6 +80,10 @@ from backend.app.services.cloud_link.store import (
     validate_portal_url,
     write_audit,
 )
+from backend.app.services.remote_access import rules, switch
+from backend.app.services.remote_access.groups import DEFAULT_STATES, NEVER
+from backend.app.services.remote_access.service import remote_access
+from backend.app.services.remote_access.tunnel import tunnel_available
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +114,28 @@ _PAIRING_FAILURES = {
 }
 
 
+async def _remote_status(db: AsyncSession, config: CloudLink) -> RemoteAccessStatus:
+    """The access from afar. While the farm has a key the list in force is shown, else the last one it had."""
+    await remote_access.read_switch()
+    now, address = remote_access.state(), remote_access.public_address()
+    states = rules.current.limits().states if address else rules.states_of(config.remote_actions or {})
+    term = rules.current.term if address else None
+    return RemoteAccessStatus(
+        enabled=config.remote_enabled,
+        offered=cloud_link_service.portal_opens_farms,
+        state=now.state,
+        reason=now.reason,
+        address=address,
+        groups=[{"key": key, "state": state, "default": DEFAULT_STATES[key]} for key, state in states.items()],
+        never=list(NEVER),
+        until=term and term.until,
+        seconds_left=rules.current.seconds_left() if address else None,
+        sessions=await switch.sessions_open(db),
+        password_only=await switch.password_only(db),
+        oidc_return=f"{address}/api/v1/auth/oidc/callback" if address else None,
+    )
+
+
 async def _status(db: AsyncSession) -> CloudLinkStatus:
     """The one response shape, assembled from the service and the store.
 
@@ -127,6 +157,7 @@ async def _status(db: AsyncSession) -> CloudLinkStatus:
         serials_agreed=config.serials_agreed_at is not None,
         places=config.places,
         printer_slots=await slot_words(db) if config.places is not None else {},
+        remote=await _remote_status(db, config),
     )
 
 
@@ -184,6 +215,7 @@ async def pair_instance(
     # and a restart rather than a start because a farm that was already
     # connected on the previous credential has a socket to let go of.
     await cloud_link_service.restart()
+    remote_access.look()
     return await _status(db)
 
 
@@ -234,6 +266,7 @@ async def unpair_instance(
     await clear_credentials(db)
     config.enabled = False
     await db.commit()
+    remote_access.look()
 
     # A row for something that never crossed the wire, on purpose: an unpair is
     # the answer to "why did this farm stop being visible", and that question is
@@ -344,6 +377,86 @@ async def set_enabled(
         await cloud_link_service.start()
     else:
         await cloud_link_service.stop()
+    remote_access.look()
+    return await _status(db)
+
+
+# ------------------------------------------------------- the access from afar
+
+
+async def _write_down(db: AsyncSession, kind: str, what: str) -> None:
+    """Who did it. A row that could not be written undoes nothing of what was done (see ``unpair_instance``)."""
+    try:
+        await write_audit(db, "up", kind, what)
+    except Exception as e:
+        await db.rollback()
+        logger.warning("Cloud Link: %s, but the audit row could not be written — %s", what, e)
+
+
+async def _close_after_the_answer() -> None:
+    """From afar the answer goes by the way that is about to close, and closing cuts what is still on it."""
+    if arrived_remote():
+        await asyncio.sleep(1)
+    remote_access.look()
+
+
+@router.post("/remote/enable", response_model=CloudLinkStatus)
+async def open_from_afar(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = RequirePermission(Permission.CLOUD_LINK_MANAGE),
+):
+    """Let people open this farm through the portal. At home only.
+
+    Also the way back after BamDude itself turned it off because somebody else answered at the farm's address.
+    """
+    config = await get_config(db)
+    if not config.instance_id or config.revoked:
+        raise HTTPException(
+            409, {"error": "remote_not_paired", "message": "Pair this farm with BamDude Cloud before opening it."}
+        )
+    if not tunnel_available()[0]:
+        raise HTTPException(
+            409,
+            {
+                "error": "remote_no_program",
+                "message": "This computer has no tunnel program, so the farm cannot be opened from afar.",
+            },
+        )
+    was_on, who = config.remote_enabled, current_user.username
+    await switch.turn_on(db)
+    await db.commit()
+    if not was_on:
+        await _write_down(db, "remote_on", f"{who} turned on the access from afar")
+    remote_access.look()
+    return await _status(db)
+
+
+@router.post("/remote/disable", response_model=CloudLinkStatus)
+async def close_from_afar(
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = RequirePermissionFromBothSides(Permission.CLOUD_LINK_MANAGE),
+):
+    """Close the farm to everybody who is not at home, and end their sessions. Possible from afar as well."""
+    was_on, who = (await get_config(db)).remote_enabled, current_user.username
+    await switch.turn_off(db)
+    await db.commit()
+    if was_on:
+        await _write_down(db, "remote_off", f"{who} turned off the access from afar")
+    background.add_task(_close_after_the_answer)
+    return await _status(db)
+
+
+@router.post("/remote/end-sessions", response_model=CloudLinkStatus)
+async def end_sessions_from_afar(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = RequirePermissionFromBothSides(Permission.CLOUD_LINK_MANAGE),
+):
+    """Sign out everybody who is signed in from afar, whoever asks for it included when they are not at home."""
+    who = current_user.username
+    await stage_end_remote_sessions(db)
+    await db.commit()
+    await _write_down(db, "remote_sessions", f"{who} ended every session from afar")
     return await _status(db)
 
 

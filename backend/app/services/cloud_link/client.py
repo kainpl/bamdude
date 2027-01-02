@@ -64,7 +64,7 @@ import random
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -97,6 +97,8 @@ from backend.app.services.cloud_link.schemas import (
     PrinterClaims,
     PrinterClaimsData,
     PrinterSlots,
+    TunnelState,
+    TunnelStateData,
     frame_timestamp,
     make_frame,
     new_frame_id,
@@ -113,6 +115,9 @@ from backend.app.services.cloud_link.store import (
     write_audit,
 )
 from backend.app.services.cloud_link.uplink import Uplink
+
+if TYPE_CHECKING:  # pragma: no cover
+    from backend.app.services.remote_access.service import RemoteAccess, RemoteState
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +152,14 @@ AGENT_CAPABILITIES = ("camera_snapshot", "inventory.list_spools", "inventory.edi
 #: portal's word for who has a place. Apart from :data:`AGENT_CAPABILITIES`: it
 #: is no command, and it is offered only once a person has agreed.
 PLACES_CAPABILITY = "printer_claims"
+
+#: This farm can be opened from afar: it has the tunnel program and the page.
+#: Said together with ``remote`` in ``hello``, and not whether a person has
+#: turned the access on – that is :class:`TunnelState`'s.
+REMOTE_CAPABILITY = "remote_access"
+
+#: What a portal that opens farms names in ``accepts``.
+TUNNEL_STATE = "tunnel_state"
 
 #: How often the list of opened printers is looked at. It is sent only when it
 #: differs from the last one; a change made on the settings page is not waited
@@ -271,6 +284,7 @@ class CloudLinkClient:
         claims_check_s: float = CLAIMS_CHECK_S,
         unknown_command_limit: int = UNKNOWN_COMMAND_AUDIT_LIMIT,
         rng: Callable[[], float] = random.random,
+        remote: RemoteAccess | None = None,
     ):
         """
         Args:
@@ -282,10 +296,18 @@ class CloudLinkClient:
                 drains it.
             rng: Source of the backoff jitter, injected so the sequence is
                 pinnable.
+            remote: The owner of the access from afar, which the portal opens
+                and closes over this link.
         """
         self._session_factory = session_factory
         self._uplink = uplink
-        self._ctx = CommandContext(session_factory=session_factory, uplink=uplink)
+        self._ctx = CommandContext(session_factory=session_factory, uplink=uplink, remote=remote)
+        self._remote = remote
+        # Whether this portal wants to know how the access is, and what it was told last.
+        #: The portal on the line can open farms from afar.
+        self.opens_farms = False
+        self._tells_state = False
+        self._state_sent: RemoteState | None = None
         self._heartbeat_interval_s = DEFAULT_HEARTBEAT_INTERVAL_S
         self._backoff_base_s = backoff_base_s
         self._backoff_cap_s = backoff_cap_s
@@ -418,7 +440,8 @@ class CloudLinkClient:
         stop_event: asyncio.Event,
     ) -> bool:
         """Handshake, then the live phase. Returns whether to reconnect."""
-        await self._send(ws, self._hello(instance_id, secret, agreed))
+        offer = await self._remote.offer() if self._remote is not None else None
+        await self._send(ws, self._hello(instance_id, secret, agreed, offer))
         greeting = await self._await_greeting(ws)
 
         if isinstance(greeting, HelloErr):
@@ -441,10 +464,13 @@ class CloudLinkClient:
             return True
 
         self._places = agreed and PLACES_CAPABILITY in (greeting.data.accepts or [])
+        self.opens_farms = TUNNEL_STATE in (greeting.data.accepts or [])
+        self._tells_state = offer is not None and self.opens_farms
+        self._state_sent = None
         await self._after_hello(ws, greeting, url)
         return await self._live(ws, stop_event)
 
-    def _hello(self, instance_id: str, secret: str, agreed: bool = False) -> Hello:
+    def _hello(self, instance_id: str, secret: str, agreed: bool = False, remote: dict | None = None) -> Hello:
         return Hello(
             v=1,
             id=new_frame_id(),
@@ -455,7 +481,12 @@ class CloudLinkClient:
                 secret=secret,
                 agent_version=APP_VERSION,
                 envelope_versions=[ENVELOPE_VERSION],
-                capabilities=[*AGENT_CAPABILITIES, *([PLACES_CAPABILITY] if agreed else [])],
+                capabilities=[
+                    *AGENT_CAPABILITIES,
+                    *([PLACES_CAPABILITY] if agreed else []),
+                    *([REMOTE_CAPABILITY] if remote else []),
+                ],
+                remote=remote,
             ),
         )
 
@@ -612,6 +643,7 @@ class CloudLinkClient:
         unknown = 0
         camera_audit = self._ctx.camera_audit
         camera_audit.reset()
+        self._ctx.remote_audit.reset()
         # The remote-op budget is lazily created by ``dispatch_remote_op`` on
         # this connection's first remote op — ``None`` here means none has run
         # yet, not "no bound". Reset it too when it exists, so a budget filled
@@ -826,6 +858,7 @@ class CloudLinkClient:
         while True:
             for frame in self._uplink.flush():
                 await self._send(ws, frame)
+            await self._tell_state(ws)
             asked = self._snapshot_requested.is_set()
             if self._places and (asked or time.monotonic() >= self._claims_due):
                 await self._tell_claims(ws)
@@ -833,6 +866,14 @@ class CloudLinkClient:
                 self._snapshot_requested.clear()
                 await self._send_snapshot(ws)
             await asyncio.sleep(self._tick_s)
+
+    async def _tell_state(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """How the access from afar is, when that is not what was said last."""
+        if not self._tells_state or (now := self._remote.state()) == self._state_sent:
+            return
+        data = TunnelStateData(state=now.state, reason=now.reason)
+        await self._send(ws, TunnelState(v=1, id=new_frame_id(), ts=frame_timestamp(), type="tunnel_state", data=data))
+        self._state_sent = now
 
     async def _tell_claims(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         """Say which printers are open, when that is not what was said last.
@@ -1032,6 +1073,8 @@ class CloudLinkClient:
                 await mark_revoked(session, reason)
         except Exception as e:
             logger.error("Cloud Link: could not persist the revocation: %s", e)
+        if self._remote is not None:
+            self._remote.close("revoked")
         await self._audit("revoked", reason, direction="down", ok=False)
 
     async def _audit(self, kind: str, summary: str, direction: str = "up", ok: bool = True) -> None:

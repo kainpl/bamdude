@@ -20,13 +20,13 @@ from __future__ import annotations
 import base64
 import io
 import logging
-import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.routes.labels import _resolve_deeplink_base
 from backend.app.api.routes.settings import get_setting
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
@@ -90,19 +90,6 @@ async def _load_device(db: AsyncSession, device_id: int) -> LabelDevice:
     if device is None:
         raise HTTPException(404, f"Label device {device_id} not found")
     return device
-
-
-async def _resolve_deeplink_base(request: Request, db: AsyncSession) -> str:
-    """Where a label's QR points. Same order the PDF path uses, for the same
-    reason: a phone scan should reach the install's public address.
-    """
-    external = (await get_setting(db, "external_url") or "").strip().rstrip("/")
-    if external:
-        return external
-    env_url = (os.environ.get("APP_URL") or "").strip().rstrip("/")
-    if env_url:
-        return env_url
-    return f"{request.url.scheme}://{request.url.netloc}"
 
 
 async def _design_sizes(db: AsyncSession) -> list[tuple[int, float, float]]:

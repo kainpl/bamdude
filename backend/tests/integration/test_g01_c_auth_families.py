@@ -38,7 +38,7 @@ async def mint(db, name, *, source="local", metadata="local", password=None):
     )
     db.add(user)
     await db.flush()
-    issued = await stage_session(db, VerifiedOutcome(capture_account(user), source), remember_me=False)
+    issued = await stage_session(db, VerifiedOutcome(capture_account(user), source), remember_me=False, remote=False)
     await db.commit()
     return user, issued
 
@@ -75,7 +75,9 @@ async def test_admin_mfa_reset_uses_recorded_session_source_and_local_password_i
 
 async def test_pending_totp_setup_belongs_to_exact_browser_session(async_client, db_session):
     user, first = await mint(db_session, "totp-browser")
-    second = await stage_session(db_session, VerifiedOutcome(capture_account(user), "local"), remember_me=False)
+    second = await stage_session(
+        db_session, VerifiedOutcome(capture_account(user), "local"), remember_me=False, remote=False
+    )
     await db_session.commit()
     setup = await async_client.post("/api/v1/auth/2fa/totp/setup", headers=headers(first))
     assert setup.status_code == 200, setup.text

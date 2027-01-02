@@ -108,7 +108,10 @@ nothing either way: it refuses only the viewers still waiting for admission
 extended, and is retired (1013) when that proof lapses with no newer read.
 Retiring every admitted handle on one failed read closed all WebSockets
 whenever a burst of pictures made a check late on slow hardware (a NAS,
-2026-12-04). Mutation hints do not replace durable
+2026-12-04). What two reads of one viewer are compared by (`Entitlements`) must
+not depend on who else is in the batch: the identities of a scope's printers are
+read for a key alone, or every camera a limited person opens closes their
+WebSocket. Mutation hints do not replace durable
 reads or create a pre-commit fence. The outer pure-ASGI media gate sits outside
 buffering HTTP middleware and fails closed for covered routes without a viewer.
 A separate cleanup task owns body/writer join and resource release through

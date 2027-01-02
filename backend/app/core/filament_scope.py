@@ -224,7 +224,7 @@ async def user_filament_scope(db: AsyncSession, user: Any) -> FilamentScope:
     """A person's scope (spec §4). Activity is not read (Р5)."""
     if user is None:
         return ALL_FILAMENTS
-    if user.is_admin:
+    if user.is_administrator:
         return ALL_FILAMENTS
     restricted = await _restricted_groups(db, user)
     if not restricted:

@@ -1,4 +1,4 @@
-import {defineConfig} from 'vite'
+import {defineConfig, type Plugin} from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
@@ -32,6 +32,16 @@ const proxy = {
     },
 }
 
+// A Windows checkout ends its lines with CRLF, and the bundler keeps them inside
+// template literals: the same sources gave other files, under other names, than on
+// Linux. A release has one page: BamDude Cloud finds it by its fingerprint.
+const lfSources: Plugin = {
+    name: 'lf-sources',
+    enforce: 'pre',
+    apply: 'build',
+    transform: (code) => code.includes('\r\n') ? {code: code.replaceAll('\r\n', '\n'), map: null} : null,
+}
+
 export default defineConfig({
     // Default base ('/') emits absolute asset URLs (/assets/..., /manifest.json,
     // /sw-register.js). Reverted from the previous `base: ''` (relative URLs)
@@ -48,7 +58,7 @@ export default defineConfig({
     // Cloudflare Tunnel at a real domain + HA Webpage panel embedding via
     // TRUSTED_FRAME_ORIGINS — that path doesn't depend on `base` at all.
     // (Upstream Bambuddy #1221 reverts PR #1195.)
-    plugins: [react()],
+    plugins: [lfSources, react()],
     build: {
         // The floor the bundle must PARSE on is Safari 16.0 / iOS 16.0 (see
         // scripts/check-browser-baseline.mjs). Vite's default target sits at

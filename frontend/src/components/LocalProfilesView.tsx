@@ -215,9 +215,7 @@ export function LocalProfilesView() {
     mutationFn: async (files: FileList) => {
       const results = [];
       for (const file of Array.from(files)) {
-        const formData = new FormData();
-        formData.append('file', file);
-        results.push(await api.importLocalPresets(formData));
+        results.push(await api.importLocalPresets(file));
       }
       return results;
     },

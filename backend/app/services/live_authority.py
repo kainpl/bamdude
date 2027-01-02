@@ -528,7 +528,8 @@ class LiveAuthority:
                 d, c = handle.descriptor, handle.descriptor.capture
                 try:
                     principal = validate_loaded(
-                        c,
+                        # An open socket follows the list of this minute, not the one it was opened under.
+                        replace(c, limits=None),
                         users.get(c.account_identity),
                         session=sessions.get(c.sid),
                         key=keys.get(c.key_identity),
@@ -550,7 +551,7 @@ class LiveAuthority:
                         principal.long_lived_token is None or principal.long_lived_token.scope != d.long_lived_scope
                     ):
                         raise HTTPException(401)
-                    permission_key = (c.kind, c.account_identity, c.key_identity)
+                    permission_key = (c.kind, c.account_identity, c.key_identity, principal.remote)
                     permissions = permission_cache.get(permission_key)
                     if permissions is None:
                         permissions = set()
@@ -591,8 +592,10 @@ class LiveAuthority:
                         None if scope is None else frozenset(scope),
                         principal.user.id,
                         c.account_identity,
+                        # Of a key alone: nobody else is asked for them, and of a person ``printers`` holds only
+                        # those whose camera is open – every picture would look like a change of what they may see.
                         ()
-                        if scope is None
+                        if scope is None or principal.api_key is None
                         else tuple(sorted((pid, printers[pid].connector_identity) for pid in scope if pid in printers)),
                     )
                     if d.resource_kind is not None:

@@ -73,6 +73,7 @@ from backend.app.services.cloud_link.remote_ops import REMOTE_OPS
 from backend.app.services.cloud_link.schemas import Cmd, CmdData, Event, EventData
 from backend.app.services.cloud_link.store import get_config, save_credentials
 from backend.app.services.cloud_link.uplink import Uplink
+from backend.app.services.remote_access.service import RemoteState
 
 # --------------------------------------------------------------- the fixtures
 
@@ -1961,3 +1962,115 @@ async def test_without_both_sides_the_exchange_is_as_it_was(session_factory, por
     assert claims_of(instance) == []
     assert ("printer_claims" in instance.frames[0]["data"]["capabilities"]) is agreed
     assert farm.uplink.published == set(farm.ids)
+
+
+# ------------------------------------------------------- the access from afar
+
+OFFER = {
+    "page": "f" * 64,
+    "tunnel": "2026.12.2.1",
+    "actions": [{"key": "print", "default": "full", "states": ["full", "view"]}],
+}
+OPEN = {"token": "the-key", "host": "abc.bamdude.farm", "actions": {}, "seconds_left": None, "term": None}
+
+
+class Access:
+    """``RemoteAccess`` narrowed to what the link asks of it."""
+
+    def __init__(self, offer=OFFER):
+        self.offered = offer
+        self.now = RemoteState("needs_key", "no_key")
+        self.closed = []
+
+    async def offer(self):
+        return self.offered
+
+    def state(self):
+        return self.now
+
+    async def open(self, order):
+        self.now = RemoteState("starting")
+        return None
+
+    def close(self, reason):
+        self.closed.append(reason)
+        self.now = RemoteState("needs_key", reason)
+
+
+def states_of(instance) -> list[tuple]:
+    return [(f["data"]["state"], f["data"]["reason"]) for f in instance.frames if f["type"] == "tunnel_state"]
+
+
+async def test_the_portal_is_told_how_the_access_is_and_when_it_changed(session_factory, portal, caplog):
+    caplog.set_level(logging.DEBUG)
+    access = Access()
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["tunnel_state"])
+        await self.expect(is_type("tunnel_state"))
+        await ws.send_json(cmd("tunnel_open", "o1", OPEN))
+        broken = cmd("tunnel_open", "o2", OPEN)
+        del broken["ts"]
+        await ws.send_json(broken)
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(make_client(session_factory, remote=access)):
+        answer = await instance.expect(is_type("cmd_result"))
+        await instance.expect(lambda f: f["type"] == "tunnel_state" and f["data"]["state"] == "starting")
+        access.now = RemoteState("open")
+        await instance.expect(lambda f: f["type"] == "tunnel_state" and f["data"]["state"] == "open")
+        await asyncio.sleep(0.1)
+    hello = instance.frames[0]["data"]
+    assert hello["remote"] == OFFER and hello["capabilities"][-1] == "remote_access"
+    assert answer["data"] == {"ok": True}
+    assert states_of(instance) == [("needs_key", "no_key"), ("starting", None), ("open", None)]
+    assert "the-key" not in caplog.text
+    async with session_factory() as session:
+        rows = (await session.execute(select(CloudLinkAudit))).scalars().all()
+    assert "the-key" not in " ".join(row.summary for row in rows)
+
+
+@pytest.mark.parametrize(("offer", "accepts"), [(OFFER, None), (OFFER, ["printer_claims"]), (None, ["tunnel_state"])])
+async def test_a_portal_or_a_farm_without_the_access_speaks_as_before(session_factory, portal, offer, accepts):
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=accepts)
+        await ws.send_json(cmd("ping", "after"))
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(client := make_client(session_factory, remote=Access(offer))):
+        await instance.expect(is_type("cmd_result"))
+        await asyncio.sleep(0.1)
+        # What the settings page goes by: whether this portal can, not whether this computer can.
+        assert client.opens_farms is (accepts == ["tunnel_state"])
+    assert states_of(instance) == []
+    assert ("remote" in instance.frames[0]["data"]) is (offer is not None)
+
+
+async def test_after_a_break_the_state_is_told_again(session_factory, portal):
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["tunnel_state"])
+        await self.expect(is_type("tunnel_state"), connection=index)
+        if index == 0:
+            await ws.close()
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(make_client(session_factory, remote=Access())):
+        await instance.expect(is_type("tunnel_state"), connection=1)
+    assert states_of(instance) == [("needs_key", "no_key")] * 2
+
+
+async def test_a_revoked_farm_is_closed_from_afar(session_factory, portal):
+    access = Access()
+
+    async def script(ws, self, index):
+        await self.accept(ws, index)
+        await ws.send_json(cmd("revoke", "r1"))
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    client = make_client(session_factory, remote=access)
+    await asyncio.wait_for(client.run(asyncio.Event()), 10)
+    assert access.closed == ["revoked"]

@@ -9,15 +9,18 @@ may do; a printer scope answers ON WHICH PRINTERS. A scope is ``frozenset[int] |
   the printers picked for it plus every printer standing in one of its locations OR IN A
   LOCATION BELOW IT (owner decision D3), printers added there later included. A person in
   no such group reaches every printer: permission groups (Operators, Viewers) combine with
-  team groups without widening them. A deactivated person reaches none.
+  team groups without widening them. A deactivated person reaches none. From afar
+  (``core/remote_arrival``) anybody, an administrator too, reaches only those of them that
+  BamDude Cloud opens: the printers with a place.
 * **An API key** (:func:`key_scope`): its own ``printer_ids`` ∩ its owner's scope (D5) — a
   key never reaches a printer its owner cannot.
 * **A Telegram chat** (:func:`chat_scope`): its own ``printer_ids`` ∩ the reach of its group
   when that group is restricted (D4). A linked user widens nothing — the chat is the
   authority.
 * **Background work on a person's behalf** (:func:`author_scope`): the author's scope, read
-  again at every decision; no author (a Virtual Printer's job sent with its own access code, a
-  chat without a user, an old row) is no person — every printer. A job sent through a Virtual
+  again at every decision, and the same whichever side the job was put from; no author (a
+  Virtual Printer's job sent with its own access code, a chat without a user, an old row) is no
+  person — every printer. A job sent through a Virtual
   Printer with a person's own access code is that person's (N37, ``virtual_printer/user_codes``).
 
 ⚠️ The stored lists (``APIKey.printer_ids``, ``TelegramChat.printer_ids``) are read HERE and
@@ -369,7 +372,11 @@ async def _restricted_group_ids(db: AsyncSession, user: Any) -> list[int]:
 def user_restricted(user: Any) -> bool:
     """Is this person limited to some printers? From the loaded groups, no database — for an
     answer that only says whether (``/auth/me``), never which."""
-    if user is None or user.is_admin:
+    if user is None:
+        return False
+    if user.is_from_afar:
+        return True
+    if user.is_administrator:
         return False
     return any(g.restrict_printers for g in user.groups)
 
@@ -412,7 +419,7 @@ async def hold_departing_author(db: AsyncSession, user: Any, *, printer_rows: di
     from backend.app.services.queue_counters import lock_auto_rows  # noqa: PLC0415
 
     filament_limited = not (await user_filament_scope(db, user)).unrestricted
-    if await user_scope(db, user) is None and not filament_limited:
+    if await _reach(db, user) is None and not filament_limited:
         return 0
     held = 0
     if filament_limited:
@@ -454,11 +461,21 @@ async def hold_departing_author(db: AsyncSession, user: Any, *, printer_rows: di
 
 async def user_scope(db: AsyncSession, user: Any) -> Scope:
     """A person's scope (spec §4). ``None`` = every printer."""
+    scope = await _reach(db, user)
+    if user is None or not user.is_from_afar:
+        return scope
+    from backend.app.services.cloud_link.store import get_visible_set  # noqa: PLC0415
+
+    return intersect(scope, frozenset(await get_visible_set(db)))
+
+
+async def _reach(db: AsyncSession, user: Any) -> Scope:
+    """What the person's groups reach, whichever side they came from."""
     if user is None:
         return None
     if not user.is_active:
         return frozenset()
-    if user.is_admin:
+    if user.is_administrator:
         return None
     restricted = await _restricted_group_ids(db, user)
     if not restricted:
@@ -527,7 +544,7 @@ async def users_outside(db: AsyncSession, user_ids: Iterable[int], printer_id: i
     reach: dict[frozenset[int], frozenset[int]] = {}
     outside: set[int] = set()
     for user in (await db.execute(select(User).where(User.id.in_(limited)))).scalars():
-        if user.is_admin:
+        if user.is_administrator:
             continue
         groups = frozenset(g.id for g in user.groups if g.restrict_printers)
         if groups not in reach:
@@ -576,4 +593,4 @@ async def author_scope(db: AsyncSession, user_id: int | None) -> Scope:
     user = await db.get(User, user_id)
     if user is None:
         return frozenset()
-    return await user_scope(db, user)
+    return await _reach(db, user)

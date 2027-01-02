@@ -50,6 +50,7 @@ from backend.app.api.routes.settings import get_setting
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.remote_arrival import arrived_remote
 from backend.app.models.label_template import LabelSheet, LabelTemplate
 from backend.app.models.spool import Spool
 from backend.app.models.user import User
@@ -288,7 +289,8 @@ async def _resolve_deeplink_base(request: Request, db: AsyncSession) -> str:
     """Where the QR codes should point. Prefers ``external_url`` setting when
     set so a phone scan reaches the user's public BamDude URL rather than an
     internal address; falls back to ``APP_URL`` env then to the request's own
-    scheme+host.
+    scheme+host – at home only: a label outlives the address BamDude is opened
+    from afar at.
     """
     external = (await get_setting(db, "external_url") or "").strip().rstrip("/")
     if external:
@@ -296,6 +298,14 @@ async def _resolve_deeplink_base(request: Request, db: AsyncSession) -> str:
     env_url = (os.environ.get("APP_URL") or "").strip().rstrip("/")
     if env_url:
         return env_url
+    if arrived_remote():
+        raise HTTPException(
+            409,
+            {
+                "error": "external_url_needed",
+                "message": "A label needs an address for its code. Set the External URL at home, in Settings → Network.",
+            },
+        )
     return f"{request.url.scheme}://{request.url.netloc}"
 
 

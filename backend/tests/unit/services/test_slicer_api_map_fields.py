@@ -6,15 +6,15 @@ import httpx
 import pytest
 
 from backend.app.services import slicer_api
-from backend.app.services.slicer_api import SlicerApiService
+from backend.app.services.slicer_api import SidecarVersion, SlicerApiService
 
 
 def test_the_versions_the_plan_names():
-    assert slicer_api.SIDECAR_MAP_FLOW_VERSION == 3
-    assert slicer_api.SIDECAR_ALL_FLOWS_VERSION == 5
-    assert slicer_api.REQUIRED_SIDECAR_VERSION == 8
-    assert slicer_api.SIDECAR_REMAP_VERSION == 6
-    assert slicer_api.SIDECAR_RACK_VERSION == 8
+    assert slicer_api.SIDECAR_MAP_FLOW_VERSION == (1, 3, 0)
+    assert slicer_api.SIDECAR_ALL_FLOWS_VERSION == (1, 5, 0)
+    assert slicer_api.REQUIRED_SIDECAR_VERSION == (1, 8, 0)
+    assert slicer_api.SIDECAR_REMAP_VERSION == (1, 6, 0)
+    assert slicer_api.SIDECAR_RACK_VERSION == (1, 8, 0)
 
 
 def _service(handler) -> SlicerApiService:
@@ -24,8 +24,9 @@ def _service(handler) -> SlicerApiService:
 @pytest.mark.parametrize(
     ("status", "body", "expected"),
     [
-        (200, {"status": "ok", "sidecarVersion": 5}, (True, 5)),
-        (503, {"status": "unhealthy", "sidecarVersion": 5}, (True, 5)),
+        (200, {"status": "ok", "apiVersion": "1.10.0", "sidecarVersion": 10}, (True, (1, 10, 0))),
+        (200, {"status": "ok", "sidecarVersion": 5}, (True, (1, 5, 0))),
+        (503, {"status": "unhealthy", "sidecarVersion": 5}, (True, (1, 5, 0))),
         (200, {"status": "ok"}, (True, None)),
         (500, ["not", "a", "dict"], (True, None)),
     ],
@@ -57,7 +58,7 @@ async def test_slow_health_503_is_an_answer():
         seen["timeout"] = request.extensions.get("timeout")
         return httpx.Response(503, json={"status": "unhealthy", "sidecarVersion": 5, "error": "timed out"})
 
-    assert await _service(handler).health_version() == (True, 5)
+    assert await _service(handler).health_version() == (True, SidecarVersion(1, 5))
     assert seen["timeout"]["read"] == 10.0
 
 

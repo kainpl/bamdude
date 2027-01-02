@@ -239,6 +239,16 @@ describe('ImportProductDialog', () => {
     await waitFor(() => expect(importButton()).toHaveFocus());
   });
 
+  it('says our own words where the archive was too big for the way from afar', async () => {
+    vi.spyOn(api, 'importProduct').mockRejectedValue(new ApiError('From afar – 100 MB at most.', 413, 'remote_file_too_big'));
+    mount();
+
+    fireEvent.change(await screen.findByTestId('import-file-input'), { target: { files: [zip()] } });
+    fireEvent.click(screen.getByRole('button', { name: /^import$/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('From afar – 100 MB at most.');
+  });
+
   it('cannot be submitted before an archive is chosen', async () => {
     mount();
     expect(await screen.findByRole('button', { name: /^import$/i })).toBeDisabled();
