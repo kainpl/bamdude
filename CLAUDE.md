@@ -237,6 +237,7 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 ### Nova Poshta · [full text](docs/development/invariants/nova-poshta.md)
 
 - **Each shipper owns their key and dispatch locations** (`services/nova_poshta.py`, m347). The key is encrypted and never shown again; a new one replaces it only after the saved senders, contacts and addresses were found with it, on every page of the directory, and the saved settings are still the same. No transaction is open while the carrier answers. API keys have no such settings. Guard: `test_nova_poshta.py`. Vault: `inv-np-key-belongs-to-the-shipper`.
+- **One declared value covers the whole waybill** (`services/np_quote.py`). The location's total, or the amount entered for this shipment, goes out once for all places and is never multiplied by products or boxes; an answer that assessed another amount shows no price. Both branches are checked first, and a parcel locker stays unverified. A throttled read or price is asked once more, saving a document never. Guard: `test_np_quote.py`. Vault: `inv-np-one-declared-value`.
 
 ### Filament, AMS, spools and slicing · [full text](docs/development/invariants/filament-and-slicing.md)
 
