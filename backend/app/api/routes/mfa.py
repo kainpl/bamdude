@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, undefer
 
 from backend.app.api.routes._oidc_helpers import assert_safe_public_https_url
+from backend.app.api.routes._own_account import own_account
 from backend.app.api.routes.settings import get_setting, set_setting
 from backend.app.core.auth import (
     AUTH_DATABASE_FAILURES,
@@ -87,7 +88,6 @@ from backend.app.schemas.auth import (
     EmailOTPDisableRequest,
     EmailOTPEnableConfirmRequest,
     EmailOTPSendRequest,
-    GroupBrief,
     LoginResponse,
     OIDCAuthorizeResponse,
     OIDCExchangeRequest,
@@ -104,7 +104,6 @@ from backend.app.schemas.auth import (
     TwoFAStatusResponse,
     TwoFAVerifyRequest,
     TwoFAVerifyResponse,
-    UserResponse,
 )
 from backend.app.services import oidc_group_sync
 from backend.app.services.email_service import get_smtp_settings, send_email
@@ -144,24 +143,6 @@ OIDC_EXCHANGE_TTL = timedelta(minutes=2)
 # Router
 # ---------------------------------------------------------------------------
 router = APIRouter(prefix="/auth", tags=["2fa", "oidc"])
-
-
-# ---------------------------------------------------------------------------
-# Helper: user response
-# ---------------------------------------------------------------------------
-def _user_to_response(user: User) -> UserResponse:
-    return UserResponse(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        role=user.role,
-        is_active=user.is_active,
-        is_admin=user.is_admin,
-        auth_source=getattr(user, "_auth_source", None) or getattr(user, "auth_source", "local") or "local",
-        groups=[GroupBrief(id=g.id, name=g.name) for g in user.groups],
-        permissions=sorted(user.get_permissions()),
-        created_at=user.created_at.isoformat(),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1146,9 +1127,7 @@ async def verify_2fa(
         oidc_group_sync.require_deadline(carried.deadline)
     await db.commit()
     response.delete_cookie("2fa_challenge", path="/api/v1/auth/2fa")
-    return TwoFAVerifyResponse(
-        access_token=issued.access_token, token_type="bearer", user=_user_to_response(issued.user)
-    )
+    return TwoFAVerifyResponse(access_token=issued.access_token, token_type="bearer", user=own_account(issued.user))
 
 
 @router.delete("/2fa/admin/{user_id}", dependencies=[RequireAdmin()])
@@ -2280,9 +2259,7 @@ async def oidc_exchange(
             + (["email"] if email_enabled else [])
             + (["backup"] if totp_enabled else [])
         )
-        return LoginResponse(
-            requires_2fa=True, pre_auth_token=pending, two_fa_methods=methods, user=_user_to_response(user)
-        )
+        return LoginResponse(requires_2fa=True, pre_auth_token=pending, two_fa_methods=methods, user=own_account(user))
     await oidc_group_sync.apply_at_issuance(db, user.id, carried)
     from backend.app.api.routes.auth import _issue_refresh_cookie
 
@@ -2291,7 +2268,7 @@ async def oidc_exchange(
     await db.flush()
     oidc_group_sync.require_deadline(carried.deadline)
     await db.commit()
-    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=_user_to_response(issued.user))
+    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=own_account(issued.user))
 
 
 @router.get("/oidc/links", response_model=list[OIDCLinkResponse])

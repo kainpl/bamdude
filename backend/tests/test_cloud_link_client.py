@@ -2039,9 +2039,11 @@ async def test_a_portal_or_a_farm_without_the_access_speaks_as_before(session_fa
 
     instance, url = await portal(script)
     await pair_with(session_factory, url)
-    async with running(make_client(session_factory, remote=Access(offer))):
+    async with running(client := make_client(session_factory, remote=Access(offer))):
         await instance.expect(is_type("cmd_result"))
         await asyncio.sleep(0.1)
+        # What the settings page goes by: whether this portal can, not whether this computer can.
+        assert client.opens_farms is (accepts == ["tunnel_state"])
     assert states_of(instance) == []
     assert ("remote" in instance.frames[0]["data"]) is (offer is not None)
 

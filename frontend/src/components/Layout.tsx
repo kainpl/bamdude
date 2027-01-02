@@ -39,6 +39,7 @@ import { BugReportBubble } from './BugReportBubble';
 import { isAnyModalOpen } from './modalStack';
 import { Modal } from './Modal';
 import { QueueTodoLauncher } from './QueueTodoLauncher';
+import { RemoteStrip } from './RemoteStrip';
 import { useQueueTodo } from '../hooks/useQueueTodo';
 import { NavDot, NavPill, type NavDotTone } from './sidebar/NavMarks';
 import { EmbeddedCameraProvider } from '../contexts/EmbeddedCameraContext';
@@ -1449,6 +1450,8 @@ export function Layout() {
       <main className={`flex-1 min-w-0 bg-bambu-dark transition-all duration-300 ${
         isSidebarCompact ? 'mt-14' : sidebarExpanded ? 'ml-64' : 'ml-16'
       }`}>
+        <RemoteStrip />
+
         {/* Debug logging indicator */}
         {debugLoggingState?.enabled && (
           <div className="bg-amber-100 dark:bg-amber-500/20 border-b border-amber-300 dark:border-amber-500/30 px-4 py-2 flex items-center justify-between">

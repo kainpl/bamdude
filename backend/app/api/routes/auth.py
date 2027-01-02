@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.app.api.routes._own_account import own_account
 from backend.app.api.routes.settings import get_external_login_url
 from backend.app.core.admin_membership import LAST_ADMIN_DEMOTION, require_other_active_admin
 from backend.app.core.auth import (
@@ -76,12 +77,10 @@ from backend.app.schemas.auth import (
     ForgotPasswordConfirmRequest,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
-    GroupBrief,
     LDAPProvisionRequest,
     LDAPSearchResultResponse,
     LoginRequest,
     LoginResponse,
-    RemoteView,
     ResetPasswordRequest,
     ResetPasswordResponse,
     SetupRequest,
@@ -102,27 +101,7 @@ from backend.app.services.email_service import (
     save_smtp_settings,
     send_email,
 )
-from backend.app.services.remote_access import rules
 from backend.app.services.remote_access.page import own_page
-
-
-def _user_to_response(user: User) -> UserResponse:
-    """Convert a User model to UserResponse schema."""
-    from backend.app.core.printer_scope import user_restricted
-
-    return UserResponse(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        role=user.role,
-        is_active=user.is_active,
-        is_admin=user.is_admin,
-        auth_source=getattr(user, "auth_source", "local"),
-        groups=[GroupBrief(id=g.id, name=g.name) for g in user.groups],
-        permissions=sorted(user.get_permissions()),
-        printers_restricted=user_restricted(user),
-        created_at=user.created_at.isoformat(),
-    )
 
 
 async def _issue_refresh_cookie(db, response, request, *, verified: VerifiedOutcome, remember_me: bool, family_id=None):
@@ -493,7 +472,7 @@ async def setup_auth(request: SetupRequest, db: AsyncSession = Depends(get_auth_
             admin_created=True,
             access_token=access_token,
             token_type="bearer",
-            user=_user_to_response(admin_user),
+            user=own_account(admin_user),
         )
     except HTTPException:
         raise
@@ -759,7 +738,7 @@ async def login(
     return LoginResponse(
         access_token=issued.access_token,
         token_type="bearer",
-        user=_user_to_response(issued.user),
+        user=own_account(issued.user),
     )
 
 
@@ -803,7 +782,7 @@ async def refresh_access_token(request: Request, response: Response, db: AsyncSe
         family_id=family,
     )
     await db.commit()
-    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=_user_to_response(issued.user))
+    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=own_account(issued.user))
 
 
 @router.get("/me", response_model=UserResponse)
@@ -848,15 +827,7 @@ async def get_current_user_info(
                 detail="Could not validate credentials",
                 headers={"WWW-Authenticate": "Bearer"},
             ) from exc
-        answer = _user_to_response(authority.user)
-        if arrived_remote():
-            answer.remote = RemoteView(
-                groups=dict(rules.current.in_force().states),
-                until=rules.current.term and rules.current.term.until,
-                seconds_left=rules.current.seconds_left(),
-                may_close=authority.user.holds(Permission.CLOUD_LINK_MANAGE),
-            )
-        return answer
+        return own_account(authority.user)
 
     # No credentials provided
     raise HTTPException(
@@ -1873,7 +1844,7 @@ async def provision_ldap_user(
     new_user = result.scalar_one()
     await db.commit()
     logger.info("Manually provisioned LDAP user %s (id=%d)", new_user.username, new_user.id)
-    return _user_to_response(new_user)
+    return own_account(new_user)
 
 
 # =============================================================================

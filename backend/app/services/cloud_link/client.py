@@ -304,6 +304,8 @@ class CloudLinkClient:
         self._ctx = CommandContext(session_factory=session_factory, uplink=uplink, remote=remote)
         self._remote = remote
         # Whether this portal wants to know how the access is, and what it was told last.
+        #: The portal on the line can open farms from afar.
+        self.opens_farms = False
         self._tells_state = False
         self._state_sent: RemoteState | None = None
         self._heartbeat_interval_s = DEFAULT_HEARTBEAT_INTERVAL_S
@@ -462,7 +464,8 @@ class CloudLinkClient:
             return True
 
         self._places = agreed and PLACES_CAPABILITY in (greeting.data.accepts or [])
-        self._tells_state = offer is not None and TUNNEL_STATE in (greeting.data.accepts or [])
+        self.opens_farms = TUNNEL_STATE in (greeting.data.accepts or [])
+        self._tells_state = offer is not None and self.opens_farms
         self._state_sent = None
         await self._after_hello(ws, greeting, url)
         return await self._live(ws, stop_event)

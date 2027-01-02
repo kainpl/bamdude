@@ -48,7 +48,9 @@ import { Card, CardContent, CardHeader } from '../Card';
 import { ConfirmModal } from '../ConfirmModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useRemote } from '../../hooks/useRemote';
 import { parseUTCDate } from '../../utils/date';
+import { RemoteAccessFromAfar, RemoteAccessSection } from './RemoteAccessCard';
 
 /** Rows per page of the audit table. The backend caps a page at 100. */
 const AUDIT_PAGE_SIZE = 20;
@@ -89,6 +91,7 @@ export function CloudLinkSettings() {
   const { showToast } = useToast();
   const qc = useQueryClient();
   const canManage = hasPermission('cloud_link:manage');
+  const mayClose = useRemote()?.may_close ?? false;
 
   const [pairingCode, setPairingCode] = useState('');
   const [portalUrlInput, setPortalUrlInput] = useState('');
@@ -235,7 +238,7 @@ export function CloudLinkSettings() {
     },
   });
 
-  if (!canManage) return null;
+  if (!canManage && !mayClose) return null;
 
   const header = (
     <CardHeader>
@@ -245,6 +248,17 @@ export function CloudLinkSettings() {
       </div>
     </CardHeader>
   );
+
+  if (!canManage) {
+    return (
+      <Card id="card-cloud-link" data-testid="cloud-link-card">
+        {header}
+        <CardContent>
+          <RemoteAccessFromAfar />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (!status) {
     return (
@@ -662,6 +676,8 @@ export function CloudLinkSettings() {
             )}
           </div>
         )}
+
+        {status.paired && !status.revoked && <RemoteAccessSection remote={status.remote} />}
 
         {/* ── Audit (paired only) ── */}
         {status.paired && (

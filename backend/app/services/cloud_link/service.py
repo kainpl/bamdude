@@ -154,6 +154,11 @@ class CloudLinkService:
         return self.running and self._client is not None and self._client.connected
 
     @property
+    def portal_opens_farms(self) -> bool:
+        """Whether the portal on the line can open this farm from afar. Not known without one."""
+        return self.connected and self._client.opens_farms
+
+    @property
     def running(self) -> bool:
         """Whether a client task is live. A task that ended by itself is not."""
         return self._task is not None and not self._task.done()

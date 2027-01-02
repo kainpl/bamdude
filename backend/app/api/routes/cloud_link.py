@@ -122,6 +122,7 @@ async def _remote_status(db: AsyncSession, config: CloudLink) -> RemoteAccessSta
     term = rules.current.term if address else None
     return RemoteAccessStatus(
         enabled=config.remote_enabled,
+        offered=cloud_link_service.portal_opens_farms,
         state=now.state,
         reason=now.reason,
         address=address,

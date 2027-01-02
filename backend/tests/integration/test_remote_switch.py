@@ -5,6 +5,7 @@ import json
 import sqlite3
 import time
 from datetime import datetime
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -101,6 +102,14 @@ class TestTheSwitch:
             (key, action.default, action.default) for key, action in ACTIONS.items()
         ]
         assert said["never"] == list(NEVER)
+
+    async def test_the_page_offers_it_when_the_portal_on_the_line_can(self, paired, async_client, monkeypatch):
+        link = routes.cloud_link_service
+        assert (await remote_of(async_client))["offered"] is False
+        monkeypatch.setattr(type(link), "connected", True)
+        for can in (True, False):
+            monkeypatch.setattr(link, "_client", SimpleNamespace(opens_farms=can, connected=True))
+            assert (await remote_of(async_client))["offered"] is can
 
     async def test_on_and_off_at_home(self, paired, access, async_client, db_session):
         on = await async_client.post(f"{LINK}/remote/enable")

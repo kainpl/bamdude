@@ -327,6 +327,8 @@ async def test_a_sign_in_from_afar_has_a_cookie_for_https_alone(async_client, db
     async with opened(app) as (_, client):
         answer = await client.post("/api/v1/auth/login", json={"username": "far", "password": "Str0ng!Passw0rd"})
         assert answer.status_code == 200, answer.text
+        # The page knows at once where its person is, without another question.
+        assert answer.json()["user"]["remote"]["groups"]["settings"] == "view"
         cookie = answer.headers["set-cookie"]
         assert "secure" in cookie.lower() and "httponly" in cookie.lower()
         token = {"Authorization": f"Bearer {answer.json()['access_token']}"}

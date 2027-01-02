@@ -33,6 +33,8 @@ class RemoteAccessStatus(BaseModel):
     """The farm opened from afar: what a person chose, what became of it, who is in."""
 
     enabled: bool
+    #: The portal on the line can open farms; until one says so there is nothing to turn on.
+    offered: bool
     #: See ``services/remote_access/service.RemoteState``.
     state: Literal["off", "needs_key", "starting", "open", "unreachable"]
     reason: str | None

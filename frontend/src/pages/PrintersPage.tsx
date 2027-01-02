@@ -23,6 +23,7 @@ import { farmPollInterval, farmQueryResumeOptions, farmRead, farmReadRetry, farm
 import { CardSizeSwitch } from '../components/CardSizeSwitch';
 import { ListViewToggle } from '../components/ListViewToggle';
 import { parsePrintersPageView, type PrintersPageView } from '../hooks/usePersistedState';
+import { useFromAfar } from '../utils/fromAfar';
 import { shownView } from '../utils/viewModes';
 import { readStoredCardSize, storeCardSize } from '../utils/cardSize';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -11070,8 +11071,9 @@ export function PrintersPage() {
     : addRestricted
       ? t('printers.addRestricted')
       : undefined;
-  const displayedPageView = shownView(pageView, (mode) =>
-    mode !== 'camwall' || (!authLoading && hasPermission('camera:view')), 'cards');
+  const fromAfar = useFromAfar();
+  const canSeeWall = !authLoading && !fromAfar && hasPermission('camera:view');
+  const displayedPageView = shownView(pageView, (mode) => mode !== 'camwall' || canSeeWall, 'cards');
   const { data: activeFirmwareBatches } = useActiveFirmwareBatches(!authLoading && hasPermission('firmware:read'));
   const activeFirmwareItems = useMemo(() => {
     const byPrinter = new Map<number, FirmwareBatchItem>();
@@ -12072,7 +12074,7 @@ export function PrintersPage() {
         }}
         options={[
           { value: 'cards', icon: LayoutGrid, label: t('printers.pageView.cards') },
-          { value: 'camwall', icon: MonitorPlay, label: t('printers.pageView.camWall'), disabled: authLoading || !hasPermission('camera:view'), hint: t('printers.permission.noCamera') },
+          { value: 'camwall', icon: MonitorPlay, label: t('printers.pageView.camWall'), disabled: !canSeeWall, hint: t(fromAfar ? 'remote.camera.wall' : 'printers.permission.noCamera') },
         ]}
       />
 
