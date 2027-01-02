@@ -2,6 +2,7 @@ import { Select } from '../../Select';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { api, type BoxGroup, type NpRoute } from '../../../api/client';
 import { useAuth } from '../../../contexts/AuthContext';
 import { NpLookup } from '../../Origins';
@@ -33,7 +34,7 @@ export function NpPreview({ boxes, units }: { boxes: BoxGroup[]; units: number }
     <details className="space-y-3 rounded-lg border border-bambu-gray/30 p-3 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer font-semibold">{t('npQuote.preview')}</summary>
       {settings.isError && <p role="alert">{t('npOrigin.failed')}</p>}
-      {settings.data && (!settings.data.configured || !locations.length) && <a className="text-bambu-green underline" href="/settings?tab=nova-poshta">{t('npQuote.none')}</a>}
+      {settings.data && (!settings.data.configured || !locations.length) && <Link className="text-bambu-green underline" to="/settings?tab=nova-poshta" target="_blank">{t('npQuote.none')}</Link>}
       {settings.data?.configured && !!locations.length && <>
         <label className="block">{t('npQuote.origin')}
           <Select value={origin?.name ?? ''} onChange={e => { setValue(undefined); setChosen(e.target.value); }}

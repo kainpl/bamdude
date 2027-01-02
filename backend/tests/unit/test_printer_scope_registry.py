@@ -102,6 +102,7 @@ MODULES: dict[str, str] = {
     "telegram": "chat configuration; a chat is its own authority, narrowed by its group (D4)",
     "threedfp": "the 3D Filament Profiles account and spools' filament links – not a printer's (§11)",
     "drukarmy": "the person's own DrukArmy account – not a printer's",
+    "nova_poshta": "the person's own Nova Poshta key and dispatch locations – not a printer's",
     "kotushkin": "the Kotushkin connection and its shop prices – not a printer's",
     "updates": "BamDude updates",
     "about": "BamDude's licence and the installation's third-party notices",

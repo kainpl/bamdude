@@ -261,3 +261,37 @@ async def test_replacement_checks_second_directory_pages(monkeypatch):
     monkeypatch.setattr(np, "call", read)
     assert await np.verify_replacement("test", [origin])
     assert len(seen) == 6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", ["replace_key", "check_key", "directory"])
+async def test_no_transaction_is_open_while_the_carrier_answers(db_session, monkeypatch, door):
+    """A slow carrier would otherwise hold SQLite's one writer for as long as it takes to answer."""
+    from types import SimpleNamespace
+
+    from backend.app.api.routes import nova_poshta as routes
+    from backend.app.models.user import User
+
+    user = User(username="shipper", password_hash="-", np_secret="fernet:saved", np_origins=[])
+    db_session.add(user)
+    await db_session.commit()
+    asked = []
+
+    async def response(key, model, method, props):
+        asked.append(db_session.in_transaction())
+        return {"data": [{"Ref": str(uuid4()), "Description": "Example"}]}
+
+    async def body():
+        return {"key": uuid4().hex}
+
+    monkeypatch.setattr(np, "_response", response)
+    monkeypatch.setattr(np, "mfa_decrypt", lambda _: "test")
+    monkeypatch.setattr(np, "mfa_encrypt", lambda _: "fernet:new")
+    if door == "replace_key":
+        request = SimpleNamespace(headers={"content-type": "application/json"}, json=body)
+        assert await routes.replace_key(request, user, db_session) == {"configured": True}
+    elif door == "check_key":
+        assert (await routes.check_key(user, db_session)).status == "ok"
+    else:
+        assert len(await routes.directory(np.DirectoryRequest(kind="senders"), user, db_session)) == 1
+    assert asked and not any(asked)
