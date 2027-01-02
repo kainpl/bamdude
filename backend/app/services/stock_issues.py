@@ -34,6 +34,7 @@ from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, StockIssue, S
 from backend.app.models.user import User
 from backend.app.schemas.shipping_boxes import BoxSize, Packing
 from backend.app.services import product_skus
+from backend.app.services.drukarmy_shipping import key as shipping_key
 from backend.app.services.entity_codes import code_for
 from backend.app.services.finished_stock_views import configuration_refs
 
@@ -191,10 +192,12 @@ async def update(db: AsyncSession, issue: StockIssue, *, waybill: object = UNSET
         new_waybill = _waybill(waybill)  # type: ignore[arg-type]
         await db.scalar(select(StockIssue.id).where(StockIssue.id == issue.id).with_for_update())
         reservation = await db.get(NpBooking, issue.id)
-        if reservation is not None and reservation.waybill is None and new_waybill:
-            if reservation.request_data.get("refused") is not True:
+        if reservation is not None:
+            pending = reservation.waybill is None
+            if pending and new_waybill and reservation.request_data.get("refused") is not True:
                 raise StockIssueError("Reconcile the Nova Poshta document before changing the waybill.")
-            await db.delete(reservation)
+            if (pending and new_waybill) or (not pending and shipping_key(new_waybill, "np") != reservation.waybill):
+                await db.delete(reservation)
         if issue.waybill != new_waybill:
             issue.waybill = new_waybill
             await db.flush()

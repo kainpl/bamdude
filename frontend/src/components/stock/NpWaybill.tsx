@@ -36,14 +36,18 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
   });
   const release = useMutation({
     retry: false,
-    mutationFn: (operation: string) => api.releaseNpBooking(id, operation),
+    mutationFn: ({ operation, confirmed }: { operation: string; confirmed: boolean }) =>
+      api.releaseNpBooking(id, operation, confirmed),
     onSettled: () => void query.refetch(),
   });
-  const failure = release.error ?? retry.error ?? link.error ?? query.error;
+  const releaseError = release.variables?.operation === query.data?.operation ? release.error : null;
+  const canConfirm = releaseError instanceof ApiError &&
+    ['np_same_phone', 'np_window', 'np_original', 'np_unavailable'].includes(releaseError.code ?? '');
+  const failure = query.error ?? releaseError ?? retry.error ?? link.error;
   if (!user) return null;
   return (
     <>
-    <details className="my-2 space-y-2 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
+    <details className="my-2 space-y-2 text-sm" onToggle={e => { setOpen(e.currentTarget.open); if (!e.currentTarget.open) release.reset(); }}>
       <summary className="cursor-pointer font-medium">{t('npBill.title')}</summary>
       {query.data?.refused && query.data.can_retry && !waybill && !query.data.waybill && <>
         <p>{t('npBill.recover')}</p>
@@ -54,14 +58,15 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
       </>}
       {query.data?.needs_check && <>
         <p role="alert">{t('npBill.unknown')}</p>
-        <Button type="button" size="sm" variant="secondary"
+        {!query.isError && <Button type="button" size="sm" variant="secondary"
           disabled={release.isPending || link.isPending || query.isFetching}
           onClick={() => {
-            if (query.data?.operation && window.confirm(t('npBill.confirmRelease'))) {
-              link.reset();
-              release.mutate(query.data.operation);
-            }
-          }}>{t('npBill.release')}</Button>
+            const operation = query.data?.operation;
+            if (!operation) return;
+            if (canConfirm && !window.confirm(releaseError.message + '\n\n' + t('npBill.confirmRelease'))) return;
+            link.reset();
+            release.mutate({ operation, confirmed: canConfirm });
+          }}>{canConfirm ? t('npBill.releaseAnyway') : t('npBill.release')}</Button>}
       </>}
       {query.data?.waybill ? <><p>{t('npBill.linked', { number: query.data.waybill, places: query.data.places })}</p></> :
         query.isSuccess && <div className="flex flex-wrap items-center gap-2">

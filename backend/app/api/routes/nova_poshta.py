@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.auth import RequirePermission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
-from backend.app.models.stock_issue import NpBooking, StockIssue
+from backend.app.models.stock_issue import NpBooking
 from backend.app.models.user import User
 from backend.app.services import nova_poshta as np, np_booking, np_quote
 
@@ -149,14 +149,7 @@ async def booking(
     issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
 ) -> np_booking.Status | None:
     row = await db.get(NpBooking, issue_id)
-    if row and row.owner != user.account_identity:
-        raise np_booking.conflict()
-    if (
-        row
-        and row.waybill
-        and row.waybill != await db.scalar(select(StockIssue.waybill).where(StockIssue.id == issue_id))
-    ):
-        return None
+    np_booking.check_owner(row, user.account_identity)
     return np_booking.status(row) if row else None
 
 
@@ -169,9 +162,13 @@ async def create(
 
 @router.post("/issues/{issue_id}/release", status_code=204)
 async def release_booking(
-    issue_id: int, operation: UUID = Body(embed=True), user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+    issue_id: int,
+    operation: UUID = Body(embed=True),
+    confirmed: bool = Body(False, strict=True),
+    user: User = Depends(shipper),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
-    await np_booking.release(db, issue_id, user, operation)
+    await np_booking.release(db, issue_id, user, operation, confirmed=confirmed)
 
 
 @router.post("/issues/{issue_id}/retry")

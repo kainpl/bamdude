@@ -12,6 +12,10 @@ A location supplies a default amount in whole UAH for the entire waybill. An exi
 
 Send one Cost with all places. Product count and package count never multiply the declared amount. Check the locations before quoting and decline a different AssessedCost. The delivery price is separate. A rate-limited directory read or price request gets one delayed retry. A document save must never be replayed automatically. A parcel locker is left unverified and gets no price: no documented rule was found for several places in one. Guard: `test_np_quote.py`. Vault: `inv-np-one-declared-value`.
 
-## Retry only a confirmed refusal on the original dispatch.
+## Retry only a confirmed refusal on the original dispatch
 
-A unique reservation is committed before save. Missing or contradictory replies stay reserved for reconciliation. After an explicit refusal, require a complete carrier listing from the first attempt, reject matching operations or phone numbers, recheck shipment and tariff, then compare the operation under lock before replacing it. Creation is opt-in via BAMDUDE_NP_CREATE. Never issue stock during recovery.
+Commit one reservation before save. A refused save can be retried explicitly after rechecking the carrier list, shipment and price. A matching operation blocks retry or release even with operator confirmation. Other parcels for the same recipient do not block retry after a refusal.
+
+Keep an ambiguous save reserved for at least two minutes. If the original key is unavailable, the seven-day window elapsed, the carrier cannot verify the list or another parcel shares the phone, show the reason and require explicit confirmation after checking the carrier account. Recheck the reservation under lock and log the override reason. Release never creates a shipment. A corrected dispatch number retires its old link. Formatting alone preserves it.
+
+Creation is opt-in via `BAMDUDE_NP_CREATE`. Recovery never issues stock again.

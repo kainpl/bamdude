@@ -1,6 +1,6 @@
 """A durable one-shot reservation. An interrupted save must be reconciled, never replayed."""
 
-import hashlib
+import hmac
 import logging
 import os
 from dataclasses import dataclass
@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from backend.app.core.auth import SECRET_KEY
 from backend.app.models.drukarmy import DrukArmyReport, DrukArmyTake
 from backend.app.models.finished_stock import utcnow
 from backend.app.models.stock_issue import NpBooking, StockIssue
@@ -44,9 +45,17 @@ def conflict():
     return _refusal(409, "np_current", "The dispatch changed or already has a waybill. Refresh it before continuing.")
 
 
+def check_owner(row, owner):
+    if row and row.owner != owner:
+        raise _refusal(
+            409, "np_owner", "Another user manages this waybill. Ask them to check it in their Nova Poshta account."
+        )
+
+
 def _credential_id(credential):
-    # Compare the encrypted credential without copying the key into the dispatch.
-    return hashlib.sha256((credential or "").encode()).hexdigest()
+    # A fresh Fernet nonce must not change the identity of the same saved key.
+    secret = hmac.digest(SECRET_KEY.encode(), b"bamdude:np-booking:v1", "sha256")
+    return hmac.digest(secret, np._key(credential).encode(), "sha256").hex()
 
 
 async def locked(db, issue_id):
@@ -99,10 +108,19 @@ def phone(issue):
     return normalized_phone(issue.recipient_phone)
 
 
-def normalized_phone(value):
+def _digits(value):
     digits = "".join(c for c in value or "" if c in "0123456789")
     if len(digits) == 10 and digits.startswith("0"):
         digits = "38" + digits
+    return digits
+
+
+def _same_phone(value, expected):
+    return isinstance(value, str) and _digits(value) == expected
+
+
+def normalized_phone(value):
+    digits = _digits(value)
     if not digits.startswith("380") or len(digits) != 12:
         raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
     return digits
@@ -140,7 +158,9 @@ async def ask(db, actor, body: Create, recipient_phone) -> Asked:
     await db.commit()
     estimate = await np_quote.estimate(credential, origin, route)
     if estimate.issues:
-        if any(code in ("RateLimited", "Unavailable", "Unverified") for code in estimate.issues):
+        if "KeyDenied" in estimate.issues:
+            raise _refusal(409, "np_key_denied", "Nova Poshta declined the saved key. Check it in settings.")
+        if any(code.endswith("Unavailable") or code in ("RateLimited", "Unverified") for code in estimate.issues):
             raise _refusal(
                 502,
                 "np_unavailable",
@@ -268,8 +288,8 @@ async def send_once(db, row, credential):
     return await finish(db, issue, current, ref, number)
 
 
-async def verify_no_duplicate(credential, props, since):
-    """Check complete Kyiv days, including the original request. Fail closed on partial replies."""
+async def verify_no_duplicate(credential, props, since, *, unknown=False):
+    """Exact operation wins, even on an incomplete page. Only uncertain saves need phone reconciliation."""
     now = datetime.now(ZoneInfo("Europe/Kyiv")).date()
     try:
         first = datetime.strptime(since, "%d.%m.%Y").date()
@@ -284,23 +304,32 @@ async def verify_no_duplicate(credential, props, since):
             {"DateTimeFrom": since, "DateTimeTo": now.strftime("%d.%m.%Y"), "GetFullList": "1"},
         )
         docs = reply["data"]
-        if reply.get("warnings") or str(reply["info"]["totalCount"]) != str(len(docs)):
-            raise _refusal(
-                502,
-                "np_unavailable",
-                "Nova Poshta did not confirm the data. Check the carrier account before retrying.",
-            )
+        if not isinstance(docs, list):
+            raise np.Unavailable
         for doc in docs:
-            if (
-                not doc.get("IntDocNumber")
-                or doc.get("InfoRegClientBarcodes") == props["InfoRegClientBarcodes"]
-                or normalized_phone(doc.get("RecipientsPhone")) == props["RecipientsPhone"]
-            ):
+            if isinstance(doc, dict) and doc.get("InfoRegClientBarcodes") == props["InfoRegClientBarcodes"]:
+                number = str(doc.get("IntDocNumber", ""))
+                if len(number) == 14 and number.isascii() and number.isdigit():
+                    raise _refusal(
+                        409,
+                        "np_found",
+                        f"Nova Poshta already created waybill {number}. Link this number to the dispatch.",
+                    )
                 raise _refusal(
-                    409,
-                    "np_found",
-                    "A possible waybill already exists. Check your carrier account and link the existing number.",
+                    409, "np_found", "Nova Poshta recorded this operation. Check the waybill number in your account."
                 )
+        if (
+            reply.get("warnings")
+            or str(reply["info"]["totalCount"]) != str(len(docs))
+            or any(not isinstance(d, dict) or not d.get("IntDocNumber") for d in docs)
+        ):
+            raise np.Unavailable
+        if unknown and any(_same_phone(d.get("RecipientsPhone"), props["RecipientsPhone"]) for d in docs):
+            raise _refusal(
+                409,
+                "np_same_phone",
+                "Another parcel has the same recipient phone. Check the dispatch in your Nova Poshta account.",
+            )
     except (np.Unavailable, TypeError, ValueError, KeyError, AttributeError):
         raise _refusal(
             502, "np_unavailable", "Nova Poshta did not confirm the data. Check the carrier account before retrying."
@@ -310,6 +339,7 @@ async def verify_no_duplicate(credential, props, since):
 async def retry(db, issue_id, user, operation):
     """Repeat only an explicit refusal. Never replay a pending or ambiguous save."""
     issue, row = await locked(db, issue_id)
+    check_owner(row, user.account_identity)
     if (
         not row
         or issue.waybill
@@ -371,10 +401,11 @@ async def retry(db, issue_id, user, operation):
     return await send_once(db, record, credential)
 
 
-async def release(db, issue_id, user, operation):
+async def release(db, issue_id, user, operation, *, confirmed=False):
     """Release an ambiguous request only after a deliberate, read-only check. Never call save."""
     owner = user.account_identity
     issue, row = await locked(db, issue_id)
+    check_owner(row, owner)
     if (
         not row
         or row.operation != str(operation)
@@ -390,11 +421,25 @@ async def release(db, issue_id, user, operation):
         )
     data = row.request_data
     credential = await key_for(db, owner)
-    if data.get("account") != _credential_id(credential):
-        raise _refusal(409, "np_original", "Use the same Nova Poshta key as on the original request.")
     props = data["props"]
     await db.commit()
-    await verify_no_duplicate(credential, props, data.get("first_date", props["DateTime"]))
+    reason = None
+    try:
+        try:
+            original = data.get("account") == _credential_id(credential)
+        except np.Unavailable:
+            original = False
+        if not original:
+            raise _refusal(
+                409,
+                "np_original",
+                "The original Nova Poshta key is unavailable. Check the account used for this dispatch.",
+            )
+        await verify_no_duplicate(credential, props, data.get("first_date", props["DateTime"]), unknown=True)
+    except HTTPException as exc:
+        reason = exc.detail.get("error") if isinstance(exc.detail, dict) else None
+        if not confirmed or reason not in {"np_same_phone", "np_original", "np_window", "np_unavailable"}:
+            raise
     issue, row = await locked(db, issue_id)
     if (
         not row
@@ -410,7 +455,12 @@ async def release(db, issue_id, user, operation):
     await db.delete(row)
     await db.commit()
     logging.getLogger(__name__).info(
-        "Nova Poshta: dispatch %s, account %s released operation %s", issue_id, owner, operation
+        "Nova Poshta: dispatch %s, account %s released operation %s, confirmed=%s override=%s",
+        issue_id,
+        owner,
+        operation,
+        confirmed,
+        reason,
     )
 
 
@@ -419,6 +469,7 @@ async def book(db, issue_id, user, body):
     if not issue:
         raise HTTPException(404, "Issue not found")
     row = await db.get(NpBooking, issue_id)
+    check_owner(row, user.account_identity)
     if (
         row
         and row.owner == user.account_identity
@@ -454,7 +505,11 @@ async def book(db, issue_id, user, body):
             raise _refusal(409, "np_refused", "Nova Poshta refused the waybill. Check the shipment and try again.")
         return result
     if row:
-        if row.owner != user.account_identity or row.operation != str(body.operation) or row.waybill != issue.waybill:
+        if (
+            row.owner != user.account_identity
+            or row.operation != str(body.operation)
+            or key(row.waybill, "np") != key(issue.waybill, "np")
+        ):
             raise conflict()
         return status(row)
     if issue.waybill:
@@ -462,7 +517,11 @@ async def book(db, issue_id, user, body):
     asked = await ask(db, user, body, issue.recipient_phone)
     issue, row = await locked(db, issue_id)
     if row:
-        if row.owner != user.account_identity or row.operation != str(body.operation) or row.waybill != issue.waybill:
+        if (
+            row.owner != user.account_identity
+            or row.operation != str(body.operation)
+            or key(row.waybill, "np") != key(issue.waybill, "np")
+        ):
             raise conflict()
         return status(row)
     record, credential = await reserve(db, issue, user, body, asked)
@@ -481,9 +540,8 @@ async def attach(db, issue_id, user, body):
         raise HTTPException(404, "Issue not found")
     owner = user.account_identity
     row = await db.get(NpBooking, issue_id)
-    if row and row.owner != owner:
-        raise conflict()
-    if row and row.waybill and issue.waybill == row.waybill:
+    check_owner(row, owner)
+    if row and row.waybill:
         if row.waybill == body.number and row.operation == str(body.operation):
             return status(row)
         raise conflict()
@@ -522,10 +580,7 @@ async def attach(db, issue_id, user, body):
         if doc.get("InfoRegClientBarcodes") != row.operation or row.places != places:
             raise conflict()
     else:
-        # A correction on the note retired the old document. Its price, payment and tracking belong to it.
         if row:
-            if not status(row).refused and (issue.waybill != body.number or row.operation == str(body.operation)):
-                raise conflict()
             await db.delete(row)
             await db.flush()
         row = NpBooking(
