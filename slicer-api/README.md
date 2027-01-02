@@ -54,30 +54,17 @@ curl http://localhost:3003/health   # orca-slicer-api
 > further detail, regardless of profile shape. Setting `COMPOSE_BAKE=false`
 > does NOT disable it on this version.
 >
-> **Workaround — force the legacy classic builder for the first build only**
-> (image is then cached, and `compose up -d` reuses it without rebuilding):
->
-> PowerShell:
-> ```powershell
-> $env:DOCKER_BUILDKIT = "0"; $env:COMPOSE_DOCKER_CLI_BUILD = "0"
-> docker compose --profile all build
-> $env:DOCKER_BUILDKIT = $null; $env:COMPOSE_DOCKER_CLI_BUILD = $null
-> docker compose --profile all up -d
-> ```
->
-> bash / zsh:
-> ```bash
-> DOCKER_BUILDKIT=0 COMPOSE_DOCKER_CLI_BUILD=0 \
->   docker compose --profile all build
-> docker compose --profile all up -d
-> ```
->
-> Or call buildx directly (modern BuildKit, parallel-friendly, faster):
+> **Workaround — call buildx directly for the first build only** (the image is
+> then cached, and `compose up -d` reuses it without rebuilding):
 > ```bash
 > docker buildx bake -f docker-compose.yml orca-slicer-api
 > docker buildx bake -f docker-compose.yml bambu-studio-api
 > docker compose --profile all up -d
 > ```
+>
+> Do not turn BuildKit off (`DOCKER_BUILDKIT=0`) instead: the classic builder
+> names no target architecture, and the OrcaSlicer image then stops with
+> `Unsupported architecture`.
 >
 > Older Docker Desktop releases (4.70 and below) and Linux installs of
 > Docker CE behave normally — the bake bug is specific to this Desktop
@@ -220,9 +207,11 @@ There are two reasons to rebuild, and the second needs no version change:
   `docker-compose.yml` in step).
 - **A newer sidecar** — the HTTP wrapper around the slicer is built from the
   fork's branch at build time, so it is as old as your last build. BamDude
-  asks the sidecar for its code version; when the running one is older than
-  this BamDude needs, the Slice dialog says so under the slicer cards: **"This
-  slicer container is older than this BamDude needs"**. Slicing keeps working
+  asks the sidecar for its version (`apiVersion` on `/health`, shown in
+  Settings → Slicing with the Node.js it runs on and the commit it was built
+  from); when the running one is older than this BamDude needs, the settings
+  and the Slice dialog say so: **"This slicer container is older than this
+  BamDude needs"**. Slicing keeps working
   meanwhile as far as it can, but newer behaviour is missing — presets in brand subfolders, presets with `/`
   in the name, renamed printer presets, OrcaSlicer's filament library, and the
   refusal of a preset the slicer cannot resolve (an older sidecar slices such

@@ -11,40 +11,40 @@ import { flowsOffered, nozzleRequestFields, savedSides } from '../../components/
 
 describe('nozzleRequestFields', () => {
   it('no change sends no nozzle_volume_type', () => {
-    expect(nozzleRequestFields({ changedFlow: [null, null], sides: [0], useEmbedded: false, sidecarVersion: 5 })).toEqual({});
+    expect(nozzleRequestFields({ changedFlow: [null, null], sides: [0], useEmbedded: false, sidecarVersion: '1.5.0' })).toEqual({});
   });
 
   it('a changed entry is a name, the rest null', () => {
     expect(
-      nozzleRequestFields({ changedFlow: ['High Flow', null], sides: [0], useEmbedded: false, sidecarVersion: 5 })
+      nozzleRequestFields({ changedFlow: ['High Flow', null], sides: [0], useEmbedded: false, sidecarVersion: '1.5.0' })
         .nozzle_volume_type,
     ).toEqual(['High Flow', null]);
   });
 
   it('a side that is not Auto sends the whole list', () => {
-    expect(nozzleRequestFields({ changedFlow: [], sides: [0, 2], useEmbedded: false, sidecarVersion: 5 })).toEqual({
+    expect(nozzleRequestFields({ changedFlow: [], sides: [0, 2], useEmbedded: false, sidecarVersion: '1.5.0' })).toEqual({
       filament_map: [0, 2],
     });
   });
 
   it('embedded mode sends neither field', () => {
     expect(
-      nozzleRequestFields({ changedFlow: ['High Flow', null], sides: [2], useEmbedded: true, sidecarVersion: 5 }),
+      nozzleRequestFields({ changedFlow: ['High Flow', null], sides: [2], useEmbedded: true, sidecarVersion: '1.5.0' }),
     ).toEqual({});
   });
 
   it('a class the sidecar does not take is not sent', () => {
     expect(
-      nozzleRequestFields({ changedFlow: ['TPU High Flow', 'High Flow'], sides: [0], useEmbedded: false, sidecarVersion: 4 })
+      nozzleRequestFields({ changedFlow: ['TPU High Flow', 'High Flow'], sides: [0], useEmbedded: false, sidecarVersion: '1.4.0' })
         .nozzle_volume_type,
     ).toEqual([null, 'High Flow']);
     expect(
-      nozzleRequestFields({ changedFlow: ['High Flow', null], sides: [0], useEmbedded: false, sidecarVersion: 2 }),
+      nozzleRequestFields({ changedFlow: ['High Flow', null], sides: [0], useEmbedded: false, sidecarVersion: '1.2.0' }),
     ).toEqual({});
   });
 
   it('a side is sent to an older sidecar, which refuses it out loud', () => {
-    expect(nozzleRequestFields({ changedFlow: [], sides: [1], useEmbedded: false, sidecarVersion: 2 })).toEqual({
+    expect(nozzleRequestFields({ changedFlow: [], sides: [1], useEmbedded: false, sidecarVersion: '1.2.0' })).toEqual({
       filament_map: [1],
     });
   });
@@ -53,17 +53,17 @@ describe('nozzleRequestFields', () => {
 describe('flowsOffered', () => {
   const all = ['Standard', 'High Flow', 'TPU High Flow', 'E3D High Flow'] as const;
 
-  it('every class from sidecar 5', () => {
-    expect(flowsOffered([...all], 5)).toEqual([...all]);
+  it('every class from sidecar 1.5.0', () => {
+    expect(flowsOffered([...all], '1.5.0')).toEqual([...all]);
   });
 
-  it('only Standard and High Flow on sidecar 3 and 4', () => {
-    expect(flowsOffered([...all], 3)).toEqual(['Standard', 'High Flow']);
-    expect(flowsOffered([...all], 4)).toEqual(['Standard', 'High Flow']);
+  it('only Standard and High Flow on sidecar 1.3.0 and 1.4.0', () => {
+    expect(flowsOffered([...all], '1.3.0')).toEqual(['Standard', 'High Flow']);
+    expect(flowsOffered([...all], '1.4.0')).toEqual(['Standard', 'High Flow']);
   });
 
-  it('none below 3 or while the version is not known', () => {
-    expect(flowsOffered([...all], 2)).toEqual([]);
+  it('none below 1.3.0 or while the version is not known', () => {
+    expect(flowsOffered([...all], '1.2.0')).toEqual([]);
     expect(flowsOffered([...all], null)).toEqual([]);
     expect(flowsOffered([...all], undefined)).toEqual([]);
   });

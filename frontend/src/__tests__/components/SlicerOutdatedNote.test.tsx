@@ -31,8 +31,8 @@ const current: SlicerHealth = {
   healthy: true,
   url: 'http://orca:3003',
   version: '2.5.0',
-  sidecar_version: 1,
-  sidecar_required: 1,
+  sidecar_version: '1.8.0',
+  sidecar_required: '1.8.0',
   sidecar_outdated: false,
 };
 const older: SlicerHealth = { ...current, sidecar_version: null, sidecar_outdated: true };

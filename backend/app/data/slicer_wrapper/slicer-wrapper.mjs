@@ -15357,11 +15357,11 @@ var require_mime_types = __commonJS({
       }
       return exts[0];
     }
-    function lookup(path10) {
-      if (!path10 || typeof path10 !== "string") {
+    function lookup(path11) {
+      if (!path11 || typeof path11 !== "string") {
         return false;
       }
-      var extension2 = extname2("x." + path10).toLowerCase().slice(1);
+      var extension2 = extname2("x." + path11).toLowerCase().slice(1);
       if (!extension2) {
         return false;
       }
@@ -19710,13 +19710,13 @@ var require_view = __commonJS({
   "node_modules/express/lib/view.js"(exports2, module2) {
     "use strict";
     var debug = require_src()("express:view");
-    var path10 = __require("node:path");
+    var path11 = __require("node:path");
     var fs11 = __require("node:fs");
-    var dirname4 = path10.dirname;
-    var basename2 = path10.basename;
-    var extname2 = path10.extname;
-    var join8 = path10.join;
-    var resolve2 = path10.resolve;
+    var dirname5 = path11.dirname;
+    var basename2 = path11.basename;
+    var extname2 = path11.extname;
+    var join9 = path11.join;
+    var resolve2 = path11.resolve;
     module2.exports = View;
     function View(name, options) {
       var opts = options || {};
@@ -19745,17 +19745,17 @@ var require_view = __commonJS({
       this.path = this.lookup(fileName);
     }
     View.prototype.lookup = function lookup(name) {
-      var path11;
+      var path12;
       var roots = [].concat(this.root);
       debug('lookup "%s"', name);
-      for (var i2 = 0; i2 < roots.length && !path11; i2++) {
+      for (var i2 = 0; i2 < roots.length && !path12; i2++) {
         var root = roots[i2];
         var loc = resolve2(root, name);
-        var dir = dirname4(loc);
+        var dir = dirname5(loc);
         var file = basename2(loc);
-        path11 = this.resolve(dir, file);
+        path12 = this.resolve(dir, file);
       }
-      return path11;
+      return path12;
     };
     View.prototype.render = function render(options, callback) {
       var sync = true;
@@ -19777,21 +19777,21 @@ var require_view = __commonJS({
     };
     View.prototype.resolve = function resolve3(dir, file) {
       var ext = this.ext;
-      var path11 = join8(dir, file);
-      var stat2 = tryStat(path11);
+      var path12 = join9(dir, file);
+      var stat2 = tryStat(path12);
       if (stat2 && stat2.isFile()) {
-        return path11;
+        return path12;
       }
-      path11 = join8(dir, basename2(file, ext), "index" + ext);
-      stat2 = tryStat(path11);
+      path12 = join9(dir, basename2(file, ext), "index" + ext);
+      stat2 = tryStat(path12);
       if (stat2 && stat2.isFile()) {
-        return path11;
+        return path12;
       }
     };
-    function tryStat(path11) {
-      debug('stat "%s"', path11);
+    function tryStat(path12) {
+      debug('stat "%s"', path12);
       try {
-        return fs11.statSync(path11);
+        return fs11.statSync(path12);
       } catch (e2) {
         return void 0;
       }
@@ -20978,15 +20978,15 @@ var require_dist2 = __commonJS({
       let index2 = 0;
       function consumeUntil(end) {
         const output = [];
-        let path10 = "";
+        let path11 = "";
         function writePath() {
-          if (!path10)
+          if (!path11)
             return;
           output.push({
             type: "text",
-            value: encodePath(path10)
+            value: encodePath(path11)
           });
-          path10 = "";
+          path11 = "";
         }
         while (index2 < chars.length) {
           const value = chars[index2++];
@@ -20998,7 +20998,7 @@ var require_dist2 = __commonJS({
             if (index2 === chars.length) {
               throw new PathError(`Unexpected end after \\ at index ${index2}`, str);
             }
-            path10 += chars[index2++];
+            path11 += chars[index2++];
             continue;
           }
           if (value === ":" || value === "*") {
@@ -21042,7 +21042,7 @@ var require_dist2 = __commonJS({
           if (value === "}" || value === "(" || value === ")" || value === "[" || value === "]" || value === "+" || value === "?" || value === "!") {
             throw new PathError(`Unexpected ${value} at index ${index2 - 1}`, str);
           }
-          path10 += value;
+          path11 += value;
         }
         if (end) {
           throw new PathError(`Unexpected end at index ${index2}, expected ${end}`, str);
@@ -21052,17 +21052,17 @@ var require_dist2 = __commonJS({
       }
       return new TokenData(consumeUntil(""), str);
     }
-    function compile(path10, options = {}) {
+    function compile(path11, options = {}) {
       const { encode = encodeURIComponent, delimiter = DEFAULT_DELIMITER } = options;
-      const data = typeof path10 === "object" ? path10 : parse(path10, options);
+      const data = typeof path11 === "object" ? path11 : parse(path11, options);
       const fn = tokensToFunction(data.tokens, delimiter, encode);
-      return function path11(params = {}) {
+      return function path12(params = {}) {
         const missing = [];
-        const path12 = fn(params, missing);
+        const path13 = fn(params, missing);
         if (missing.length) {
           throw new TypeError(`Missing parameters: ${missing.join(", ")}`);
         }
-        return path12;
+        return path13;
       };
     }
     function tokensToFunction(tokens, delimiter, encode) {
@@ -21124,9 +21124,9 @@ var require_dist2 = __commonJS({
         return encodeValue(value);
       };
     }
-    function match(path10, options = {}) {
+    function match(path11, options = {}) {
       const { decode = decodeURIComponent, delimiter = DEFAULT_DELIMITER } = options;
-      const { regexp, keys } = pathToRegexp(path10, options);
+      const { regexp, keys } = pathToRegexp(path11, options);
       const decoders = keys.map((key) => {
         if (decode === false)
           return NOOP_VALUE;
@@ -21138,7 +21138,7 @@ var require_dist2 = __commonJS({
         const m2 = regexp.exec(input);
         if (!m2)
           return false;
-        const path11 = m2[0];
+        const path12 = m2[0];
         const params = /* @__PURE__ */ Object.create(null);
         for (let i2 = 1; i2 < m2.length; i2++) {
           if (m2[i2] === void 0)
@@ -21147,21 +21147,21 @@ var require_dist2 = __commonJS({
           const decoder = decoders[i2 - 1];
           params[key.name] = decoder(m2[i2]);
         }
-        return { path: path11, params };
+        return { path: path12, params };
       };
     }
-    function pathToRegexp(path10, options = {}) {
+    function pathToRegexp(path11, options = {}) {
       const { delimiter = DEFAULT_DELIMITER, end = true, sensitive = false, trailing = true } = options;
       const keys = [];
       let source = "";
       let combinations = 0;
-      function process2(path11) {
-        if (Array.isArray(path11)) {
-          for (const p2 of path11)
+      function process2(path12) {
+        if (Array.isArray(path12)) {
+          for (const p2 of path12)
             process2(p2);
           return;
         }
-        const data = typeof path11 === "object" ? path11 : parse(path11, options);
+        const data = typeof path12 === "object" ? path12 : parse(path12, options);
         flatten(data.tokens, 0, [], (tokens) => {
           if (combinations >= 256) {
             throw new PathError("Too many path combinations", data.originalPath);
@@ -21172,7 +21172,7 @@ var require_dist2 = __commonJS({
           combinations++;
         });
       }
-      process2(path10);
+      process2(path11);
       let pattern = `^(?:${source})`;
       if (trailing)
         pattern += "(?:" + escape2(delimiter) + "$)?";
@@ -21438,16 +21438,16 @@ var require_layer = __commonJS({
     var TRAILING_SLASH_REGEXP = /\/+$/;
     var MATCHING_GROUP_REGEXP = /\((?:\?<(.*?)>)?(?!\?)/g;
     module2.exports = Layer;
-    function Layer(path10, options, fn) {
+    function Layer(path11, options, fn) {
       if (!(this instanceof Layer)) {
-        return new Layer(path10, options, fn);
+        return new Layer(path11, options, fn);
       }
-      debug("new %o", path10);
+      debug("new %o", path11);
       const opts = options || {};
       this.handle = fn;
       this.name = fn.name || "<anonymous>";
-      this.rawPath = Array.isArray(path10) ? path10.flat(Infinity) : path10;
-      this.slash = path10 === "/" && opts.end === false;
+      this.rawPath = Array.isArray(path11) ? path11.flat(Infinity) : path11;
+      this.slash = path11 === "/" && opts.end === false;
       function matcher(_path) {
         if (_path instanceof RegExp) {
           const keys = [];
@@ -21486,7 +21486,7 @@ var require_layer = __commonJS({
           decode: decodeParam
         });
       }
-      this.matchers = Array.isArray(this.rawPath) ? this.rawPath.map(matcher) : [matcher(path10)];
+      this.matchers = Array.isArray(this.rawPath) ? this.rawPath.map(matcher) : [matcher(path11)];
     }
     Layer.prototype.handleError = function handleError(error, req, res, next) {
       const fn = this.handle;
@@ -21597,15 +21597,15 @@ var require_layer = __commonJS({
         return ret2;
       }
     }
-    Layer.prototype.match = function match(path10) {
+    Layer.prototype.match = function match(path11) {
       let match2;
       let i2 = 0;
-      if (path10 != null) {
+      if (path11 != null) {
         if (this.slash) {
           return { params: {}, path: "", keys: [], pattern: this.rawPath };
         }
         while (!match2 && i2 < this.matchers.length) {
-          match2 = this.matchers[i2](path10);
+          match2 = this.matchers[i2](path11);
           i2++;
         }
       }
@@ -21633,13 +21633,13 @@ var require_layer = __commonJS({
         throw err;
       }
     }
-    function loosen(path10) {
-      if (path10 instanceof RegExp || path10 === "/") {
-        return path10;
+    function loosen(path11) {
+      if (path11 instanceof RegExp || path11 === "/") {
+        return path11;
       }
-      return Array.isArray(path10) ? path10.map(function(p2) {
+      return Array.isArray(path11) ? path11.map(function(p2) {
         return loosen(p2);
-      }) : String(path10).replace(TRAILING_SLASH_REGEXP, "");
+      }) : String(path11).replace(TRAILING_SLASH_REGEXP, "");
     }
   }
 });
@@ -21655,9 +21655,9 @@ var require_route = __commonJS({
     var flatten = Array.prototype.flat;
     var methods = METHODS.map((method) => method.toLowerCase());
     module2.exports = Route;
-    function Route(path10) {
-      debug("new %o", path10);
-      this.path = path10;
+    function Route(path11) {
+      debug("new %o", path11);
+      this.path = path11;
       this.stack = [];
       this.methods = /* @__PURE__ */ Object.create(null);
     }
@@ -21876,8 +21876,8 @@ var require_router = __commonJS({
         if (++sync > 100) {
           return setImmediate(next, err);
         }
-        const path10 = getPathname(req);
-        if (path10 == null) {
+        const path11 = getPathname(req);
+        if (path11 == null) {
           return done(layerError);
         }
         let layer;
@@ -21887,7 +21887,7 @@ var require_router = __commonJS({
           layer = stack[idx++];
           route = layer.route;
           try {
-            match = layer.match(path10);
+            match = layer.match(path11);
           } catch (err2) {
             recordError(req, err2);
             layerError = layerError || err2;
@@ -21926,18 +21926,18 @@ var require_router = __commonJS({
           } else if (route) {
             layer.handleRequest(req, res, next);
           } else {
-            trimPrefix(layer, layerError, match.path, path10);
+            trimPrefix(layer, layerError, match.path, path11);
           }
           sync = 0;
         });
       }
-      function trimPrefix(layer, layerError, layerPath, path10) {
+      function trimPrefix(layer, layerError, layerPath, path11) {
         if (layerPath.length !== 0) {
-          if (layerPath !== path10.substring(0, layerPath.length)) {
+          if (layerPath !== path11.substring(0, layerPath.length)) {
             next(layerError);
             return;
           }
-          const c2 = path10[layerPath.length];
+          const c2 = path11[layerPath.length];
           if (c2 && c2 !== "/") {
             next(layerError);
             return;
@@ -21961,7 +21961,7 @@ var require_router = __commonJS({
     };
     Router3.prototype.use = function use(handler) {
       let offset = 0;
-      let path10 = "/";
+      let path11 = "/";
       if (typeof handler !== "function") {
         let arg = handler;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -21969,7 +21969,7 @@ var require_router = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path10 = handler;
+          path11 = handler;
         }
       }
       const callbacks = flatten.call(slice.call(arguments, offset), Infinity);
@@ -21981,8 +21981,8 @@ var require_router = __commonJS({
         if (typeof fn !== "function") {
           throw new TypeError("argument handler must be a function");
         }
-        debug("use %o %s", path10, fn.name || "<anonymous>");
-        const layer = new Layer(path10, {
+        debug("use %o %s", path11, fn.name || "<anonymous>");
+        const layer = new Layer(path11, {
           sensitive: this.caseSensitive,
           strict: false,
           end: false
@@ -21992,9 +21992,9 @@ var require_router = __commonJS({
       }
       return this;
     };
-    Router3.prototype.route = function route(path10) {
-      const route2 = new Route(path10);
-      const layer = new Layer(path10, {
+    Router3.prototype.route = function route(path11) {
+      const route2 = new Route(path11);
+      const layer = new Layer(path11, {
         sensitive: this.caseSensitive,
         strict: this.strict,
         end: true
@@ -22016,8 +22016,8 @@ var require_router = __commonJS({
         }
         const methods2 = route ? route._methods(true) : void 0;
         if (Array.isArray(layer.rawPath)) {
-          for (const path10 of layer.rawPath) {
-            routes.push({ path: path10, methods: methods2 && methods2.slice(), router: router4 });
+          for (const path11 of layer.rawPath) {
+            routes.push({ path: path11, methods: methods2 && methods2.slice(), router: router4 });
           }
         } else {
           routes.push({ path: layer.rawPath, methods: methods2, router: router4 });
@@ -22026,8 +22026,8 @@ var require_router = __commonJS({
       return routes;
     };
     methods.concat("all").forEach(function(method) {
-      Router3.prototype[method] = function(path10) {
-        const route = this.route(path10);
+      Router3.prototype[method] = function(path11) {
+        const route = this.route(path11);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
@@ -22277,7 +22277,7 @@ var require_application = __commonJS({
     };
     app.use = function use(fn) {
       var offset = 0;
-      var path10 = "/";
+      var path11 = "/";
       if (typeof fn !== "function") {
         var arg = fn;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -22285,7 +22285,7 @@ var require_application = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path10 = fn;
+          path11 = fn;
         }
       }
       var fns = flatten.call(slice.call(arguments, offset), Infinity);
@@ -22295,12 +22295,12 @@ var require_application = __commonJS({
       var router4 = this.router;
       fns.forEach(function(fn2) {
         if (!fn2 || !fn2.handle || !fn2.set) {
-          return router4.use(path10, fn2);
+          return router4.use(path11, fn2);
         }
-        debug(".use app under %s", path10);
-        fn2.mountpath = path10;
+        debug(".use app under %s", path11);
+        fn2.mountpath = path11;
         fn2.parent = this;
-        router4.use(path10, function mounted_app(req, res, next) {
+        router4.use(path11, function mounted_app(req, res, next) {
           var orig = req.app;
           fn2.handle(req, res, function(err) {
             Object.setPrototypeOf(req, orig.request);
@@ -22312,8 +22312,8 @@ var require_application = __commonJS({
       }, this);
       return this;
     };
-    app.route = function route(path10) {
-      return this.router.route(path10);
+    app.route = function route(path11) {
+      return this.router.route(path11);
     };
     app.engine = function engine2(ext, fn) {
       if (typeof fn !== "function") {
@@ -22356,7 +22356,7 @@ var require_application = __commonJS({
       }
       return this;
     };
-    app.path = function path10() {
+    app.path = function path11() {
       return this.parent ? this.parent.path() + this.mountpath : "";
     };
     app.enabled = function enabled(setting) {
@@ -22372,17 +22372,17 @@ var require_application = __commonJS({
       return this.set(setting, false);
     };
     methods.forEach(function(method) {
-      app[method] = function(path10) {
+      app[method] = function(path11) {
         if (method === "get" && arguments.length === 1) {
-          return this.set(path10);
+          return this.set(path11);
         }
-        var route = this.route(path10);
+        var route = this.route(path11);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
     });
-    app.all = function all(path10) {
-      var route = this.route(path10);
+    app.all = function all(path11) {
+      var route = this.route(path11);
       var args = slice.call(arguments, 1);
       for (var i2 = 0; i2 < methods.length; i2++) {
         route[methods[i2]].apply(route, args);
@@ -23228,7 +23228,7 @@ var require_request = __commonJS({
       var subdomains2 = !isIP(hostname) ? hostname.split(".").reverse() : [hostname];
       return subdomains2.slice(offset);
     });
-    defineGetter(req, "path", function path10() {
+    defineGetter(req, "path", function path11() {
       return parse(this).pathname;
     });
     defineGetter(req, "host", function host() {
@@ -23766,27 +23766,27 @@ var require_send = __commonJS({
     var ms = require_ms();
     var onFinished = require_on_finished();
     var parseRange = require_range_parser();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var statuses = require_statuses();
     var Stream = __require("stream");
     var util3 = __require("util");
-    var extname2 = path10.extname;
-    var join8 = path10.join;
-    var normalize = path10.normalize;
-    var resolve2 = path10.resolve;
-    var sep = path10.sep;
+    var extname2 = path11.extname;
+    var join9 = path11.join;
+    var normalize = path11.normalize;
+    var resolve2 = path11.resolve;
+    var sep = path11.sep;
     var BYTES_RANGE_REGEXP = /^ *bytes=/;
     var MAX_MAXAGE = 60 * 60 * 24 * 365 * 1e3;
     var UP_PATH_REGEXP = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
     module2.exports = send;
-    function send(req, path11, options) {
-      return new SendStream(req, path11, options);
+    function send(req, path12, options) {
+      return new SendStream(req, path12, options);
     }
-    function SendStream(req, path11, options) {
+    function SendStream(req, path12, options) {
       Stream.call(this);
       var opts = options || {};
       this.options = opts;
-      this.path = path11;
+      this.path = path12;
       this.req = req;
       this._acceptRanges = opts.acceptRanges !== void 0 ? Boolean(opts.acceptRanges) : true;
       this._cacheControl = opts.cacheControl !== void 0 ? Boolean(opts.cacheControl) : true;
@@ -23900,10 +23900,10 @@ var require_send = __commonJS({
       var lastModified = this.res.getHeader("Last-Modified");
       return parseHttpDate(lastModified) <= parseHttpDate(ifRange);
     };
-    SendStream.prototype.redirect = function redirect(path11) {
+    SendStream.prototype.redirect = function redirect(path12) {
       var res = this.res;
       if (hasListeners(this, "directory")) {
-        this.emit("directory", res, path11);
+        this.emit("directory", res, path12);
         return;
       }
       if (this.hasTrailingSlash()) {
@@ -23923,38 +23923,38 @@ var require_send = __commonJS({
     SendStream.prototype.pipe = function pipe(res) {
       var root = this._root;
       this.res = res;
-      var path11 = decode(this.path);
-      if (path11 === -1) {
+      var path12 = decode(this.path);
+      if (path12 === -1) {
         this.error(400);
         return res;
       }
-      if (~path11.indexOf("\0")) {
+      if (~path12.indexOf("\0")) {
         this.error(400);
         return res;
       }
       var parts;
       if (root !== null) {
-        if (path11) {
-          path11 = normalize("." + sep + path11);
+        if (path12) {
+          path12 = normalize("." + sep + path12);
         }
-        if (UP_PATH_REGEXP.test(path11)) {
-          debug('malicious path "%s"', path11);
+        if (UP_PATH_REGEXP.test(path12)) {
+          debug('malicious path "%s"', path12);
           this.error(403);
           return res;
         }
-        parts = path11.split(sep);
-        path11 = normalize(join8(root, path11));
+        parts = path12.split(sep);
+        path12 = normalize(join9(root, path12));
       } else {
-        if (UP_PATH_REGEXP.test(path11)) {
-          debug('malicious path "%s"', path11);
+        if (UP_PATH_REGEXP.test(path12)) {
+          debug('malicious path "%s"', path12);
           this.error(403);
           return res;
         }
-        parts = normalize(path11).split(sep);
-        path11 = resolve2(path11);
+        parts = normalize(path12).split(sep);
+        path12 = resolve2(path12);
       }
       if (containsDotFile(parts)) {
-        debug('%s dotfile "%s"', this._dotfiles, path11);
+        debug('%s dotfile "%s"', this._dotfiles, path12);
         switch (this._dotfiles) {
           case "allow":
             break;
@@ -23968,13 +23968,13 @@ var require_send = __commonJS({
         }
       }
       if (this._index.length && this.hasTrailingSlash()) {
-        this.sendIndex(path11);
+        this.sendIndex(path12);
         return res;
       }
-      this.sendFile(path11);
+      this.sendFile(path12);
       return res;
     };
-    SendStream.prototype.send = function send2(path11, stat2) {
+    SendStream.prototype.send = function send2(path12, stat2) {
       var len = stat2.size;
       var options = this.options;
       var opts = {};
@@ -23986,9 +23986,9 @@ var require_send = __commonJS({
         this.headersAlreadySent();
         return;
       }
-      debug('pipe "%s"', path11);
-      this.setHeader(path11, stat2);
-      this.type(path11);
+      debug('pipe "%s"', path12);
+      this.setHeader(path12, stat2);
+      this.type(path12);
       if (this.isConditionalGET()) {
         if (this.isPreconditionFailure()) {
           this.error(412);
@@ -24037,28 +24037,28 @@ var require_send = __commonJS({
         res.end();
         return;
       }
-      this.stream(path11, opts);
+      this.stream(path12, opts);
     };
-    SendStream.prototype.sendFile = function sendFile(path11) {
+    SendStream.prototype.sendFile = function sendFile(path12) {
       var i2 = 0;
       var self2 = this;
-      debug('stat "%s"', path11);
-      fs11.stat(path11, function onstat(err, stat2) {
-        var pathEndsWithSep = path11[path11.length - 1] === sep;
-        if (err && err.code === "ENOENT" && !extname2(path11) && !pathEndsWithSep) {
+      debug('stat "%s"', path12);
+      fs11.stat(path12, function onstat(err, stat2) {
+        var pathEndsWithSep = path12[path12.length - 1] === sep;
+        if (err && err.code === "ENOENT" && !extname2(path12) && !pathEndsWithSep) {
           return next(err);
         }
         if (err) return self2.onStatError(err);
-        if (stat2.isDirectory()) return self2.redirect(path11);
+        if (stat2.isDirectory()) return self2.redirect(path12);
         if (pathEndsWithSep) return self2.error(404);
-        self2.emit("file", path11, stat2);
-        self2.send(path11, stat2);
+        self2.emit("file", path12, stat2);
+        self2.send(path12, stat2);
       });
       function next(err) {
         if (self2._extensions.length <= i2) {
           return err ? self2.onStatError(err) : self2.error(404);
         }
-        var p2 = path11 + "." + self2._extensions[i2++];
+        var p2 = path12 + "." + self2._extensions[i2++];
         debug('stat "%s"', p2);
         fs11.stat(p2, function(err2, stat2) {
           if (err2) return next(err2);
@@ -24068,7 +24068,7 @@ var require_send = __commonJS({
         });
       }
     };
-    SendStream.prototype.sendIndex = function sendIndex(path11) {
+    SendStream.prototype.sendIndex = function sendIndex(path12) {
       var i2 = -1;
       var self2 = this;
       function next(err) {
@@ -24076,7 +24076,7 @@ var require_send = __commonJS({
           if (err) return self2.onStatError(err);
           return self2.error(404);
         }
-        var p2 = join8(path11, self2._index[i2]);
+        var p2 = join9(path12, self2._index[i2]);
         debug('stat "%s"', p2);
         fs11.stat(p2, function(err2, stat2) {
           if (err2) return next(err2);
@@ -24087,10 +24087,10 @@ var require_send = __commonJS({
       }
       next();
     };
-    SendStream.prototype.stream = function stream(path11, options) {
+    SendStream.prototype.stream = function stream(path12, options) {
       var self2 = this;
       var res = this.res;
-      var stream2 = fs11.createReadStream(path11, options);
+      var stream2 = fs11.createReadStream(path12, options);
       this.emit("stream", stream2);
       stream2.pipe(res);
       function cleanup() {
@@ -24105,17 +24105,17 @@ var require_send = __commonJS({
         self2.emit("end");
       });
     };
-    SendStream.prototype.type = function type(path11) {
+    SendStream.prototype.type = function type(path12) {
       var res = this.res;
       if (res.getHeader("Content-Type")) return;
-      var ext = extname2(path11);
+      var ext = extname2(path12);
       var type2 = mime.contentType(ext) || "application/octet-stream";
       debug("content-type %s", type2);
       res.setHeader("Content-Type", type2);
     };
-    SendStream.prototype.setHeader = function setHeader(path11, stat2) {
+    SendStream.prototype.setHeader = function setHeader(path12, stat2) {
       var res = this.res;
-      this.emit("headers", res, path11, stat2);
+      this.emit("headers", res, path12, stat2);
       if (this._acceptRanges && !res.getHeader("Accept-Ranges")) {
         debug("accept ranges");
         res.setHeader("Accept-Ranges", "bytes");
@@ -24173,9 +24173,9 @@ var require_send = __commonJS({
       }
       return err instanceof Error ? createError(status, err, { expose: false }) : createError(status, err);
     }
-    function decode(path11) {
+    function decode(path12) {
       try {
-        return decodeURIComponent(path11);
+        return decodeURIComponent(path12);
       } catch (err) {
         return -1;
       }
@@ -24319,7 +24319,7 @@ var require_response = __commonJS({
     var http = __require("node:http");
     var onFinished = require_on_finished();
     var mime = require_mime_types();
-    var path10 = __require("node:path");
+    var path11 = __require("node:path");
     var pathIsAbsolute = __require("node:path").isAbsolute;
     var statuses = require_statuses();
     var sign = require_cookie_signature().sign;
@@ -24328,9 +24328,9 @@ var require_response = __commonJS({
     var setCharset = require_utils3().setCharset;
     var cookie = require_cookie();
     var send = require_send();
-    var extname2 = path10.extname;
-    var resolve2 = path10.resolve;
-    var basename2 = path10.basename;
+    var extname2 = path11.extname;
+    var resolve2 = path11.resolve;
+    var basename2 = path11.basename;
     var vary = require_vary();
     var { Buffer: Buffer2 } = __require("node:buffer");
     var res = Object.create(http.ServerResponse.prototype);
@@ -24474,26 +24474,26 @@ var require_response = __commonJS({
       this.type("txt");
       return this.send(body);
     };
-    res.sendFile = function sendFile(path11, options, callback) {
+    res.sendFile = function sendFile(path12, options, callback) {
       var done = callback;
       var req = this.req;
       var res2 = this;
       var next = req.next;
       var opts = options || {};
-      if (!path11) {
+      if (!path12) {
         throw new TypeError("path argument is required to res.sendFile");
       }
-      if (typeof path11 !== "string") {
+      if (typeof path12 !== "string") {
         throw new TypeError("path must be a string to res.sendFile");
       }
       if (typeof options === "function") {
         done = options;
         opts = {};
       }
-      if (!opts.root && !pathIsAbsolute(path11)) {
+      if (!opts.root && !pathIsAbsolute(path12)) {
         throw new TypeError("path must be absolute or specify root to res.sendFile");
       }
-      var pathname = encodeURI(path11);
+      var pathname = encodeURI(path12);
       opts.etag = this.app.enabled("etag");
       var file = send(req, pathname, opts);
       sendfile(res2, file, opts, function(err) {
@@ -24504,7 +24504,7 @@ var require_response = __commonJS({
         }
       });
     };
-    res.download = function download(path11, filename, options, callback) {
+    res.download = function download(path12, filename, options, callback) {
       var done = callback;
       var name = filename;
       var opts = options || null;
@@ -24521,7 +24521,7 @@ var require_response = __commonJS({
         opts = filename;
       }
       var headers = {
-        "Content-Disposition": contentDisposition.create(basename2(name || path11))
+        "Content-Disposition": contentDisposition.create(basename2(name || path12))
       };
       if (opts && opts.headers) {
         var keys = Object.keys(opts.headers);
@@ -24534,7 +24534,7 @@ var require_response = __commonJS({
       }
       opts = Object.create(opts);
       opts.headers = headers;
-      var fullPath = !opts.root ? resolve2(path11) : path11;
+      var fullPath = !opts.root ? resolve2(path12) : path12;
       return this.sendFile(fullPath, opts, done);
     };
     res.contentType = res.type = function contentType(type) {
@@ -24818,11 +24818,11 @@ var require_serve_static = __commonJS({
         }
         var forwardError = !fallthrough;
         var originalUrl = parseUrl.original(req);
-        var path10 = parseUrl(req).pathname;
-        if (path10 === "/" && originalUrl.pathname.substr(-1) !== "/") {
-          path10 = "";
+        var path11 = parseUrl(req).pathname;
+        if (path11 === "/" && originalUrl.pathname.substr(-1) !== "/") {
+          path11 = "";
         }
-        var stream = send(req, path10, opts);
+        var stream = send(req, path11, opts);
         stream.on("directory", onDirectory);
         if (setHeaders) {
           stream.on("headers", setHeaders);
@@ -33640,11 +33640,11 @@ var require_mime_types2 = __commonJS({
       }
       return exts[0];
     }
-    function lookup(path10) {
-      if (!path10 || typeof path10 !== "string") {
+    function lookup(path11) {
+      if (!path11 || typeof path11 !== "string") {
         return false;
       }
-      var extension2 = extname2("x." + path10).toLowerCase().substr(1);
+      var extension2 = extname2("x." + path11).toLowerCase().substr(1);
       if (!extension2) {
         return false;
       }
@@ -34153,19 +34153,19 @@ var require_utils4 = __commonJS({
       if (decode)
         return decode(data, hint);
     }
-    function basename2(path10) {
-      if (typeof path10 !== "string")
+    function basename2(path11) {
+      if (typeof path11 !== "string")
         return "";
-      for (let i2 = path10.length - 1; i2 >= 0; --i2) {
-        switch (path10.charCodeAt(i2)) {
+      for (let i2 = path11.length - 1; i2 >= 0; --i2) {
+        switch (path11.charCodeAt(i2)) {
           case 47:
           // '/'
           case 92:
-            path10 = path10.slice(i2 + 1);
-            return path10 === ".." || path10 === "." ? "" : path10;
+            path11 = path11.slice(i2 + 1);
+            return path11 === ".." || path11 === "." ? "" : path11;
         }
       }
-      return path10 === ".." || path10 === "." ? "" : path10;
+      return path11 === ".." || path11 === "." ? "" : path11;
     }
     var TOKEN = [
       0,
@@ -38150,7 +38150,7 @@ var require_disk = __commonJS({
   "node_modules/multer/storage/disk.js"(exports2, module2) {
     var fs11 = __require("fs");
     var os4 = __require("os");
-    var path10 = __require("path");
+    var path11 = __require("path");
     var crypto = __require("crypto");
     var pipeline = __require("stream").pipeline;
     var MulterError2 = require_multer_error();
@@ -38189,7 +38189,7 @@ var require_disk = __commonJS({
         if (err) return cb(err);
         that.getFilename(req, file, function(err2, filename) {
           if (err2) return cb(err2);
-          var finalPath = path10.join(destination, filename);
+          var finalPath = path11.join(destination, filename);
           if (file.stream.destroyed) return cb(new MulterError2("STREAM_DESTROYED"));
           var outStream = fs11.createWriteStream(finalPath);
           file.path = finalPath;
@@ -38230,15 +38230,15 @@ var require_disk = __commonJS({
       });
     };
     DiskStorage.prototype._removeFile = function _removeFile(req, file, cb) {
-      var path11 = file.path;
+      var path12 = file.path;
       delete file.destination;
       delete file.filename;
       delete file.path;
       function unlink() {
         var flush = flushingFiles.get(file);
-        if (!flush) return fs11.unlink(path11, cb);
+        if (!flush) return fs11.unlink(path12, cb);
         flush.onClosed = function() {
-          fs11.unlink(path11, cb);
+          fs11.unlink(path12, cb);
         };
       }
       var outStream = openStreams.get(file);
@@ -39135,7 +39135,7 @@ var require_BufferList = __commonJS({
         this.head = this.tail = null;
         this.length = 0;
       };
-      BufferList.prototype.join = function join8(s2) {
+      BufferList.prototype.join = function join9(s2) {
         if (this.length === 0) return "";
         var p2 = this.head;
         var ret2 = "" + p2.data;
@@ -41021,14 +41021,14 @@ var require_polyfills = __commonJS({
       fs11.fstatSync = statFixSync(fs11.fstatSync);
       fs11.lstatSync = statFixSync(fs11.lstatSync);
       if (fs11.chmod && !fs11.lchmod) {
-        fs11.lchmod = function(path10, mode, cb) {
+        fs11.lchmod = function(path11, mode, cb) {
           if (cb) process.nextTick(cb);
         };
         fs11.lchmodSync = function() {
         };
       }
       if (fs11.chown && !fs11.lchown) {
-        fs11.lchown = function(path10, uid, gid, cb) {
+        fs11.lchown = function(path11, uid, gid, cb) {
           if (cb) process.nextTick(cb);
         };
         fs11.lchownSync = function() {
@@ -41095,9 +41095,9 @@ var require_polyfills = __commonJS({
         };
       })(fs11.readSync);
       function patchLchmod(fs12) {
-        fs12.lchmod = function(path10, mode, callback) {
+        fs12.lchmod = function(path11, mode, callback) {
           fs12.open(
-            path10,
+            path11,
             constants2.O_WRONLY | constants2.O_SYMLINK,
             mode,
             function(err, fd) {
@@ -41113,8 +41113,8 @@ var require_polyfills = __commonJS({
             }
           );
         };
-        fs12.lchmodSync = function(path10, mode) {
-          var fd = fs12.openSync(path10, constants2.O_WRONLY | constants2.O_SYMLINK, mode);
+        fs12.lchmodSync = function(path11, mode) {
+          var fd = fs12.openSync(path11, constants2.O_WRONLY | constants2.O_SYMLINK, mode);
           var threw = true;
           var ret2;
           try {
@@ -41135,8 +41135,8 @@ var require_polyfills = __commonJS({
       }
       function patchLutimes(fs12) {
         if (constants2.hasOwnProperty("O_SYMLINK") && fs12.futimes) {
-          fs12.lutimes = function(path10, at2, mt, cb) {
-            fs12.open(path10, constants2.O_SYMLINK, function(er2, fd) {
+          fs12.lutimes = function(path11, at2, mt, cb) {
+            fs12.open(path11, constants2.O_SYMLINK, function(er2, fd) {
               if (er2) {
                 if (cb) cb(er2);
                 return;
@@ -41148,8 +41148,8 @@ var require_polyfills = __commonJS({
               });
             });
           };
-          fs12.lutimesSync = function(path10, at2, mt) {
-            var fd = fs12.openSync(path10, constants2.O_SYMLINK);
+          fs12.lutimesSync = function(path11, at2, mt) {
+            var fd = fs12.openSync(path11, constants2.O_SYMLINK);
             var ret2;
             var threw = true;
             try {
@@ -41267,11 +41267,11 @@ var require_legacy_streams = __commonJS({
         ReadStream,
         WriteStream
       };
-      function ReadStream(path10, options) {
-        if (!(this instanceof ReadStream)) return new ReadStream(path10, options);
+      function ReadStream(path11, options) {
+        if (!(this instanceof ReadStream)) return new ReadStream(path11, options);
         Stream.call(this);
         var self2 = this;
-        this.path = path10;
+        this.path = path11;
         this.fd = null;
         this.readable = true;
         this.paused = false;
@@ -41316,10 +41316,10 @@ var require_legacy_streams = __commonJS({
           self2._read();
         });
       }
-      function WriteStream(path10, options) {
-        if (!(this instanceof WriteStream)) return new WriteStream(path10, options);
+      function WriteStream(path11, options) {
+        if (!(this instanceof WriteStream)) return new WriteStream(path11, options);
         Stream.call(this);
-        this.path = path10;
+        this.path = path11;
         this.fd = null;
         this.writable = true;
         this.flags = "w";
@@ -41462,14 +41462,14 @@ var require_graceful_fs = __commonJS({
       fs12.createWriteStream = createWriteStream;
       var fs$readFile = fs12.readFile;
       fs12.readFile = readFile;
-      function readFile(path10, options, cb) {
+      function readFile(path11, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$readFile(path10, options, cb);
-        function go$readFile(path11, options2, cb2, startTime) {
-          return fs$readFile(path11, options2, function(err) {
+        return go$readFile(path11, options, cb);
+        function go$readFile(path12, options2, cb2, startTime) {
+          return fs$readFile(path12, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$readFile, [path11, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$readFile, [path12, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -41479,14 +41479,14 @@ var require_graceful_fs = __commonJS({
       }
       var fs$writeFile = fs12.writeFile;
       fs12.writeFile = writeFile;
-      function writeFile(path10, data, options, cb) {
+      function writeFile(path11, data, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$writeFile(path10, data, options, cb);
-        function go$writeFile(path11, data2, options2, cb2, startTime) {
-          return fs$writeFile(path11, data2, options2, function(err) {
+        return go$writeFile(path11, data, options, cb);
+        function go$writeFile(path12, data2, options2, cb2, startTime) {
+          return fs$writeFile(path12, data2, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$writeFile, [path11, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$writeFile, [path12, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -41497,14 +41497,14 @@ var require_graceful_fs = __commonJS({
       var fs$appendFile = fs12.appendFile;
       if (fs$appendFile)
         fs12.appendFile = appendFile;
-      function appendFile(path10, data, options, cb) {
+      function appendFile(path11, data, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$appendFile(path10, data, options, cb);
-        function go$appendFile(path11, data2, options2, cb2, startTime) {
-          return fs$appendFile(path11, data2, options2, function(err) {
+        return go$appendFile(path11, data, options, cb);
+        function go$appendFile(path12, data2, options2, cb2, startTime) {
+          return fs$appendFile(path12, data2, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$appendFile, [path11, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$appendFile, [path12, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -41535,31 +41535,31 @@ var require_graceful_fs = __commonJS({
       var fs$readdir = fs12.readdir;
       fs12.readdir = readdir3;
       var noReaddirOptionVersions = /^v[0-5]\./;
-      function readdir3(path10, options, cb) {
+      function readdir3(path11, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path11, options2, cb2, startTime) {
-          return fs$readdir(path11, fs$readdirCallback(
-            path11,
+        var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path12, options2, cb2, startTime) {
+          return fs$readdir(path12, fs$readdirCallback(
+            path12,
             options2,
             cb2,
             startTime
           ));
-        } : function go$readdir2(path11, options2, cb2, startTime) {
-          return fs$readdir(path11, options2, fs$readdirCallback(
-            path11,
+        } : function go$readdir2(path12, options2, cb2, startTime) {
+          return fs$readdir(path12, options2, fs$readdirCallback(
+            path12,
             options2,
             cb2,
             startTime
           ));
         };
-        return go$readdir(path10, options, cb);
-        function fs$readdirCallback(path11, options2, cb2, startTime) {
+        return go$readdir(path11, options, cb);
+        function fs$readdirCallback(path12, options2, cb2, startTime) {
           return function(err, files) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
               enqueue([
                 go$readdir,
-                [path11, options2, cb2],
+                [path12, options2, cb2],
                 err,
                 startTime || Date.now(),
                 Date.now()
@@ -41630,7 +41630,7 @@ var require_graceful_fs = __commonJS({
         enumerable: true,
         configurable: true
       });
-      function ReadStream(path10, options) {
+      function ReadStream(path11, options) {
         if (this instanceof ReadStream)
           return fs$ReadStream.apply(this, arguments), this;
         else
@@ -41650,7 +41650,7 @@ var require_graceful_fs = __commonJS({
           }
         });
       }
-      function WriteStream(path10, options) {
+      function WriteStream(path11, options) {
         if (this instanceof WriteStream)
           return fs$WriteStream.apply(this, arguments), this;
         else
@@ -41668,22 +41668,22 @@ var require_graceful_fs = __commonJS({
           }
         });
       }
-      function createReadStream2(path10, options) {
-        return new fs12.ReadStream(path10, options);
+      function createReadStream2(path11, options) {
+        return new fs12.ReadStream(path11, options);
       }
-      function createWriteStream(path10, options) {
-        return new fs12.WriteStream(path10, options);
+      function createWriteStream(path11, options) {
+        return new fs12.WriteStream(path11, options);
       }
       var fs$open = fs12.open;
       fs12.open = open;
-      function open(path10, flags, mode, cb) {
+      function open(path11, flags, mode, cb) {
         if (typeof mode === "function")
           cb = mode, mode = null;
-        return go$open(path10, flags, mode, cb);
-        function go$open(path11, flags2, mode2, cb2, startTime) {
-          return fs$open(path11, flags2, mode2, function(err, fd) {
+        return go$open(path11, flags, mode, cb);
+        function go$open(path12, flags2, mode2, cb2, startTime) {
+          return fs$open(path12, flags2, mode2, function(err, fd) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$open, [path11, flags2, mode2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$open, [path12, flags2, mode2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -41866,10 +41866,10 @@ var require_fs = __commonJS({
 var require_utils5 = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/mkdirs/utils.js"(exports2, module2) {
     "use strict";
-    var path10 = __require("path");
+    var path11 = __require("path");
     module2.exports.checkPath = function checkPath(pth) {
       if (process.platform === "win32") {
-        const pathHasInvalidWinCharacters = /[<>:"|?*]/.test(pth.replace(path10.parse(pth).root, ""));
+        const pathHasInvalidWinCharacters = /[<>:"|?*]/.test(pth.replace(path11.parse(pth).root, ""));
         if (pathHasInvalidWinCharacters) {
           const error = new Error(`Path contains invalid characters: ${pth}`);
           error.code = "EINVAL";
@@ -41933,8 +41933,8 @@ var require_path_exists = __commonJS({
     "use strict";
     var u2 = require_universalify().fromPromise;
     var fs11 = require_fs();
-    function pathExists(path10) {
-      return fs11.access(path10).then(() => true).catch(() => false);
+    function pathExists(path11) {
+      return fs11.access(path11).then(() => true).catch(() => false);
     }
     module2.exports = {
       pathExists: u2(pathExists),
@@ -41949,8 +41949,8 @@ var require_utimes = __commonJS({
     "use strict";
     var fs11 = require_fs();
     var u2 = require_universalify().fromPromise;
-    async function utimesMillis(path10, atime, mtime) {
-      const fd = await fs11.open(path10, "r+");
+    async function utimesMillis(path11, atime, mtime) {
+      const fd = await fs11.open(path11, "r+");
       let closeErr = null;
       try {
         await fs11.futimes(fd, atime, mtime);
@@ -41965,8 +41965,8 @@ var require_utimes = __commonJS({
         throw closeErr;
       }
     }
-    function utimesMillisSync(path10, atime, mtime) {
-      const fd = fs11.openSync(path10, "r+");
+    function utimesMillisSync(path11, atime, mtime) {
+      const fd = fs11.openSync(path11, "r+");
       fs11.futimesSync(fd, atime, mtime);
       return fs11.closeSync(fd);
     }
@@ -41982,7 +41982,7 @@ var require_stat = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/util/stat.js"(exports2, module2) {
     "use strict";
     var fs11 = require_fs();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var u2 = require_universalify().fromPromise;
     function getStats(src, dest, opts) {
       const statFunc = opts.dereference ? (file) => fs11.stat(file, { bigint: true }) : (file) => fs11.lstat(file, { bigint: true });
@@ -42010,8 +42010,8 @@ var require_stat = __commonJS({
       const { srcStat, destStat } = await getStats(src, dest, opts);
       if (destStat) {
         if (areIdentical(srcStat, destStat)) {
-          const srcBaseName = path10.basename(src);
-          const destBaseName = path10.basename(dest);
+          const srcBaseName = path11.basename(src);
+          const destBaseName = path11.basename(dest);
           if (funcName === "move" && srcBaseName !== destBaseName && srcBaseName.toLowerCase() === destBaseName.toLowerCase()) {
             return { srcStat, destStat, isChangingCase: true };
           }
@@ -42033,8 +42033,8 @@ var require_stat = __commonJS({
       const { srcStat, destStat } = getStatsSync(src, dest, opts);
       if (destStat) {
         if (areIdentical(srcStat, destStat)) {
-          const srcBaseName = path10.basename(src);
-          const destBaseName = path10.basename(dest);
+          const srcBaseName = path11.basename(src);
+          const destBaseName = path11.basename(dest);
           if (funcName === "move" && srcBaseName !== destBaseName && srcBaseName.toLowerCase() === destBaseName.toLowerCase()) {
             return { srcStat, destStat, isChangingCase: true };
           }
@@ -42053,9 +42053,9 @@ var require_stat = __commonJS({
       return { srcStat, destStat };
     }
     async function checkParentPaths(src, srcStat, dest, funcName) {
-      const srcParent = path10.resolve(path10.dirname(src));
-      const destParent = path10.resolve(path10.dirname(dest));
-      if (destParent === srcParent || destParent === path10.parse(destParent).root) return;
+      const srcParent = path11.resolve(path11.dirname(src));
+      const destParent = path11.resolve(path11.dirname(dest));
+      if (destParent === srcParent || destParent === path11.parse(destParent).root) return;
       let destStat;
       try {
         destStat = await fs11.stat(destParent, { bigint: true });
@@ -42069,9 +42069,9 @@ var require_stat = __commonJS({
       return checkParentPaths(src, srcStat, destParent, funcName);
     }
     function checkParentPathsSync(src, srcStat, dest, funcName) {
-      const srcParent = path10.resolve(path10.dirname(src));
-      const destParent = path10.resolve(path10.dirname(dest));
-      if (destParent === srcParent || destParent === path10.parse(destParent).root) return;
+      const srcParent = path11.resolve(path11.dirname(src));
+      const destParent = path11.resolve(path11.dirname(dest));
+      if (destParent === srcParent || destParent === path11.parse(destParent).root) return;
       let destStat;
       try {
         destStat = fs11.statSync(destParent, { bigint: true });
@@ -42088,8 +42088,8 @@ var require_stat = __commonJS({
       return destStat.ino !== void 0 && destStat.dev !== void 0 && destStat.ino === srcStat.ino && destStat.dev === srcStat.dev;
     }
     function isSrcSubdir(src, dest) {
-      const srcArr = path10.resolve(src).split(path10.sep).filter((i2) => i2);
-      const destArr = path10.resolve(dest).split(path10.sep).filter((i2) => i2);
+      const srcArr = path11.resolve(src).split(path11.sep).filter((i2) => i2);
+      const destArr = path11.resolve(dest).split(path11.sep).filter((i2) => i2);
       return srcArr.every((cur, i2) => destArr[i2] === cur);
     }
     function errMsg(src, dest, funcName) {
@@ -42114,7 +42114,7 @@ var require_copy = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/copy/copy.js"(exports2, module2) {
     "use strict";
     var fs11 = require_fs();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var { mkdirs } = require_mkdirs();
     var { pathExists } = require_path_exists();
     var { utimesMillis } = require_utimes();
@@ -42136,7 +42136,7 @@ var require_copy = __commonJS({
       await stat2.checkParentPaths(src, srcStat, dest, "copy");
       const include = await runFilter(src, dest, opts);
       if (!include) return;
-      const destParent = path10.dirname(dest);
+      const destParent = path11.dirname(dest);
       const dirExists = await pathExists(destParent);
       if (!dirExists) {
         await mkdirs(destParent);
@@ -42190,8 +42190,8 @@ var require_copy = __commonJS({
       }
       const promises = [];
       for await (const item of await fs11.opendir(src)) {
-        const srcItem = path10.join(src, item.name);
-        const destItem = path10.join(dest, item.name);
+        const srcItem = path11.join(src, item.name);
+        const destItem = path11.join(dest, item.name);
         promises.push(
           runFilter(srcItem, destItem, opts).then((include) => {
             if (include) {
@@ -42210,7 +42210,7 @@ var require_copy = __commonJS({
     async function onLink(destStat, src, dest, opts) {
       let resolvedSrc = await fs11.readlink(src);
       if (opts.dereference) {
-        resolvedSrc = path10.resolve(process.cwd(), resolvedSrc);
+        resolvedSrc = path11.resolve(process.cwd(), resolvedSrc);
       }
       if (!destStat) {
         return fs11.symlink(resolvedSrc, dest);
@@ -42223,7 +42223,7 @@ var require_copy = __commonJS({
         throw e2;
       }
       if (opts.dereference) {
-        resolvedDest = path10.resolve(process.cwd(), resolvedDest);
+        resolvedDest = path11.resolve(process.cwd(), resolvedDest);
       }
       if (stat2.isSrcSubdir(resolvedSrc, resolvedDest)) {
         throw new Error(`Cannot copy '${resolvedSrc}' to a subdirectory of itself, '${resolvedDest}'.`);
@@ -42243,7 +42243,7 @@ var require_copy_sync = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/copy/copy-sync.js"(exports2, module2) {
     "use strict";
     var fs11 = require_graceful_fs();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var mkdirsSync = require_mkdirs().mkdirsSync;
     var utimesMillisSync = require_utimes().utimesMillisSync;
     var stat2 = require_stat();
@@ -42264,7 +42264,7 @@ var require_copy_sync = __commonJS({
       const { srcStat, destStat } = stat2.checkPathsSync(src, dest, "copy", opts);
       stat2.checkParentPathsSync(src, srcStat, dest, "copy");
       if (opts.filter && !opts.filter(src, dest)) return;
-      const destParent = path10.dirname(dest);
+      const destParent = path11.dirname(dest);
       if (!fs11.existsSync(destParent)) mkdirsSync(destParent);
       return getStats(destStat, src, dest, opts);
     }
@@ -42333,8 +42333,8 @@ var require_copy_sync = __commonJS({
       }
     }
     function copyDirItem(item, src, dest, opts) {
-      const srcItem = path10.join(src, item);
-      const destItem = path10.join(dest, item);
+      const srcItem = path11.join(src, item);
+      const destItem = path11.join(dest, item);
       if (opts.filter && !opts.filter(srcItem, destItem)) return;
       const { destStat } = stat2.checkPathsSync(srcItem, destItem, "copy", opts);
       return getStats(destStat, srcItem, destItem, opts);
@@ -42342,7 +42342,7 @@ var require_copy_sync = __commonJS({
     function onLink(destStat, src, dest, opts) {
       let resolvedSrc = fs11.readlinkSync(src);
       if (opts.dereference) {
-        resolvedSrc = path10.resolve(process.cwd(), resolvedSrc);
+        resolvedSrc = path11.resolve(process.cwd(), resolvedSrc);
       }
       if (!destStat) {
         return fs11.symlinkSync(resolvedSrc, dest);
@@ -42355,7 +42355,7 @@ var require_copy_sync = __commonJS({
           throw err;
         }
         if (opts.dereference) {
-          resolvedDest = path10.resolve(process.cwd(), resolvedDest);
+          resolvedDest = path11.resolve(process.cwd(), resolvedDest);
         }
         if (stat2.isSrcSubdir(resolvedSrc, resolvedDest)) {
           throw new Error(`Cannot copy '${resolvedSrc}' to a subdirectory of itself, '${resolvedDest}'.`);
@@ -42392,11 +42392,11 @@ var require_remove = __commonJS({
     "use strict";
     var fs11 = require_graceful_fs();
     var u2 = require_universalify().fromCallback;
-    function remove(path10, callback) {
-      fs11.rm(path10, { recursive: true, force: true }, callback);
+    function remove(path11, callback) {
+      fs11.rm(path11, { recursive: true, force: true }, callback);
     }
-    function removeSync(path10) {
-      fs11.rmSync(path10, { recursive: true, force: true });
+    function removeSync(path11) {
+      fs11.rmSync(path11, { recursive: true, force: true });
     }
     module2.exports = {
       remove: u2(remove),
@@ -42411,7 +42411,7 @@ var require_empty = __commonJS({
     "use strict";
     var u2 = require_universalify().fromPromise;
     var fs11 = require_fs();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var mkdir = require_mkdirs();
     var remove = require_remove();
     var emptyDir = u2(async function emptyDir2(dir) {
@@ -42421,7 +42421,7 @@ var require_empty = __commonJS({
       } catch {
         return mkdir.mkdirs(dir);
       }
-      return Promise.all(items.map((item) => remove.remove(path10.join(dir, item))));
+      return Promise.all(items.map((item) => remove.remove(path11.join(dir, item))));
     });
     function emptyDirSync(dir) {
       let items;
@@ -42431,7 +42431,7 @@ var require_empty = __commonJS({
         return mkdir.mkdirsSync(dir);
       }
       items.forEach((item) => {
-        item = path10.join(dir, item);
+        item = path11.join(dir, item);
         remove.removeSync(item);
       });
     }
@@ -42449,7 +42449,7 @@ var require_file = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/ensure/file.js"(exports2, module2) {
     "use strict";
     var u2 = require_universalify().fromPromise;
-    var path10 = __require("path");
+    var path11 = __require("path");
     var fs11 = require_fs();
     var mkdir = require_mkdirs();
     async function createFile(file) {
@@ -42459,7 +42459,7 @@ var require_file = __commonJS({
       } catch {
       }
       if (stats && stats.isFile()) return;
-      const dir = path10.dirname(file);
+      const dir = path11.dirname(file);
       let dirStats = null;
       try {
         dirStats = await fs11.stat(dir);
@@ -42485,7 +42485,7 @@ var require_file = __commonJS({
       } catch {
       }
       if (stats && stats.isFile()) return;
-      const dir = path10.dirname(file);
+      const dir = path11.dirname(file);
       try {
         if (!fs11.statSync(dir).isDirectory()) {
           fs11.readdirSync(dir);
@@ -42508,7 +42508,7 @@ var require_link = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/ensure/link.js"(exports2, module2) {
     "use strict";
     var u2 = require_universalify().fromPromise;
-    var path10 = __require("path");
+    var path11 = __require("path");
     var fs11 = require_fs();
     var mkdir = require_mkdirs();
     var { pathExists } = require_path_exists();
@@ -42527,7 +42527,7 @@ var require_link = __commonJS({
         throw err;
       }
       if (dstStat && areIdentical(srcStat, dstStat)) return;
-      const dir = path10.dirname(dstpath);
+      const dir = path11.dirname(dstpath);
       const dirExists = await pathExists(dir);
       if (!dirExists) {
         await mkdir.mkdirs(dir);
@@ -42547,7 +42547,7 @@ var require_link = __commonJS({
         err.message = err.message.replace("lstat", "ensureLink");
         throw err;
       }
-      const dir = path10.dirname(dstpath);
+      const dir = path11.dirname(dstpath);
       const dirExists = fs11.existsSync(dir);
       if (dirExists) return fs11.linkSync(srcpath, dstpath);
       mkdir.mkdirsSync(dir);
@@ -42564,12 +42564,12 @@ var require_link = __commonJS({
 var require_symlink_paths = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/ensure/symlink-paths.js"(exports2, module2) {
     "use strict";
-    var path10 = __require("path");
+    var path11 = __require("path");
     var fs11 = require_fs();
     var { pathExists } = require_path_exists();
     var u2 = require_universalify().fromPromise;
     async function symlinkPaths(srcpath, dstpath) {
-      if (path10.isAbsolute(srcpath)) {
+      if (path11.isAbsolute(srcpath)) {
         try {
           await fs11.lstat(srcpath);
         } catch (err) {
@@ -42581,8 +42581,8 @@ var require_symlink_paths = __commonJS({
           toDst: srcpath
         };
       }
-      const dstdir = path10.dirname(dstpath);
-      const relativeToDst = path10.join(dstdir, srcpath);
+      const dstdir = path11.dirname(dstpath);
+      const relativeToDst = path11.join(dstdir, srcpath);
       const exists = await pathExists(relativeToDst);
       if (exists) {
         return {
@@ -42598,11 +42598,11 @@ var require_symlink_paths = __commonJS({
       }
       return {
         toCwd: srcpath,
-        toDst: path10.relative(dstdir, srcpath)
+        toDst: path11.relative(dstdir, srcpath)
       };
     }
     function symlinkPathsSync(srcpath, dstpath) {
-      if (path10.isAbsolute(srcpath)) {
+      if (path11.isAbsolute(srcpath)) {
         const exists2 = fs11.existsSync(srcpath);
         if (!exists2) throw new Error("absolute srcpath does not exist");
         return {
@@ -42610,8 +42610,8 @@ var require_symlink_paths = __commonJS({
           toDst: srcpath
         };
       }
-      const dstdir = path10.dirname(dstpath);
-      const relativeToDst = path10.join(dstdir, srcpath);
+      const dstdir = path11.dirname(dstpath);
+      const relativeToDst = path11.join(dstdir, srcpath);
       const exists = fs11.existsSync(relativeToDst);
       if (exists) {
         return {
@@ -42623,7 +42623,7 @@ var require_symlink_paths = __commonJS({
       if (!srcExists) throw new Error("relative srcpath does not exist");
       return {
         toCwd: srcpath,
-        toDst: path10.relative(dstdir, srcpath)
+        toDst: path11.relative(dstdir, srcpath)
       };
     }
     module2.exports = {
@@ -42671,7 +42671,7 @@ var require_symlink = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/ensure/symlink.js"(exports2, module2) {
     "use strict";
     var u2 = require_universalify().fromPromise;
-    var path10 = __require("path");
+    var path11 = __require("path");
     var fs11 = require_fs();
     var { mkdirs, mkdirsSync } = require_mkdirs();
     var { symlinkPaths, symlinkPathsSync } = require_symlink_paths();
@@ -42694,7 +42694,7 @@ var require_symlink = __commonJS({
       const relative = await symlinkPaths(srcpath, dstpath);
       srcpath = relative.toDst;
       const toType = await symlinkType(relative.toCwd, type);
-      const dir = path10.dirname(dstpath);
+      const dir = path11.dirname(dstpath);
       if (!await pathExists(dir)) {
         await mkdirs(dir);
       }
@@ -42714,7 +42714,7 @@ var require_symlink = __commonJS({
       const relative = symlinkPathsSync(srcpath, dstpath);
       srcpath = relative.toDst;
       type = symlinkTypeSync(relative.toCwd, type);
-      const dir = path10.dirname(dstpath);
+      const dir = path11.dirname(dstpath);
       const exists = fs11.existsSync(dir);
       if (exists) return fs11.symlinkSync(srcpath, dstpath, type);
       mkdirsSync(dir);
@@ -42806,7 +42806,7 @@ var require_jsonfile = __commonJS({
       return obj2;
     }
     var readFile = universalify.fromPromise(_readFile);
-    function readFileSync(file, options = {}) {
+    function readFileSync2(file, options = {}) {
       if (typeof options === "string") {
         options = { encoding: options };
       }
@@ -42838,7 +42838,7 @@ var require_jsonfile = __commonJS({
     }
     module2.exports = {
       readFile,
-      readFileSync,
+      readFileSync: readFileSync2,
       writeFile,
       writeFileSync: writeFileSync2
     };
@@ -42866,18 +42866,18 @@ var require_output_file = __commonJS({
     "use strict";
     var u2 = require_universalify().fromPromise;
     var fs11 = require_fs();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var mkdir = require_mkdirs();
     var pathExists = require_path_exists().pathExists;
     async function outputFile(file, data, encoding = "utf-8") {
-      const dir = path10.dirname(file);
+      const dir = path11.dirname(file);
       if (!await pathExists(dir)) {
         await mkdir.mkdirs(dir);
       }
       return fs11.writeFile(file, data, encoding);
     }
     function outputFileSync(file, ...args) {
-      const dir = path10.dirname(file);
+      const dir = path11.dirname(file);
       if (!fs11.existsSync(dir)) {
         mkdir.mkdirsSync(dir);
       }
@@ -42941,7 +42941,7 @@ var require_move = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/move/move.js"(exports2, module2) {
     "use strict";
     var fs11 = require_fs();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var { copy } = require_copy2();
     var { remove } = require_remove();
     var { mkdirp } = require_mkdirs();
@@ -42951,8 +42951,8 @@ var require_move = __commonJS({
       const overwrite = opts.overwrite || opts.clobber || false;
       const { srcStat, isChangingCase = false } = await stat2.checkPaths(src, dest, "move", opts);
       await stat2.checkParentPaths(src, srcStat, dest, "move");
-      const destParent = path10.dirname(dest);
-      const parsedParentPath = path10.parse(destParent);
+      const destParent = path11.dirname(dest);
+      const parsedParentPath = path11.parse(destParent);
       if (parsedParentPath.root !== destParent) {
         await mkdirp(destParent);
       }
@@ -42993,7 +42993,7 @@ var require_move_sync = __commonJS({
   "node_modules/unzipper/node_modules/fs-extra/lib/move/move-sync.js"(exports2, module2) {
     "use strict";
     var fs11 = require_graceful_fs();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var copySync = require_copy2().copySync;
     var removeSync = require_remove().removeSync;
     var mkdirpSync = require_mkdirs().mkdirpSync;
@@ -43003,12 +43003,12 @@ var require_move_sync = __commonJS({
       const overwrite = opts.overwrite || opts.clobber || false;
       const { srcStat, isChangingCase = false } = stat2.checkPathsSync(src, dest, "move", opts);
       stat2.checkParentPathsSync(src, srcStat, dest, "move");
-      if (!isParentRoot(dest)) mkdirpSync(path10.dirname(dest));
+      if (!isParentRoot(dest)) mkdirpSync(path11.dirname(dest));
       return doRename(src, dest, overwrite, isChangingCase);
     }
     function isParentRoot(dest) {
-      const parent = path10.dirname(dest);
-      const parsedPath = path10.parse(parent);
+      const parent = path11.dirname(dest);
+      const parsedPath = path11.parse(parent);
       return parsedPath.root === parent;
     }
     function doRename(src, dest, overwrite, isChangingCase) {
@@ -43080,24 +43080,24 @@ var require_extract = __commonJS({
     module2.exports = Extract;
     var Parse = require_parse2();
     var fs11 = require_lib4();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var stream = __require("stream");
     var duplexer2 = require_duplexer2();
     function Extract(opts) {
-      opts.path = path10.resolve(path10.normalize(opts.path));
+      opts.path = path11.resolve(path11.normalize(opts.path));
       const parser = new Parse(opts);
       const outStream = new stream.Writable({ objectMode: true });
       outStream._write = async function(entry, encoding, cb) {
-        const extractPath = path10.join(opts.path, entry.path.replace(/\\/g, "/"));
-        const rel = path10.relative(opts.path, extractPath);
-        if (rel === "" || rel.startsWith("..") || path10.isAbsolute(rel)) {
+        const extractPath = path11.join(opts.path, entry.path.replace(/\\/g, "/"));
+        const rel = path11.relative(opts.path, extractPath);
+        if (rel === "" || rel.startsWith("..") || path11.isAbsolute(rel)) {
           return cb();
         }
         if (entry.type == "Directory") {
           await fs11.ensureDir(extractPath);
           return cb();
         }
-        await fs11.ensureDir(path10.dirname(extractPath));
+        await fs11.ensureDir(path11.dirname(extractPath));
         const writer = opts.getWriter ? opts.getWriter({ path: extractPath }) : fs11.createWriteStream(extractPath);
         entry.pipe(writer).on("error", cb).on("close", cb);
       };
@@ -55227,7 +55227,7 @@ var require_directory = __commonJS({
     var unzip = require_unzip();
     var BufferStream = require_BufferStream();
     var parseExtraField = require_parseExtraField();
-    var path10 = __require("path");
+    var path11 = __require("path");
     var fs11 = require_lib4();
     var parseDateTime = require_parseDateTime();
     var parseBuffer = require_parseBuffer();
@@ -55338,19 +55338,19 @@ var require_directory = __commonJS({
         source.stream(vars.offsetToStartOfCentralDirectory).pipe(records);
         vars.extract = function(opts) {
           if (!opts || !opts.path) throw new Error("PATH_MISSING");
-          opts.path = path10.resolve(path10.normalize(opts.path));
+          opts.path = path11.resolve(path11.normalize(opts.path));
           return vars.files.then(function(files) {
             return Bluebird.map(files, async function(entry) {
-              const extractPath = path10.join(opts.path, entry.path.replace(/\\/g, "/"));
-              const rel = path10.relative(opts.path, extractPath);
-              if (rel === "" || rel.startsWith("..") || path10.isAbsolute(rel)) {
+              const extractPath = path11.join(opts.path, entry.path.replace(/\\/g, "/"));
+              const rel = path11.relative(opts.path, extractPath);
+              if (rel === "" || rel.startsWith("..") || path11.isAbsolute(rel)) {
                 return;
               }
               if (entry.type == "Directory") {
                 await fs11.ensureDir(extractPath);
                 return;
               }
-              await fs11.ensureDir(path10.dirname(extractPath));
+              await fs11.ensureDir(path11.dirname(extractPath));
               const writer = opts.getWriter ? opts.getWriter({ path: extractPath }) : fs11.createWriteStream(extractPath);
               return new Promise(function(resolve2, reject) {
                 entry.stream(opts.password).on("error", reject).pipe(writer).on("close", resolve2).on("error", reject);
@@ -55664,7 +55664,7 @@ var require_BufferList2 = __commonJS({
         this.head = this.tail = null;
         this.length = 0;
       };
-      BufferList.prototype.join = function join8(s2) {
+      BufferList.prototype.join = function join9(s2) {
         if (this.length === 0) return "";
         var p2 = this.head;
         var ret2 = "" + p2.data;
@@ -59265,22 +59265,22 @@ var require_async2 = __commonJS({
 // node_modules/normalize-path/index.js
 var require_normalize_path = __commonJS({
   "node_modules/normalize-path/index.js"(exports2, module2) {
-    module2.exports = function(path10, stripTrailing) {
-      if (typeof path10 !== "string") {
+    module2.exports = function(path11, stripTrailing) {
+      if (typeof path11 !== "string") {
         throw new TypeError("expected path to be a string");
       }
-      if (path10 === "\\" || path10 === "/") return "/";
-      var len = path10.length;
-      if (len <= 1) return path10;
+      if (path11 === "\\" || path11 === "/") return "/";
+      var len = path11.length;
+      if (len <= 1) return path11;
       var prefix = "";
-      if (len > 4 && path10[3] === "\\") {
-        var ch = path10[2];
-        if ((ch === "?" || ch === ".") && path10.slice(0, 2) === "\\\\") {
-          path10 = path10.slice(2);
+      if (len > 4 && path11[3] === "\\") {
+        var ch = path11[2];
+        if ((ch === "?" || ch === ".") && path11.slice(0, 2) === "\\\\") {
+          path11 = path11.slice(2);
           prefix = "//";
         }
       }
-      var segs = path10.split(/[/\\]+/);
+      var segs = path11.split(/[/\\]+/);
       if (stripTrailing !== false && segs[segs.length - 1] === "") {
         segs.pop();
       }
@@ -62036,10 +62036,32 @@ var import_express = __toESM(require_express2(), 1);
 // src/routes/health/health.service.ts
 import { execFile } from "child_process";
 import { promises as fs2 } from "fs";
+import * as path2 from "path";
+
+// src/identity.ts
+import { readFileSync } from "fs";
 import * as path from "path";
+import { fileURLToPath } from "url";
 
 // src/version.ts
-var SIDECAR_VERSION = 9;
+var SIDECAR_VERSION = "1.10.0";
+var SIDECAR_NUMBER = 10;
+
+// src/identity.ts
+function commitIn(folder) {
+  try {
+    return /^[0-9a-f]{40}$/.exec(readFileSync(path.join(folder, "commit"), "utf-8").trim())?.[0];
+  } catch {
+    return void 0;
+  }
+}
+var commit = commitIn(path.dirname(fileURLToPath(import.meta.url)));
+var IDENTITY = {
+  apiVersion: SIDECAR_VERSION,
+  sidecarVersion: SIDECAR_NUMBER,
+  nodeVersion: process.versions.node,
+  ...commit && { commit }
+};
 
 // src/routes/health/health.service.ts
 function exitStatusOf(error) {
@@ -62099,7 +62121,7 @@ async function checkHealth() {
     }
   };
   try {
-    const dataPath = process.env.DATA_PATH || path.join(process.cwd(), "data");
+    const dataPath = process.env.DATA_PATH || path2.join(process.cwd(), "data");
     await fs2.access(dataPath, fs2.constants.R_OK | fs2.constants.W_OK);
     checks.dataPath.accessible = true;
   } catch (error) {
@@ -62110,7 +62132,7 @@ async function checkHealth() {
   return {
     status,
     timestamp,
-    sidecarVersion: SIDECAR_VERSION,
+    ...IDENTITY,
     checks
   };
 }
@@ -62126,7 +62148,7 @@ router.get("/", async (req, res) => {
     res.status(503).json({
       status: "unhealthy",
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-      sidecarVersion: SIDECAR_VERSION,
+      ...IDENTITY,
       error: error instanceof Error ? error.message : String(error)
     });
   }
@@ -62135,14 +62157,14 @@ var route_default = router;
 
 // src/routes/profiles/route.ts
 var import_express2 = __toESM(require_express2(), 1);
-import path5 from "node:path";
+import path6 from "node:path";
 
 // src/middleware/upload.ts
 var import_multer2 = __toESM(require_multer(), 1);
 import fs3 from "fs";
 import { promises as fsp } from "fs";
 import os2 from "os";
-import path2 from "path";
+import path3 from "path";
 import { randomUUID } from "crypto";
 var storage = import_multer2.default.memoryStorage();
 var modelStorage = {
@@ -62176,7 +62198,7 @@ var modelStorage = {
       });
       return;
     }
-    const tmpPath = path2.join(os2.tmpdir(), `upload-${randomUUID()}`);
+    const tmpPath = path3.join(os2.tmpdir(), `upload-${randomUUID()}`);
     const out = fs3.createWriteStream(tmpPath);
     let settled = false;
     const finish = (err, info) => {
@@ -62219,7 +62241,7 @@ function rejectIfUnsupportedFormat(ext, cb) {
 var uploadJson = (0, import_multer2.default)({
   storage,
   fileFilter: (req, file, cb) => {
-    const ext = path2.extname(file.originalname).toLowerCase();
+    const ext = path3.extname(file.originalname).toLowerCase();
     if (file.mimetype !== "application/json" || ext !== ".json") {
       return cb(
         new AppError(400, "Invalid file type. Only JSON files are allowed.")
@@ -62238,7 +62260,7 @@ var allowedBundleExts = [".bbscfg", ".zip"];
 var uploadBundle = (0, import_multer2.default)({
   storage,
   fileFilter: (req, file, cb) => {
-    const ext = path2.extname(file.originalname).toLowerCase();
+    const ext = path3.extname(file.originalname).toLowerCase();
     if (!allowedBundleMimeTypes.includes(file.mimetype) || !allowedBundleExts.includes(ext)) {
       return cb(
         new AppError(
@@ -62258,7 +62280,7 @@ var uploadModel = (0, import_multer2.default)({
   storage,
   ...UTF8_NAMES,
   fileFilter: (req, file, cb) => {
-    const ext = path2.extname(file.originalname).toLowerCase();
+    const ext = path3.extname(file.originalname).toLowerCase();
     if (rejectIfUnsupportedFormat(ext, cb)) return;
     if (!allowedModelMimeTypes.includes(file.mimetype) || !allowedModelExts.includes(ext)) {
       return cb(
@@ -62281,7 +62303,7 @@ var uploadFullPrint = (0, import_multer2.default)({
       "presetProfile",
       "filamentProfile"
     ];
-    const ext = path2.extname(file.originalname).toLowerCase();
+    const ext = path3.extname(file.originalname).toLowerCase();
     if (file.fieldname === MODEL_FIELD) {
       if (rejectIfUnsupportedFormat(ext, cb)) return;
       if (!allowedModelMimeTypes.includes(file.mimetype) || !allowedModelExts.includes(ext)) {
@@ -62312,17 +62334,17 @@ var uploadFullPrint = (0, import_multer2.default)({
 
 // src/routes/profiles/settings.service.ts
 import { promises as fs4 } from "fs";
-import { join as join2 } from "path";
-var BASE = process.env.DATA_PATH || join2(process.cwd(), "data");
+import { join as join3 } from "path";
+var BASE = process.env.DATA_PATH || join3(process.cwd(), "data");
 function isNotFound(error) {
   return typeof error === "object" && error !== null && error.code === "ENOENT";
 }
 async function saveSetting(category, name, content) {
   try {
-    const dir = join2(BASE, category);
+    const dir = join3(BASE, category);
     await fs4.mkdir(dir, { recursive: true });
     await fs4.writeFile(
-      join2(dir, `${name}.json`),
+      join3(dir, `${name}.json`),
       JSON.stringify(content, null, 2),
       "utf8"
     );
@@ -62335,7 +62357,7 @@ async function saveSetting(category, name, content) {
   }
 }
 async function listSettings(category) {
-  const dir = join2(BASE, category);
+  const dir = join3(BASE, category);
   try {
     const files = await fs4.readdir(dir);
     return files.filter((f2) => f2.endsWith(".json")).map((f2) => f2.replace(/\.json$/, ""));
@@ -62349,7 +62371,7 @@ async function listSettings(category) {
   }
 }
 async function getSetting(category, name) {
-  const filepath = join2(BASE, category, `${name}.json`);
+  const filepath = join3(BASE, category, `${name}.json`);
   let raw;
   try {
     raw = await fs4.readFile(filepath, "utf8");
@@ -62378,7 +62400,7 @@ async function getSetting(category, name) {
   }
 }
 async function deleteSetting(category, name) {
-  const filepath = join2(BASE, category, `${name}.json`);
+  const filepath = join3(BASE, category, `${name}.json`);
   try {
     await fs4.unlink(filepath);
   } catch (error) {
@@ -62401,22 +62423,22 @@ async function deleteSetting(category, name) {
 var import_unzipper = __toESM(require_unzip2(), 1);
 import { promises as fs5 } from "fs";
 import { createHash as createHash2 } from "crypto";
-import { join as join3, dirname, basename } from "path";
+import { join as join4, dirname as dirname2, basename } from "path";
 var BUNDLES_DIR = "bundles";
 var MANIFEST_FILENAME = "bundle_structure.json";
 var ALLOWED_TOP_DIRS = /* @__PURE__ */ new Set(["printer", "process", "filament"]);
 function dataRoot() {
-  return process.env.DATA_PATH || join3(process.cwd(), "data");
+  return process.env.DATA_PATH || join4(process.cwd(), "data");
 }
 function bundlesRoot() {
-  return join3(dataRoot(), BUNDLES_DIR);
+  return join4(dataRoot(), BUNDLES_DIR);
 }
 var BUNDLE_ID_RE = /^[0-9a-f]{16}$/;
 function bundleDir(id) {
   if (!BUNDLE_ID_RE.test(id)) {
     throw new AppError(400, "Invalid bundle id");
   }
-  return join3(bundlesRoot(), id);
+  return join4(bundlesRoot(), id);
 }
 function computeBundleId(zip) {
   return createHash2("sha256").update(zip).digest("hex").slice(0, 16);
@@ -62450,7 +62472,7 @@ async function importBundle(zip) {
   const id = computeBundleId(zip);
   const dir = bundleDir(id);
   try {
-    await fs5.access(join3(dir, MANIFEST_FILENAME));
+    await fs5.access(join4(dir, MANIFEST_FILENAME));
     return await readBundleSummary(id);
   } catch {
   }
@@ -62470,8 +62492,8 @@ async function importBundle(zip) {
     if (file.type !== "File") continue;
     const entryName = file.path.replace(/\\/g, "/");
     assertSafeEntryPath(entryName);
-    const out = join3(dir, entryName);
-    await fs5.mkdir(dirname(out), { recursive: true });
+    const out = join4(dir, entryName);
+    await fs5.mkdir(dirname2(out), { recursive: true });
     const content = await file.buffer();
     await fs5.writeFile(out, content);
     if (entryName === MANIFEST_FILENAME) {
@@ -62491,7 +62513,7 @@ async function readBundleSummary(id) {
   const dir = bundleDir(id);
   let raw;
   try {
-    raw = await fs5.readFile(join3(dir, MANIFEST_FILENAME), "utf-8");
+    raw = await fs5.readFile(join4(dir, MANIFEST_FILENAME), "utf-8");
   } catch {
     throw new AppError(404, `Bundle "${id}" not found`);
   }
@@ -62544,7 +62566,7 @@ async function deleteBundle(id) {
   await fs5.rm(dir, { recursive: true, force: true });
 }
 async function resolveBundlePresetPath(id, category, presetName) {
-  const dir = join3(bundleDir(id), category);
+  const dir = join4(bundleDir(id), category);
   let entries;
   try {
     entries = await fs5.readdir(dir);
@@ -62558,7 +62580,7 @@ async function resolveBundlePresetPath(id, category, presetName) {
   for (const entry of entries) {
     const stem = entry.replace(/\.json$/i, "");
     if (stem === wanted || stem === `# ${wanted}` || `# ${stem}` === wanted) {
-      return join3(dir, entry);
+      return join4(dir, entry);
     }
   }
   throw new AppError(
@@ -62568,11 +62590,11 @@ async function resolveBundlePresetPath(id, category, presetName) {
 }
 
 // src/routes/slicing/profile-resolver.ts
-import * as path4 from "path";
+import * as path5 from "path";
 
 // src/routes/slicing/profile-index.ts
 import { promises as fs6 } from "fs";
-import * as path3 from "path";
+import * as path4 from "path";
 var TEMPLATE_MARKER = " template ";
 var JSON_EXT = ".json";
 var cache = /* @__PURE__ */ new Map();
@@ -62619,7 +62641,7 @@ async function listJsonFiles(dir) {
     const sub = pending.pop();
     let entries;
     try {
-      entries = await fs6.readdir(path3.join(dir, sub), { withFileTypes: true });
+      entries = await fs6.readdir(path4.join(dir, sub), { withFileTypes: true });
     } catch {
       continue;
     }
@@ -62643,8 +62665,8 @@ async function buildIndex(dir, files) {
     companions: /* @__PURE__ */ new Map()
   };
   for (const rel of files) {
-    const file = path3.join(dir, rel);
-    const baseName = path3.posix.basename(rel).slice(0, -JSON_EXT.length);
+    const file = path4.join(dir, rel);
+    const baseName = path4.posix.basename(rel).slice(0, -JSON_EXT.length);
     let json;
     let error;
     try {
@@ -62944,9 +62966,9 @@ async function resolveProfile(profile, category, options) {
   stripEmptyValues(current);
   let depth = 0;
   let stockParent;
-  const roots = [path4.join(options.bundledProfilesPath, category)];
+  const roots = [path5.join(options.bundledProfilesPath, category)];
   if (category === "filament" && options.libraryProfilesPath) {
-    roots.push(path4.join(options.libraryProfilesPath, category));
+    roots.push(path5.join(options.libraryProfilesPath, category));
   }
   const indexes = await Promise.all(roots.map(loadCategoryIndex));
   let rootAt = 0;
@@ -62978,7 +63000,7 @@ async function resolveProfile(profile, category, options) {
           throw new AppError(
             500,
             `Bundled profile is not valid JSON: "${parentName}"`,
-            `category=${category} path=${path4.join(index2.dir, broken.rel)} ${broken.error}`
+            `category=${category} path=${path5.join(index2.dir, broken.rel)} ${broken.error}`
           );
         }
       }
@@ -63150,7 +63172,7 @@ function getFilamentLibraryPath() {
     return explicit.length > 0 ? explicit : void 0;
   }
   const bundled = getDefaultBundledProfilesPath();
-  return bundled ? path4.join(path4.dirname(bundled), FILAMENT_LIBRARY_DIR) : void 0;
+  return bundled ? path5.join(path5.dirname(bundled), FILAMENT_LIBRARY_DIR) : void 0;
 }
 function getDefaultBundledProfilesPath() {
   const orcaPath = process.env.BUNDLED_PROFILES_PATH;
@@ -63158,8 +63180,8 @@ function getDefaultBundledProfilesPath() {
     return orcaPath;
   }
   if (process.env.ORCASLICER_PATH) {
-    return path4.join(
-      path4.dirname(process.env.ORCASLICER_PATH),
+    return path5.join(
+      path5.dirname(process.env.ORCASLICER_PATH),
       "resources",
       "profiles",
       "BBL"
@@ -63191,7 +63213,7 @@ router2.get("/bundled", async (_req, res) => {
 });
 async function buildBundledListing(bundledPath, libraryPath) {
   const filament = await readBundledDir(
-    path5.join(bundledPath, "filament"),
+    path6.join(bundledPath, "filament"),
     "filament"
   );
   if (libraryPath) {
@@ -63199,19 +63221,19 @@ async function buildBundledListing(bundledPath, libraryPath) {
     filament.sort(compareFilaments);
   }
   return {
-    printer: await readBundledDir(path5.join(bundledPath, "machine"), "printer"),
+    printer: await readBundledDir(path6.join(bundledPath, "machine"), "printer"),
     process: await readBundledDir(
-      path5.join(bundledPath, "process"),
+      path6.join(bundledPath, "process"),
       "process"
     ),
     filament
   };
 }
 async function libraryFilaments(bundledPath, libraryPath) {
-  const library = await loadCategoryIndex(path5.join(libraryPath, "filament"));
+  const library = await loadCategoryIndex(path6.join(libraryPath, "filament"));
   if (library.byName.size === 0) return [];
-  const vendor = await loadCategoryIndex(path5.join(bundledPath, "filament"));
-  const machines = await loadCategoryIndex(path5.join(bundledPath, "machine"));
+  const vendor = await loadCategoryIndex(path6.join(bundledPath, "filament"));
+  const machines = await loadCategoryIndex(path6.join(bundledPath, "machine"));
   const printers = [...machines.byName.values()].filter((p2) => p2.json.instantiation === "true").map((p2) => p2.name).sort((a2, b2) => a2.localeCompare(b2));
   const isVendorPrinter = new Set(printers);
   const vendorByName = profilesByName(vendor);
@@ -63451,13 +63473,13 @@ var import_express3 = __toESM(require_express2(), 1);
 import { promises as fs8, openSync, closeSync, readSync, constants as fsConstants } from "fs";
 import { Socket } from "net";
 import { StringDecoder } from "string_decoder";
-import * as path8 from "path";
+import * as path9 from "path";
 import * as os3 from "os";
 import { execFile as execFile2 } from "child_process";
 var import_unzipper3 = __toESM(require_unzip2(), 1);
 
 // src/routes/slicing/cli-refusal.ts
-import * as path6 from "path";
+import * as path7 from "path";
 var DIAGNOSTIC_LIMIT = 500;
 var CLI_REFUSED = "cli_refused";
 var NON_FATAL_STDERR = [
@@ -63557,7 +63579,7 @@ function cliSlicer(flavor) {
   return isBambuStudio(flavor) ? "bambu" : "orca";
 }
 function cliLogPath(workdir, flavor) {
-  return cliSlicer(flavor) === "orca" ? path6.join(workdir, "cli.log") : void 0;
+  return cliSlicer(flavor) === "orca" ? path7.join(workdir, "cli.log") : void 0;
 }
 function exitedWith(exitCode) {
   return typeof exitCode === "number" && exitCode < 0 && exitCode >= -255 ? exitCode : null;
@@ -63650,14 +63672,14 @@ function numberOr0(v2) {
 }
 
 // src/routes/slicing/file-name.ts
-import * as path7 from "path";
+import * as path8 from "path";
 var DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 var FORBIDDEN = /[<>:"/\\|?*\u0000-\u001f]/g;
 var STEM_LIMIT = 100;
 function fileNameForSlicer(name, platform = process.platform) {
   if (platform !== "win32") return name;
-  const ext = path7.extname(name).replace(FORBIDDEN, "_");
-  let stem = name.slice(0, name.length - path7.extname(name).length).replace(FORBIDDEN, "_");
+  const ext = path8.extname(name).replace(FORBIDDEN, "_");
+  let stem = name.slice(0, name.length - path8.extname(name).length).replace(FORBIDDEN, "_");
   stem = Array.from(stem).slice(0, STEM_LIMIT).join("").replace(/[. ]+$/, "");
   if (stem === "" || DEVICE.test(stem.split(".")[0].trimEnd())) stem = `_${stem}`;
   return stem + ext;
@@ -63705,12 +63727,12 @@ async function sliceModel(file, filename, settings, tempProfiles, signal) {
   let inputDir;
   let outputDir;
   try {
-    workdir = await fs8.mkdtemp(path8.join(os3.tmpdir(), "slice-"));
-    inputDir = path8.join(workdir, "input");
-    outputDir = path8.join(workdir, "output");
+    workdir = await fs8.mkdtemp(path9.join(os3.tmpdir(), "slice-"));
+    inputDir = path9.join(workdir, "input");
+    outputDir = path9.join(workdir, "output");
     await fs8.mkdir(inputDir, { recursive: true });
     await fs8.mkdir(outputDir, { recursive: true });
-    inPath = path8.join(inputDir, fileNameForSlicer(filename));
+    inPath = path9.join(inputDir, fileNameForSlicer(filename));
     await placeModelFile(file, inPath);
   } catch (error) {
     throw new AppError(
@@ -63719,7 +63741,7 @@ async function sliceModel(file, filename, settings, tempProfiles, signal) {
       error instanceof Error ? error.message : String(error)
     );
   }
-  const basePath = process.env.DATA_PATH || path8.join(process.cwd(), "data");
+  const basePath = process.env.DATA_PATH || path9.join(process.cwd(), "data");
   const bundledProfilesPath = getDefaultBundledProfilesPath();
   let printerPath;
   let presetPath;
@@ -63760,7 +63782,7 @@ async function sliceModel(file, filename, settings, tempProfiles, signal) {
   const requestId = settings.requestId;
   let progressReader;
   if (requestId && process.platform !== "win32") {
-    const fifoPath = path8.join(workdir, `progress.fifo`);
+    const fifoPath = path9.join(workdir, `progress.fifo`);
     try {
       await new Promise((resolve2, reject) => {
         execFile2("mkfifo", [fifoPath], (err) => err ? reject(err) : resolve2());
@@ -63780,7 +63802,7 @@ async function sliceModel(file, filename, settings, tempProfiles, signal) {
   let run;
   try {
     run = await runSlicer(process.env.ORCASLICER_PATH, args, {
-      tmpDir: path8.join(workdir, "tmp"),
+      tmpDir: path9.join(workdir, "tmp"),
       signal
     });
   } catch (err) {
@@ -63796,7 +63818,7 @@ async function sliceModel(file, filename, settings, tempProfiles, signal) {
     const details = formatCliFailure(new Error(`Slicer process failed (${how})`), run.stdout, run.stderr);
     let json;
     try {
-      json = JSON.parse(await fs8.readFile(path8.join(outputDir, "result.json"), "utf-8"));
+      json = JSON.parse(await fs8.readFile(path9.join(outputDir, "result.json"), "utf-8"));
     } catch {
       json = null;
     }
@@ -63822,9 +63844,9 @@ async function sliceModel(file, filename, settings, tempProfiles, signal) {
   const files = await fs8.readdir(outputDir);
   let resultFiles;
   if (settings.exportType === "3mf") {
-    resultFiles = files.filter((f2) => f2.toLowerCase().endsWith(".3mf")).map((f2) => path8.join(outputDir, f2));
+    resultFiles = files.filter((f2) => f2.toLowerCase().endsWith(".3mf")).map((f2) => path9.join(outputDir, f2));
   } else {
-    resultFiles = files.filter((f2) => f2.toLowerCase().endsWith(".gcode")).map((f2) => path8.join(outputDir, f2));
+    resultFiles = files.filter((f2) => f2.toLowerCase().endsWith(".gcode")).map((f2) => path9.join(outputDir, f2));
   }
   return { gcodes: resultFiles, workdir };
 }
@@ -64386,7 +64408,7 @@ async function materializeProfile(args) {
     if (!STORED_PROFILE_NAME_RE.test(args.diskName)) {
       throw new AppError(400, `Invalid stored ${args.category} profile name`);
     }
-    const diskPath = path8.join(
+    const diskPath = path9.join(
       args.diskBase,
       args.diskCategoryDir,
       `${args.diskName}.json`
@@ -64432,7 +64454,7 @@ async function materializeProfile(args) {
   ensureProfileType(profile, args.category);
   normalizeFromField(profile);
   args.beforeWrite?.(profile);
-  const outPath = path8.join(args.inputDir, args.filename);
+  const outPath = path9.join(args.inputDir, args.filename);
   try {
     await fs8.writeFile(outPath, JSON.stringify(profile));
   } catch (err) {
@@ -64446,7 +64468,7 @@ async function materializeProfile(args) {
 }
 
 // src/routes/slicing/route.ts
-import path9 from "path";
+import path10 from "path";
 
 // node_modules/archiver/lib/core.js
 import { createReadStream, lstat as lstat2, readlinkSync, Stats } from "fs";
@@ -65881,13 +65903,13 @@ function getStat(file, followSymlinks) {
     });
   });
 }
-async function* exploreWalkAsync(dir, path10, followSymlinks, useStat, shouldSkip, strict) {
-  let files = await readdir2(path10 + dir, strict);
+async function* exploreWalkAsync(dir, path11, followSymlinks, useStat, shouldSkip, strict) {
+  let files = await readdir2(path11 + dir, strict);
   for (const file of files) {
     let name = file.name;
     const filename = dir + "/" + name;
     const relative = filename.slice(1);
-    const absolute = path10 + "/" + relative;
+    const absolute = path11 + "/" + relative;
     let stat2 = file;
     if (useStat || followSymlinks) stat2 = await getStat(absolute, followSymlinks) ?? stat2;
     if (stat2.isDirectory()) {
@@ -65897,7 +65919,7 @@ async function* exploreWalkAsync(dir, path10, followSymlinks, useStat, shouldSki
           absolute,
           stat: stat2
         };
-        yield* exploreWalkAsync(filename, path10, followSymlinks, useStat, shouldSkip, false);
+        yield* exploreWalkAsync(filename, path11, followSymlinks, useStat, shouldSkip, false);
       }
     } else yield {
       relative,
@@ -65906,8 +65928,8 @@ async function* exploreWalkAsync(dir, path10, followSymlinks, useStat, shouldSki
     };
   }
 }
-async function* explore(path10, followSymlinks, useStat, shouldSkip) {
-  yield* exploreWalkAsync("", path10, followSymlinks, useStat, shouldSkip, true);
+async function* explore(path11, followSymlinks, useStat, shouldSkip) {
+  yield* exploreWalkAsync("", path11, followSymlinks, useStat, shouldSkip, true);
 }
 function readOptions(options) {
   return {
@@ -66034,7 +66056,7 @@ var src_default = readdirGlob;
 var import_lazystream = __toESM(require_lazystream(), 1);
 var import_async = __toESM(require_async2(), 1);
 import {
-  dirname as dirname3,
+  dirname as dirname4,
   relative as relativePath,
   resolve as resolvePath
 } from "path";
@@ -66498,7 +66520,7 @@ var Archiver = class extends import_readable_stream2.Transform {
       task.source = Buffer.concat([]);
     } else if (stats.isSymbolicLink() && this._supportsSymlink) {
       const linkPath = readlinkSync(task.filepath);
-      const dirName = dirname3(task.filepath);
+      const dirName = dirname4(task.filepath);
       task.data.type = "symlink";
       task.data.linkname = relativePath(
         dirName,
@@ -68454,7 +68476,7 @@ router3.post(
       });
       archive.pipe(res);
       gcodes.forEach((filePath) => {
-        archive.file(filePath, { name: path9.basename(filePath) });
+        archive.file(filePath, { name: path10.basename(filePath) });
       });
       await archive.finalize();
     } else {
@@ -68477,7 +68499,7 @@ function configureNativeApp(token) {
   return app;
 }
 function writeReadyFile(file, port) {
-  writeFileSync(`${file}.tmp`, JSON.stringify({ port, sidecarVersion: SIDECAR_VERSION }));
+  writeFileSync(`${file}.tmp`, JSON.stringify({ port, ...IDENTITY }));
   renameSync(`${file}.tmp`, file);
 }
 function startNative(env2 = process.env) {

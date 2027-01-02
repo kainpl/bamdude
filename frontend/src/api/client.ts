@@ -8343,8 +8343,10 @@ export interface InstalledSlicer {
   checked_version: string | null;
   downloaded_bytes: number | null;
   restarts: number;
-  /** Its service is a sidecar of our own; null while it does not run. */
-  sidecar_version: number | null;
+  /** Its service is a sidecar of our own; the three are null while it does not run. */
+  sidecar_version: string | null;
+  sidecar_node_version: string | null;
+  sidecar_commit: string | null;
   /** The program's folder. Administrators only. */
   path?: string | null;
 }
@@ -8359,12 +8361,16 @@ export interface SlicerHealth extends Partial<Omit<InstalledSlicer, 'version' | 
   url: string | null;
   version?: string | null;
   error?: string;
-  // The sidecar's own code version (not the slicer's `version`), the one this
-  // backend needs, and whether the running sidecar is older. Sent for a
+  // The sidecar's own code version `x.y.z` (not the slicer's `version`), the
+  // one this backend needs, and whether the running sidecar is older; the
+  // Node.js it runs on and the commit its image was built from. Sent for a
   // healthy sidecar only; `sidecar_version` is null for an image built before
-  // the version existed, which counts as older.
-  sidecar_version?: number | null;
-  sidecar_required?: number;
+  // the version existed, which counts as older, and the last two for an image
+  // older than 1.10.0.
+  sidecar_version?: string | null;
+  sidecar_node_version?: string | null;
+  sidecar_commit?: string | null;
+  sidecar_required?: string;
   sidecar_outdated?: boolean;
 }
 

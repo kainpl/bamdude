@@ -14,7 +14,8 @@ import { checkedWithAnother } from '../utils/installedSlicer';
  * preset is missing from the list or why a slice is not refused where it
  * should be. The backend compares the sidecar's code version with the one it
  * needs and answers `sidecar_outdated`; this is the one place that turns it
- * into the action that fixes it.
+ * into the action that fixes it: under the picker of a dialog and on the card
+ * of Settings → Slicing, where `SidecarIdentity` shows both versions.
  *
  * ⚠️ It informs and never blocks: an older container still slices, as far as
  * it can. Nothing is said about an offline container — its card already says

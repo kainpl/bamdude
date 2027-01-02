@@ -827,10 +827,13 @@ async def get_slicer_health(
 
     Response shape:
 
-    - ``{healthy: true, version: "2.3.2", sidecar_version: 1,
-      sidecar_required: 1, sidecar_outdated: false}`` when the sidecar
+    - ``{healthy: true, version: "2.3.2", sidecar_version: "1.10.0",
+      sidecar_node_version: "26.15.1", sidecar_commit: "<40 hex>",
+      sidecar_required: "1.8.0", sidecar_outdated: false}`` when the sidecar
       replied 2xx. ``version`` is the SLICER's; ``sidecar_version`` is the
-      sidecar's own code version (None for an image that predates it) and
+      sidecar's own code version (None for an image that predates it), with
+      the Node.js it runs on and the commit its image was built from (None
+      for an image that does not say) and
       ``sidecar_outdated`` says it is older than this backend needs — the
       slicer card then tells the operator to rebuild the containers. Such a
       sidecar stays ``healthy``: it slices, as far as it can.
@@ -881,14 +884,13 @@ async def get_slicer_health(
         if response.status_code >= 200 and response.status_code < 300:
             body = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
             version = body.get("version") or body.get("checks", {}).get("orcaslicer", {}).get("version")
-            sidecar_version = slicer_api.sidecar_version_of(body)
             payload = {
                 "healthy": True,
                 "url": api_url,
                 "version": version,
-                "sidecar_version": sidecar_version,
-                "sidecar_required": slicer_api.REQUIRED_SIDECAR_VERSION,
-                "sidecar_outdated": slicer_api.sidecar_is_outdated(sidecar_version),
+                **slicer_api.sidecar_facts(body),
+                "sidecar_required": str(slicer_api.REQUIRED_SIDECAR_VERSION),
+                "sidecar_outdated": slicer_api.sidecar_is_outdated(slicer_api.sidecar_version_of(body)),
             }
         else:
             payload = {"healthy": False, "url": api_url, "error": f"sidecar returned HTTP {response.status_code}"}
@@ -912,7 +914,8 @@ async def _installed_health(target: SlicerTarget) -> dict:
     else:
         # Found and chosen, but nothing has asked for it yet: the first slice starts it.
         state = "starting" if status["state"] == "available" else status["state"]
-    facts = ("reason", "version", "checked_version", "downloaded_bytes", "restarts", "sidecar_version")
+    facts = ("reason", "version", "checked_version", "downloaded_bytes", "restarts")
+    facts += ("sidecar_version", "sidecar_node_version", "sidecar_commit")
     health = {key: status[key] for key in facts}
     health |= {"healthy": state == "ready", "source": "installed", "url": None, "state": state}
     if state != "ready":

@@ -166,4 +166,4 @@ async def test_the_slice_methods_pass_the_plate_and_whether_to_name_it(method):
 
 
 def test_the_farm_asks_for_a_sidecar_that_answers_refusals_by_number():
-    assert REQUIRED_SIDECAR_VERSION >= 7
+    assert REQUIRED_SIDECAR_VERSION >= (1, 7, 0)

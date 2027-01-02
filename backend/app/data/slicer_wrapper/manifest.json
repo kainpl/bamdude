@@ -1,10 +1,10 @@
 {
   "file": "slicer-wrapper.mjs",
-  "bytes": 2548926,
-  "sha256": "ce0659768e684e07ed8138ea17da424ba20c96d9a5313a6c385c11866097908b",
-  "sidecar_version": 9,
+  "bytes": 2549462,
+  "sha256": "a94c75e6a4b37720106cd1c24f9d513698f2c418410e0ed1047946e0e62013e2",
+  "sidecar_version": "1.10.0",
   "repository": "https://github.com/kainpl/orca-slicer-api",
-  "commit": "0d5b5def2d63c7f0374b218e17be665064f9a3fb",
+  "commit": "ff37f0609951e6c61005244edfa9efb31219b216",
   "packages": [
     {
       "name": "abort-controller",

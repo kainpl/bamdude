@@ -1,5 +1,6 @@
 """Choosing where a slicer runs: the settings, what follows them, and what the pages are told."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,9 @@ from backend.app.api.routes import support
 from backend.app.api.routes.settings import get_setting, set_setting
 from backend.app.models.group import Group
 from backend.app.models.user import User
+from backend.app.services.local_slicer.bundle import verified_bundle
 from backend.app.services.local_slicer.runtime import local_slicers
+from backend.app.services.slicer_api import REQUIRED_SIDECAR_VERSION
 from backend.tests.auth_helpers import mint_test_access
 
 pytestmark = pytest.mark.asyncio
@@ -37,7 +40,9 @@ def slicers(monkeypatch):
             "checked_version": "2.5.4",
             "downloaded_bytes": None,
             "restarts": 2,
-            "sidecar_version": 9,
+            "sidecar_version": "1.10.0",
+            "sidecar_node_version": "26.15.1",
+            "sidecar_commit": "f" * 40,
         }
 
     async def rescan():
@@ -121,7 +126,9 @@ async def test_health_of_an_installed_slicer(async_client, db_session, slicers):
         "checked_version": "2.5.4",
         "downloaded_bytes": None,
         "restarts": 2,
-        "sidecar_version": 9,
+        "sidecar_version": "1.10.0",
+        "sidecar_node_version": "26.15.1",
+        "sidecar_commit": "f" * 40,
     }
     slicers.state = "presets_failed"
     health = (await async_client.get("/api/v1/slicer/health/orcaslicer")).json()
@@ -140,7 +147,13 @@ async def test_the_support_pack_says_all_but_the_folder(test_engine, db_session,
 
     async def fetch(url, timeout=2.0):
         asked.append(url)
-        return {"reachable": True, "version": "02.09.02.65"}
+        return {
+            "reachable": True,
+            "version": "02.09.02.65",
+            "sidecar_version": "1.7.0",
+            "sidecar_node_version": None,
+            "sidecar_commit": None,
+        }
 
     monkeypatch.setattr(support, "_fetch_slicer_health", fetch)
     await set_setting(db_session, "slicer_source_orcaslicer", "installed")
@@ -151,5 +164,12 @@ async def test_the_support_pack_says_all_but_the_folder(test_engine, db_session,
     assert (info["orcaslicer_source"], info["bambu_studio_source"]) == ("installed", "sidecar")
     assert (info["orcaslicer_state"], info["orcaslicer_version"], info["orcaslicer_restarts"]) == ("ready", "2.5.5", 2)
     assert info["bambu_studio_version"] == "02.09.02.65"
-    assert info["service_version"] == 9
+    # How old the sidecar's image is, beside what this BamDude needs (1.10.0 is the service it ships).
+    assert info["bambu_studio_sidecar_version"] == "1.7.0"
+    assert info["bambu_studio_sidecar_commit"] is None
+    assert info["sidecar_required"] == str(REQUIRED_SIDECAR_VERSION)
+    assert info["orcaslicer_sidecar_version"] == "1.10.0"
+    assert info["orcaslicer_sidecar_node_version"] == "26.15.1"
+    assert info["service_version"] == str(verified_bundle().sidecar_version)
+    json.dumps(info)
     assert str(Path(FOLDER)) not in str(info)

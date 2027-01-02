@@ -20,6 +20,16 @@ def test_the_shipped_file_is_the_recorded_one_and_new_enough():
     assert len(bundle.commit) == 40
 
 
+@pytest.mark.parametrize("said", [9, "9", "1.10", None])
+def test_a_manifest_that_names_no_version_is_refused(tmp_path, said):
+    copy = tmp_path / "slicer_wrapper"
+    shutil.copytree(DIRECTORY, copy)
+    manifest = json.loads((copy / "manifest.json").read_text(encoding="utf-8"))
+    (copy / "manifest.json").write_text(json.dumps({**manifest, "sidecar_version": said}), encoding="utf-8")
+    with pytest.raises(BundleMismatch, match="cannot be read"):
+        verified_bundle(copy)
+
+
 def test_a_changed_or_missing_file_is_refused(tmp_path):
     copy = tmp_path / "slicer_wrapper"
     shutil.copytree(DIRECTORY, copy)
