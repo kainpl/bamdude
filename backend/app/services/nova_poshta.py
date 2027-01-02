@@ -1,6 +1,7 @@
 """UA JSON 2.0. Only configured users may initiate a directory lookup."""
 
 import asyncio
+import re
 from typing import Any, Literal
 from uuid import UUID
 
@@ -377,3 +378,104 @@ async def verify_replacement(encrypted: str, origins: list[Origin]) -> bool:
             if not any(a.ref == origin.address and a.city == origin.city for a in addresses[origin.sender]):
                 return False
     return True
+
+
+class ContactRefused(Unavailable):
+    """An explicit refusal must not trigger a second save."""
+
+
+class AmbiguousContact(Unavailable):
+    """Manual selection is needed."""
+
+
+def private_name(name: str | None) -> tuple[str, str, str] | None:
+    parts = (name or "").split()
+    if len(parts) not in (2, 3) or not all(
+        len(p) <= 64 and re.fullmatch(r"[А-ЩЬЮЯЄІЇҐа-щьюяєіїґ]+(?:[-’ʼ'][А-ЩЬЮЯЄІЇҐа-щьюяєіїґ]+)*", p) for p in parts
+    ):
+        return None
+    return parts[0], parts[1], parts[2] if len(parts) == 3 else ""
+
+
+async def _find_private(credential, family, given, phone):
+    """Only an unambiguous, fully read address book can establish a match or absence."""
+    parents = await call(
+        credential,
+        "Counterparty",
+        "getCounterparties",
+        {"CounterpartyProperty": "Recipient", "FindByString": "Приватна особа", "Page": "1", "Limit": "50"},
+    )
+    if not parents:
+        return None
+    if len(parents) != 1 or parents[0].get("CounterpartyType") != "PrivatePerson":
+        raise AmbiguousContact
+    parent = _ref(parents[0])
+    found = None
+    async for rows, complete in contact_pages(credential, parent, limit=20):
+        for row in rows:
+            if contact_phone(row) != phone:
+                continue
+            if _name(str(row.get("FirstName") or "")) != _name(given) or _name(str(row.get("LastName") or "")) != _name(
+                family
+            ):
+                continue
+            if found:
+                raise AmbiguousContact
+            found = (parent, _ref(row))
+        if complete:
+            return found
+    raise AmbiguousContact
+
+
+def _ref(row):
+    try:
+        ref = UUID(str(row["Ref"]))
+        if ref.int:
+            return str(ref)
+    except (TypeError, KeyError, ValueError):
+        pass
+    raise Unavailable
+
+
+async def ensure_private(credential, name, phone):
+    """Run only on explicit dispatch, outside a transaction. Never replay a write."""
+    family, given, middle = name
+    existing = await _find_private(credential, family, given, phone)
+    if existing:
+        return existing
+    try:
+        data = await call(
+            credential,
+            "CounterpartyGeneral",
+            "save",
+            {
+                "CounterpartyType": "PrivatePerson",
+                "CounterpartyProperty": "Recipient",
+                "FirstName": given,
+                "LastName": family,
+                "MiddleName": middle,
+                "Phone": phone,
+            },
+        )
+    except Rejected:
+        raise ContactRefused from None
+    except Unavailable:
+        data = []
+    if len(data) == 1:
+        child = data[0].get("ContactPerson")
+        if isinstance(child, dict) and child.get("success") is False and not child.get("data"):
+            raise ContactRefused
+        if isinstance(child, dict) and child.get("success") is True and not child.get("errors"):
+            people = child.get("data")
+            if isinstance(people, list) and len(people) == 1:
+                try:
+                    pair = (_ref(data[0]), _ref(people[0]))
+                    if pair[0] != pair[1]:
+                        return pair
+                except Unavailable:
+                    pass
+    # A timeout or incomplete success may still have created the person.
+    found = await _find_private(credential, family, given, phone)
+    if found:
+        return found
+    raise Unavailable

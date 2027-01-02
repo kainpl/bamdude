@@ -1786,7 +1786,15 @@ async def fulfil_order(
         raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
     project = await _get_project(db, project_id)
     if data.create_waybill is not None:
-        asked = await np_booking.ask(db, current_user, data.create_waybill, data.recipient.phone)
+        if data.create_waybill.private_recipient:
+            newest = await order_fulfilment.documents(db, project_id)
+            if (
+                data.seen is None
+                or newest.issue_id > data.seen.issue_id
+                or newest.write_off_id > data.seen.write_off_id
+            ):
+                raise np_booking.conflict()
+        asked = await np_booking.ask(db, current_user, data.create_waybill, data.recipient.phone, data.recipient.name)
         if not (data.recipient.delivery_method or "").strip():
             data.recipient = data.recipient.model_copy(
                 update={"delivery_method": await drukarmy_recipient._called_here(db, "np")}

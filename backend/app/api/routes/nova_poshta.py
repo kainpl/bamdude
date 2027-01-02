@@ -29,6 +29,7 @@ async def shipper(
 
 class Status(np.Origins):
     creation_enabled: bool = Field(default_factory=np_booking.enabled)
+    private_recipient_enabled: bool = Field(default_factory=np_booking.enabled, exclude_if=lambda value: not value)
     configured: bool
 
 

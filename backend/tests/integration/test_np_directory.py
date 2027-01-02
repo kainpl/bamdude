@@ -151,3 +151,39 @@ async def test_picker_and_phone_lookup_keep_every_contact_on_long_page(monkeypat
     req.query = "0500000000"
     found = await np.lookup_page(None, req)
     assert found.entries == [page.entries[59]] and not found.has_more
+
+
+@pytest.mark.parametrize("case", ["match", "new_phone", "lost", "ambiguous", "unknown"])
+@pytest.mark.asyncio
+async def test_private_recipient_reconciles_once(monkeypatch, case):
+    parent, person = str(uuid4()), str(uuid4())
+    phone = "380500000000"
+    row = {"Ref": person, "FirstName": "Тест", "LastName": "Зразок", "Phones": phone}
+    writes = []
+
+    async def carrier(key, model, method, props):
+        if method == "getCounterparties":
+            return [{"Ref": parent, "CounterpartyType": "PrivatePerson"}]
+        if method == "getCounterpartyContactPersons":
+            assert props["Ref"] == parent
+            if case == "ambiguous":
+                return [row, {**row, "Ref": str(uuid4())}]
+            if case == "match" or (writes and case == "lost"):
+                return [row]
+            return [{**row, "Ref": str(uuid4()), "Phones": "380500000001"}]
+        assert (model, method) == ("CounterpartyGeneral", "save")
+        assert props["MiddleName"] == "" and props["CounterpartyType"] == "PrivatePerson"
+        writes.append(method)
+        if case == "new_phone":
+            return [{"Ref": parent, "ContactPerson": {"success": True, "data": [{"Ref": person}]}}]
+        raise np.Unavailable
+
+    monkeypatch.setattr(np, "call", carrier)
+    assert np.private_name("Latin Name") is None
+    name = np.private_name("Зразок Тест")
+    if case in ("ambiguous", "unknown"):
+        with pytest.raises(np.Unavailable):
+            await np.ensure_private(None, name, phone)
+    else:
+        assert await np.ensure_private(None, name, phone) == (parent, person)
+    assert len(writes) == (0 if case in ("match", "ambiguous") else 1)

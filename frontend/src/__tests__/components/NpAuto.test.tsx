@@ -24,9 +24,9 @@ const rows: Record<string, NpEntry[]> = {
 const boxes = [{ name: 'S', count: 3, gross_g: 1500, tare_g: 0, units: null, length_mm: 100, width_mm: 200, height_mm: 100 }];
 afterEach(() => vi.restoreAllMocks());
 
-function show(options = rows, full = false) {
+function show(options = rows, full = false, allow = false, name = source.name) {
   const confirm = vi.fn();
-  vi.spyOn(api, 'npOrigins').mockResolvedValue({ configured: true, creation_enabled: true, origins: [{
+  vi.spyOn(api, 'npOrigins').mockResolvedValue({ configured: true, creation_enabled: true, private_recipient_enabled: allow, origins: [{
     name: 'Default', sender: 'sender', contact: 'contact', phone: '', city: 'home', address: 'office',
     kind: 'Warehouse', payer: 'Sender', payment: 'Cash', declared_uah: 500,
   }] });
@@ -36,7 +36,7 @@ function show(options = rows, full = false) {
   const quote = vi.spyOn(api, 'npQuote').mockResolvedValue({
     places: 3, gross_g: 4500, volume_g: 1000, declared_uah: 9, payer: 'Sender', issues: [], cost_uah: '123',
   });
-  const view = render(<NpPreview person={source} source={source} boxes={boxes} units={9}
+  const view = render(<NpPreview person={{...source, name}} source={source} boxes={boxes} units={9}
     suggestedContents="sample" confirm={confirm} />);
   const details = view.container.querySelector('details')!;
   details.open = true;
@@ -87,4 +87,27 @@ it('does not pick another private contact with the same name and a different pho
   const hints = deliveryHints(source, source);
   expect(hints.recipients({ ref: 'p', name: source.name, phone: '380500000001' })).toBe(false);
   expect(hints.recipients({ ref: 'p', name: source.name, phone: '380500000000' })).toBe(true);
+});
+
+
+it('prepares a private recipient only after an explicit choice and never saves during a quote', async () => {
+  const { confirm } = show({ ...rows, recipients: [] }, false, true);
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Use the recipient/ }));
+  expect(await screen.findByText(/If missing/)).toHaveTextContent(source.name);
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: /123/ }));
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ private_recipient: true }));
+  expect(confirm.mock.calls[0][0]).not.toHaveProperty('contact');
+});
+
+it('warns about Latin letters before confirmation', async () => {
+  const { confirm } = show({ ...rows, recipients: [] }, false, true, 'Test Person');
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Use the recipient/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Ukrainian/);
+  expect(await screen.findByRole('button', { name: /123/ })).toBeDisabled();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it('does not match the same phone under a different surname', () => {
+  expect(deliveryHints(source, source).contacts({ref:'other',name:'Інший Тест',phone:source.phone})).toBe(false);
 });

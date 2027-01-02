@@ -135,6 +135,7 @@ class Asked:
     origin: np.Origin
     props: dict
     estimate: np_quote.Estimate
+    private_name: tuple[str, str, str] | None = None
 
 
 async def _account(db, owner, name, *, lock=False):
@@ -147,12 +148,16 @@ async def _account(db, owner, name, *, lock=False):
     raise _refusal(409, "np_origin", "The dispatch location is missing or changed. Select it again.")
 
 
-async def ask(db, actor, body: Create, recipient_phone) -> Asked:
+async def ask(db, actor, body: Create, recipient_phone, recipient_name=None) -> Asked:
     """Call before taking the note's lock or applying a dispatch. Never send a document here."""
     if not enabled():
         raise HTTPException(403, "Nova Poshta creation is disabled.")
     route = body.route
     owner = actor.account_identity
+    if body.private_recipient and await db.scalar(
+        select(NpBooking.issue_id).where(NpBooking.operation == str(body.operation))
+    ):
+        raise conflict()
     origin, credential = await _account(db, owner, route.origin)
     recipient_phone = normalized_phone(recipient_phone)
     await db.commit()
@@ -170,15 +175,38 @@ async def ask(db, actor, body: Create, recipient_phone) -> Asked:
     if estimate.cost_uah != body.expected_uah:
         raise _refusal(409, "np_price", "The delivery price changed. Calculate the tariff again.")
     try:
-        async for contacts, _ in np.contact_pages(credential, body.recipient):
-            contact = next((c for c in contacts if c.get("Ref") == str(body.contact)), None)
-            if contact is not None:
-                if np.contact_phone(contact) != recipient_phone:
-                    raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
-                break
+        if body.private_recipient:
+            name = np.private_name(recipient_name)
+            if not name:
+                raise _refusal(409, "np_name", "Enter the recipient's surname and first name in Ukrainian.")
+            recipient, contact_ref = await np.ensure_private(credential, name, recipient_phone)
         else:
-            raise _refusal(409, "np_contact", "Contact not found. Select the recipient again or search by phone.")
+            recipient, contact_ref = str(body.recipient), str(body.contact)
+            async for contacts, _ in np.contact_pages(credential, body.recipient):
+                contact = next((c for c in contacts if c.get("Ref") == str(body.contact)), None)
+                if contact is not None:
+                    if np.contact_phone(contact) != recipient_phone:
+                        raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
+                    break
+            else:
+                raise _refusal(409, "np_contact", "Contact not found. Select the recipient again or search by phone.")
+    except np.ContactRefused:
+        raise _refusal(
+            409,
+            "np_contact_refused",
+            "Nova Poshta refused the contact. Check the recipient details. Nothing was issued.",
+        ) from None
+    except np.AmbiguousContact:
+        raise _refusal(
+            409, "np_contact_choice", "Select a saved contact. Nova Poshta could not identify one unique recipient."
+        ) from None
     except np.Unavailable:
+        if body.private_recipient:
+            raise _refusal(
+                502,
+                "np_contact_unknown",
+                "Nova Poshta did not confirm the contact. Check the address book before trying again. Nothing was issued.",
+            ) from None
         raise _refusal(
             502, "np_unavailable", "Nova Poshta did not confirm the data. Check the carrier account before retrying."
         ) from None
@@ -188,9 +216,9 @@ async def ask(db, actor, body: Create, recipient_phone) -> Asked:
         SenderAddress=str(origin.address),
         ContactSender=str(origin.contact),
         SendersPhone=origin.phone,
-        Recipient=str(body.recipient),
+        Recipient=recipient,
         RecipientAddress=str(route.branch),
-        ContactRecipient=str(body.contact),
+        ContactRecipient=contact_ref,
         RecipientsPhone=recipient_phone,
         Description=body.description.strip(),
         PayerType=origin.payer,
@@ -198,7 +226,7 @@ async def ask(db, actor, body: Create, recipient_phone) -> Asked:
         DateTime=datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%d.%m.%Y"),
         InfoRegClientBarcodes=str(body.operation),
     )
-    return Asked(owner, credential, origin, props, estimate)
+    return Asked(owner, credential, origin, props, estimate, name if body.private_recipient else None)
 
 
 async def reserve(db, issue, actor, body: Create, asked: Asked):
@@ -206,6 +234,10 @@ async def reserve(db, issue, actor, body: Create, asked: Asked):
     route = body.route
     omitted = {"groups": {"__all__": {"remember"}}}
     if not enabled() or issue.waybill or asked.owner != actor.account_identity:
+        raise conflict()
+    if body.private_recipient and (
+        not asked.private_name or np.private_name(issue.recipient_name) != asked.private_name
+    ):
         raise conflict()
     if phone(issue) != asked.props["RecipientsPhone"]:
         raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
@@ -481,6 +513,8 @@ async def release(db, issue_id, user, operation, *, confirmed=False):
 
 
 async def book(db, issue_id, user, body):
+    if body.private_recipient:
+        raise _refusal(409, "np_contact_dispatch", "Add a private recipient only when issuing the goods.")
     issue = await db.get(StockIssue, issue_id)
     if not issue:
         raise HTTPException(404, "Issue not found")
