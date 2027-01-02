@@ -111,6 +111,8 @@ from backend.app.schemas.drukarmy_report import (
     DrukArmyReportAnswer,
     DrukArmyReportChange,
     DrukArmyReportRef,
+    ParcelDocumentOut,
+    SaveParcelSticker,
 )
 from backend.app.schemas.drukarmy_sample import (
     DrukArmySampleIn,
@@ -134,6 +136,7 @@ from backend.app.services import (
     drukarmy_sync,
     drukarmy_takes,
     drukarmy_videos,
+    parcel_documents,
     part_images,
 )
 from backend.app.services.drukarmy_connection import Connection
@@ -577,6 +580,39 @@ async def _shipper(
 ) -> User:
     """Whoever may issue the order's goods, not only who took the request."""
     return _a_person(current_user)
+
+
+@router.get("/reports/{report_id}/documents", response_model=list[ParcelDocumentOut])
+async def documents(
+    report_id: Number, response: Response, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await parcel_documents.versions(db, report_id)
+
+
+@router.post("/reports/{report_id}/documents/sticker")
+async def save_document(
+    report_id: Number, body: SaveParcelSticker, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+) -> dict[str, int]:
+    return {"id": await parcel_documents.save_sticker(db, report_id, expected=body.waybill)}
+
+
+@router.get(
+    "/reports/{report_id}/documents/{document_id}",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def read_document(
+    report_id: Number, document_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    return Response(
+        await parcel_documents.read(db, report_id, document_id),
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="parcel-{report_id}-{document_id}.pdf"',
+        },
+    )
 
 
 @router.get("/orders/{project_id}/recipient", response_model=DrukArmyRecipient | None)

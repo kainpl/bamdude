@@ -41,6 +41,23 @@ const list = () => screen.findByRole('list', { name: 'Parcels' });
 const rows = async () => within(await list()).getAllByTestId('parcel');
 const row = async () => (await rows())[0];
 
+it('saves a sticker only on request and keeps superseded versions distinct', async () => {
+  const old = { kind: 'drukarmy', id: 8, version: 1, place: null, created_at: '2026-01-02T10:00:00Z', current: false };
+  const listDocs = vi.spyOn(api, 'parcelDocuments').mockResolvedValueOnce([old])
+    .mockResolvedValue([{ ...old, id: 9, version: 2, current: true }, old]);
+  const save = vi.spyOn(api, 'saveParcelSticker').mockResolvedValue({ id: 9 });
+  serve(parcels({ waybill: '20 4500 1234 5678' }));
+  show();
+  await press('Saved documents');
+  expect(await screen.findByText(/Outdated/)).toBeInTheDocument();
+  expect(listDocs).toHaveBeenCalledWith(6);
+  expect(save).not.toHaveBeenCalled();
+  await press('Save sticker with this dispatch note');
+  expect(await screen.findByText(/Sticker PDF · v2/)).toBeInTheDocument();
+  expect(save).toHaveBeenCalledWith(6, '20450012345678');
+  expect(screen.queryByText('Save sticker with this dispatch note')).not.toBeInTheDocument();
+});
+
 it('reads one sticker only on demand and never offers the old PDF for a new waybill', async () => {
   const get = vi.spyOn(api, 'drukarmySticker').mockResolvedValue(new Blob(['pdf'], { type: 'application/pdf' }));
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sticker');
