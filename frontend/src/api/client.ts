@@ -14416,6 +14416,8 @@ export interface NpBooking {
 }
 
 export const api = {
+  releaseNpBooking: (id: number, operation: string) =>
+    request<void>(`/nova-poshta/issues/${id}/release`, { method: 'POST', body: JSON.stringify({ operation }) }),
   retryNpBooking: (id: number, operation: string) =>
     request<NpBooking>(`/nova-poshta/issues/${id}/retry`, { method: 'POST', body: JSON.stringify({ operation }) }),
   npBooking: (id: number) => request<NpBooking | null>(`/nova-poshta/issues/${id}`),

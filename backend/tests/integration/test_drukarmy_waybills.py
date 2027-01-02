@@ -91,6 +91,29 @@ async def test_corrected_and_erased_here(ships):
     assert (there(ships), await noted(ships)) == ([(None, [])], [None])
 
 
+async def test_carrier_link_does_not_lock_corrections_from_the_site(ships):
+    from uuid import uuid4
+
+    from backend.app.models.stock_issue import NpBooking
+
+    await ships.goes(8, waybill=A)
+    ships.db.add(
+        NpBooking(
+            issue_id=ships.issue,
+            owner=ships.user.account_identity,
+            operation=str(uuid4()),
+            waybill=A,
+            places=1,
+            request_data={"attached": True},
+        )
+    )
+    await ships.db.commit()
+    on_the_site(ships, B)
+    await ships.passes(ROUND)
+    assert await noted(ships) == [B]
+    assert (await ships.report_row()).agreed_waybill == B
+
+
 async def test_written_and_erased_there(ships):
     await ships.goes(8)
     on_the_site(ships, A)

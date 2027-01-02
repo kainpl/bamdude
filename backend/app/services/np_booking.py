@@ -1,8 +1,10 @@
 """A durable one-shot reservation. An interrupted save must be reconciled, never replayed."""
 
+import hashlib
+import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -11,11 +13,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.models.drukarmy import DrukArmyReport, DrukArmyTake
+from backend.app.models.finished_stock import utcnow
 from backend.app.models.stock_issue import NpBooking, StockIssue
 from backend.app.models.user import User
 from backend.app.schemas.np_booking import Attach as Attach, Create as Create, Status as Status
 from backend.app.schemas.shipping_boxes import Packing
 from backend.app.services import nova_poshta as np, np_quote, stock_issues
+from backend.app.services.drukarmy_connection import _refusal
 from backend.app.services.drukarmy_shipping import key
 
 
@@ -37,7 +41,12 @@ def enabled():
 
 
 def conflict():
-    return HTTPException(409, "Check this dispatch and its existing carrier document before continuing.")
+    return _refusal(409, "np_current", "The dispatch changed or already has a waybill. Refresh it before continuing.")
+
+
+def _credential_id(credential):
+    # Compare the encrypted credential without copying the key into the dispatch.
+    return hashlib.sha256((credential or "").encode()).hexdigest()
 
 
 async def locked(db, issue_id):
@@ -72,12 +81,18 @@ async def check_reports(db, issue, number=None):
             continue
         if report.issue_id != issue.id:
             if not number:
-                raise conflict()
+                raise _refusal(
+                    409, "np_report", "Reconcile the shipping method and waybill with the PrintArmy report first."
+                )
             continue
         if report.method != "np" or (report.da_waybill and key(report.da_waybill, "np") != number):
-            raise conflict()
+            raise _refusal(
+                409, "np_report", "Reconcile the shipping method and waybill with the PrintArmy report first."
+            )
         if not number and (report.state != "refused" or report.sent_at or report.da_id):
-            raise conflict()
+            raise _refusal(
+                409, "np_report", "Reconcile the shipping method and waybill with the PrintArmy report first."
+            )
 
 
 def phone(issue):
@@ -89,7 +104,7 @@ def normalized_phone(value):
     if len(digits) == 10 and digits.startswith("0"):
         digits = "38" + digits
     if not digits.startswith("380") or len(digits) != 12:
-        raise conflict()
+        raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
     return digits
 
 
@@ -111,7 +126,7 @@ async def _account(db, owner, name, *, lock=False):
         origin = next((np.Origin.model_validate(o) for o in account[0] or [] if o["name"] == name), None)
         if origin:
             return origin, account[1]
-    raise conflict()
+    raise _refusal(409, "np_origin", "The dispatch location is missing or changed. Select it again.")
 
 
 async def ask(db, actor, body: Create, recipient_phone) -> Asked:
@@ -124,18 +139,28 @@ async def ask(db, actor, body: Create, recipient_phone) -> Asked:
     recipient_phone = normalized_phone(recipient_phone)
     await db.commit()
     estimate = await np_quote.estimate(credential, origin, route)
-    if estimate.issues or estimate.cost_uah != body.expected_uah:
-        raise conflict()
+    if estimate.issues:
+        if any(code in ("RateLimited", "Unavailable", "Unverified") for code in estimate.issues):
+            raise _refusal(
+                502,
+                "np_unavailable",
+                "Nova Poshta did not confirm the data. Check the carrier account before retrying.",
+            )
+        raise _refusal(409, "np_limits", "Check the route, dimensions and branch limits before creating a waybill.")
+    if estimate.cost_uah != body.expected_uah:
+        raise _refusal(409, "np_price", "The delivery price changed. Calculate the tariff again.")
     try:
         contacts = await np.call(
             credential, "Counterparty", "getCounterpartyContactPersons", {"Ref": str(body.recipient)}
         )
     except np.Unavailable:
-        raise conflict() from None
+        raise _refusal(
+            502, "np_unavailable", "Nova Poshta did not confirm the data. Check the carrier account before retrying."
+        ) from None
     if not any(
         c.get("Ref") == str(body.contact) and str(c.get("Phones", "")).lstrip("+") == recipient_phone for c in contacts
     ):
-        raise conflict()
+        raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
     props = np_quote.properties(route, origin, estimate)
     props.update(
         Sender=str(origin.sender),
@@ -159,25 +184,31 @@ async def reserve(db, issue, actor, body: Create, asked: Asked):
     """Local checks only, in the same transaction as the issue."""
     route = body.route
     omitted = {"groups": {"__all__": {"remember"}}}
+    if not enabled() or issue.waybill or asked.owner != actor.account_identity:
+        raise conflict()
+    if phone(issue) != asked.props["RecipientsPhone"]:
+        raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
+    if await _account(db, asked.owner, route.origin, lock=True) != (asked.origin, asked.credential):
+        raise _refusal(409, "np_origin", "The dispatch location is missing or changed. Select it again.")
     if (
-        not enabled()
-        or issue.waybill
-        or not issue.packing
+        not issue.packing
         or issue.units != route.units
         or Packing.model_validate(issue.packing).model_dump(exclude=omitted)
         != route.packing.model_dump(exclude=omitted)
-        or phone(issue) != asked.props["RecipientsPhone"]
-        or asked.owner != actor.account_identity
-        or await _account(db, asked.owner, route.origin, lock=True) != (asked.origin, asked.credential)
     ):
-        raise conflict()
+        raise _refusal(409, "np_boxes", "The packing differs from the dispatch note. Check the boxes and quantities.")
     await check_reports(db, issue)
     props, estimate, credential = asked.props, asked.estimate, asked.credential
     record = NpBooking(
         issue_id=issue.id,
         operation=str(body.operation),
         owner=actor.account_identity,
-        request_data={"props": props, "estimate": estimate.model_dump(mode="json"), "origin": route.origin},
+        request_data={
+            "account": _credential_id(credential),
+            "props": props,
+            "estimate": estimate.model_dump(mode="json"),
+            "origin": route.origin,
+        },
         places=estimate.places,
     )
     db.add(record)
@@ -193,7 +224,7 @@ async def finish(db, issue, row, ref, number):
     if issue.waybill and key(issue.waybill, "np") != number:
         raise conflict()
     if await db.scalar(select(StockIssue.id).where(StockIssue.id != issue.id, StockIssue.waybill == number).limit(1)):
-        raise conflict()
+        raise _refusal(409, "np_used", "This number is already linked to another dispatch note.")
     row.carrier_ref = ref
     row.waybill = number
     try:
@@ -201,7 +232,7 @@ async def finish(db, issue, row, ref, number):
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise conflict() from None
+        raise _refusal(409, "np_used", "This number is already linked to another dispatch note.") from None
     return status(row)
 
 
@@ -243,7 +274,9 @@ async def verify_no_duplicate(credential, props, since):
     try:
         first = datetime.strptime(since, "%d.%m.%Y").date()
         if not 0 <= (now - first).days <= 6:
-            raise conflict()
+            raise _refusal(
+                409, "np_window", "The automatic check covers seven days. Reconcile the document with Nova Poshta."
+            )
         reply = await np._response(
             np._key(credential),
             "InternetDocument",
@@ -252,16 +285,26 @@ async def verify_no_duplicate(credential, props, since):
         )
         docs = reply["data"]
         if reply.get("warnings") or str(reply["info"]["totalCount"]) != str(len(docs)):
-            raise conflict()
+            raise _refusal(
+                502,
+                "np_unavailable",
+                "Nova Poshta did not confirm the data. Check the carrier account before retrying.",
+            )
         for doc in docs:
             if (
                 not doc.get("IntDocNumber")
                 or doc.get("InfoRegClientBarcodes") == props["InfoRegClientBarcodes"]
                 or normalized_phone(doc.get("RecipientsPhone")) == props["RecipientsPhone"]
             ):
-                raise conflict()
+                raise _refusal(
+                    409,
+                    "np_found",
+                    "A possible waybill already exists. Check your carrier account and link the existing number.",
+                )
     except (np.Unavailable, TypeError, ValueError, KeyError, AttributeError):
-        raise conflict() from None
+        raise _refusal(
+            502, "np_unavailable", "Nova Poshta did not confirm the data. Check the carrier account before retrying."
+        ) from None
 
 
 async def retry(db, issue_id, user, operation):
@@ -280,7 +323,7 @@ async def retry(db, issue_id, user, operation):
     snapshot = row.request_data
     props = snapshot["props"]
     if phone(issue) != props["RecipientsPhone"]:
-        raise conflict()
+        raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
     since = snapshot.get("first_date", props["DateTime"])
     body = Create(
         operation=uuid4(),
@@ -301,6 +344,8 @@ async def retry(db, issue_id, user, operation):
     await db.commit()
     asked = await ask(db, user, body, props["RecipientsPhone"])
     # A corrected payment method is allowed. Keep the priced parties, packing and payer unchanged.
+    if snapshot.get("account") != _credential_id(asked.credential):
+        raise _refusal(409, "np_original", "Use the same Nova Poshta key as on the original request.")
     if any(
         v != asked.props.get(k)
         for k, v in props.items()
@@ -326,11 +371,88 @@ async def retry(db, issue_id, user, operation):
     return await send_once(db, record, credential)
 
 
+async def release(db, issue_id, user, operation):
+    """Release an ambiguous request only after a deliberate, read-only check. Never call save."""
+    owner = user.account_identity
+    issue, row = await locked(db, issue_id)
+    if (
+        not row
+        or row.operation != str(operation)
+        or row.owner != owner
+        or issue.waybill
+        or not status(row).needs_check
+        or row.carrier_ref
+    ):
+        raise conflict()
+    if utcnow() - row.requested_at < timedelta(minutes=2):
+        raise _refusal(
+            409, "np_wait", "The previous request may still be running. Wait two minutes before checking again."
+        )
+    data = row.request_data
+    credential = await key_for(db, owner)
+    if data.get("account") != _credential_id(credential):
+        raise _refusal(409, "np_original", "Use the same Nova Poshta key as on the original request.")
+    props = data["props"]
+    await db.commit()
+    await verify_no_duplicate(credential, props, data.get("first_date", props["DateTime"]))
+    issue, row = await locked(db, issue_id)
+    if (
+        not row
+        or row.operation != str(operation)
+        or row.owner != owner
+        or issue.waybill
+        or row.waybill
+        or row.carrier_ref
+        or row.request_data != data
+        or await key_for(db, owner) != credential
+    ):
+        raise conflict()
+    await db.delete(row)
+    await db.commit()
+    logging.getLogger(__name__).info(
+        "Nova Poshta: dispatch %s, account %s released operation %s", issue_id, owner, operation
+    )
+
+
 async def book(db, issue_id, user, body):
     issue = await db.get(StockIssue, issue_id)
     if not issue:
         raise HTTPException(404, "Issue not found")
     row = await db.get(NpBooking, issue_id)
+    if (
+        row
+        and row.owner == user.account_identity
+        and status(row).refused
+        and row.operation != str(body.operation)
+        and not issue.waybill
+    ):
+        old = row.operation
+        snapshot = row.request_data
+        asked = await ask(db, user, body, issue.recipient_phone)
+        if snapshot.get("account") != _credential_id(asked.credential):
+            raise _refusal(409, "np_original", "Use the same Nova Poshta key as on the original request.")
+        props = snapshot["props"]
+        since = snapshot.get("first_date", props["DateTime"])
+        await verify_no_duplicate(asked.credential, props, since)
+        issue, row = await locked(db, issue_id)
+        if (
+            not row
+            or row.operation != old
+            or row.owner != asked.owner
+            or row.request_data != snapshot
+            or row.waybill
+            or issue.waybill
+            or row.carrier_ref
+        ):
+            raise conflict()
+        await db.delete(row)
+        await db.flush()
+        record, credential = await reserve(db, issue, user, body, asked)
+        record.request_data = {**record.request_data, "first_date": since}
+        result = await send_once(db, record, credential)
+        if result.refused:
+            raise _refusal(409, "np_refused", "Nova Poshta refused the waybill. Check the shipment and try again.")
+        return result
     if row:
         if row.owner != user.account_identity or row.operation != str(body.operation) or row.waybill != issue.waybill:
             raise conflict()
@@ -377,21 +499,25 @@ async def attach(db, issue_id, user, body):
         )
         match = [d for d in docs if str(d.get("IntDocNumber")) == body.number]
         if len(match) != 1 or match[0].get("DeletionMark") not in (False, 0, "0"):
-            raise conflict()
+            raise _refusal(409, "np_number", "Check the waybill number and its status in Nova Poshta.")
         doc = match[0]
         ref = str(UUID(doc["Ref"]))
         places = int(doc["SeatsAmount"])
         recipient_phone = str(doc["RecipientsPhone"]).lstrip("+")
     except (KeyError, ValueError, AttributeError, TypeError, np.Unavailable):
-        raise conflict() from None
+        raise _refusal(
+            502, "np_unavailable", "Nova Poshta did not confirm the data. Check the carrier account before retrying."
+        ) from None
     issue, row = await locked(db, issue_id)
     if expected != (issue.waybill, row and row.operation, row and row.waybill) or (row and row.owner != owner):
         raise conflict()
-    if await key_for(db, owner) != credential or not 1 <= places <= 1000 or recipient_phone != phone(issue):
+    if recipient_phone != phone(issue):
+        raise _refusal(409, "np_phone", "Check the recipient phone against the dispatch note.")
+    if await key_for(db, owner) != credential or not 1 <= places <= 1000:
         raise conflict()
     await check_reports(db, issue, body.number)
     if issue.packing and sum(b["count"] for b in issue.packing["groups"]) != places:
-        raise conflict()
+        raise _refusal(409, "np_boxes", "The packing differs from the dispatch note. Check the boxes and quantities.")
     if row and not row.waybill and not status(row).refused:
         if doc.get("InfoRegClientBarcodes") != row.operation or row.places != places:
             raise conflict()

@@ -134,6 +134,11 @@
     "column": "shipping_boxes",
     "policy": "This person's own box sizes: names, millimetres and grams. It names no row, and goes with the account."
   },
+  "np_bookings.request_data": {
+    "table": "np_bookings",
+    "column": "request_data",
+    "policy": "Carrier fields, the quote and the dispatch location name. No references to library or archive content."
+  },
   "users.np_origins": {
     "table": "users",
     "column": "np_origins",

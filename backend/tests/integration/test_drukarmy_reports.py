@@ -640,6 +640,22 @@ async def test_tried_again(ships):
     assert (ships.quantities_there(), await ships.states()) == ([8], ["there"])
 
 
+async def test_pending_carrier_reservation_explains_why_change_is_blocked(ships):
+    from uuid import uuid4
+
+    from backend.app.models.stock_issue import NpBooking
+
+    await not_accepted(ships)
+    ships.db.add(
+        NpBooking(
+            issue_id=ships.issue, owner=ships.user.account_identity, operation=str(uuid4()), places=1, request_data={}
+        )
+    )
+    await ships.db.commit()
+    (photo,) = await ships.photos()
+    refused(await ships.does("change", method="np", photos=[photo], waybill="59000000000001"), 409, "np_pending")
+
+
 async def test_changed(ships):
     await not_accepted(ships)
     before = (await ships.report_row()).id

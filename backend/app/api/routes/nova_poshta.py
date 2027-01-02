@@ -167,6 +167,13 @@ async def create(
     return await np_booking.book(db, issue_id, user, body)
 
 
+@router.post("/issues/{issue_id}/release", status_code=204)
+async def release_booking(
+    issue_id: int, operation: UUID = Body(embed=True), user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> None:
+    await np_booking.release(db, issue_id, user, operation)
+
+
 @router.post("/issues/{issue_id}/retry")
 async def retry_booking(
     issue_id: int, operation: UUID = Body(embed=True), user: User = Depends(shipper), db: AsyncSession = Depends(get_db)

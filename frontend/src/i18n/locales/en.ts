@@ -5473,6 +5473,8 @@ export default {
     kept: "Could not replace the key. Previous key kept. Check the new key and service availability.",
   },
   npBill: {
+    release: "Check and release reservation",
+    confirmRelease: "Check your Nova Poshta account first. If there is a waybill, link its number. Check for duplicates and release the reservation without creating a waybill?",
     retry: "Retry waybill creation",
     recover: "Dispatch saved. Check the payment method. Verify Nova Poshta documents and retry this waybill without issuing stock again?",
     blocked: "Check the carrier documents, tariff and sender settings. Do not issue stock again.",

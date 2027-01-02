@@ -2,7 +2,7 @@ import { newOperationId } from '../../utils/swapCompatibility';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../api/client';
+import { api, ApiError } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../Button';
 
@@ -34,6 +34,12 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
     },
     onError: () => void query.refetch(),
   });
+  const release = useMutation({
+    retry: false,
+    mutationFn: (operation: string) => api.releaseNpBooking(id, operation),
+    onSettled: () => void query.refetch(),
+  });
+  const failure = release.error ?? retry.error ?? link.error ?? query.error;
   if (!user) return null;
   return (
     <>
@@ -43,19 +49,28 @@ export function NpWaybill({ id, waybill }: { id: number; waybill: string | null 
         <p>{t('npBill.recover')}</p>
         <Button type="button" disabled={retry.isPending || link.isPending || query.isFetching}
           onClick={() => {
-            if (query.data?.operation && window.confirm(t('npBill.recover'))) retry.mutate(query.data.operation);
+            if (query.data?.operation && window.confirm(t('npBill.recover'))) { link.reset(); retry.mutate(query.data.operation); }
           }}>{t('npBill.retry')}</Button>
-        {retry.isError && <p role="alert">{t('npBill.blocked')}</p>}
       </>}
-      {query.data?.needs_check && <p role="alert">{t('npBill.unknown')}</p>}
+      {query.data?.needs_check && <>
+        <p role="alert">{t('npBill.unknown')}</p>
+        <Button type="button" size="sm" variant="secondary"
+          disabled={release.isPending || link.isPending || query.isFetching}
+          onClick={() => {
+            if (query.data?.operation && window.confirm(t('npBill.confirmRelease'))) {
+              link.reset();
+              release.mutate(query.data.operation);
+            }
+          }}>{t('npBill.release')}</Button>
+      </>}
       {query.data?.waybill ? <><p>{t('npBill.linked', { number: query.data.waybill, places: query.data.places })}</p></> :
         query.isSuccess && <div className="flex flex-wrap items-center gap-2">
           <input className="rounded border border-bambu-gray/40 bg-bambu-dark p-2 text-white" inputMode="numeric"
             aria-label={t('npBill.number')} maxLength={14} value={number} onChange={e => setNumber(e.target.value.trim())} />
-          <Button type="button" size="sm" variant="secondary" disabled={link.isPending || retry.isPending || !/^[0-9]{14}$/.test(number)}
-            onClick={() => link.mutate()}>{t('npBill.attach')}</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={link.isPending || retry.isPending || release.isPending || query.isFetching || !/^[0-9]{14}$/.test(number)}
+            onClick={() => { release.reset(); retry.reset(); link.mutate(); }}>{t('npBill.attach')}</Button>
         </div>}
-      {(query.isError || link.isError) && <p role="alert">{t('npBill.error')}</p>}
+      {failure && <p role="alert">{failure instanceof ApiError ? failure.message : t(retry.isError ? 'npBill.blocked' : 'npBill.error')}</p>}
     </details>
     </>
   );
