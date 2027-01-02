@@ -592,8 +592,10 @@ class LiveAuthority:
                         None if scope is None else frozenset(scope),
                         principal.user.id,
                         c.account_identity,
+                        # Of a key alone: nobody else is asked for them, and of a person ``printers`` holds only
+                        # those whose camera is open – every picture would look like a change of what they may see.
                         ()
-                        if scope is None
+                        if scope is None or principal.api_key is None
                         else tuple(sorted((pid, printers[pid].connector_identity) for pid in scope if pid in printers)),
                     )
                     if d.resource_kind is not None:

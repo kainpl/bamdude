@@ -159,6 +159,8 @@ Thanks to @mikeburbey also for [PR #174](https://github.com/kainpl/bamdude/pull/
 
 ### Fixed
 
+- **Live updates no longer break off when a person limited to some printers opens a camera.** Each time a camera view or picture opened or closed, BamDude took it for a change of what that person may see, and their open pages lost the live connection for a moment and loaded everything again.
+
 - **The Print window lists printers in natural order.** Mini-2 comes before Mini-10, including after **Show all**. Selecting all printers still sends the jobs in the same order as before. Thanks to @UVCXanth for [PR #177](https://github.com/kainpl/bamdude/pull/177).
 
 - **BamDude no longer stands still while it downloads slicer profiles.** On SQLite, the first **Assemble project** with a preset whose base profiles were not here yet, an import of presets or a refresh of the base profiles kept the database to itself until GitHub had answered every request, for tens of seconds, and other changes failed meanwhile with *database is locked*. And a refresh without internet no longer says that the profiles were refreshed.

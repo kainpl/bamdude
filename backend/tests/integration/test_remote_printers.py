@@ -9,6 +9,7 @@ from backend.app.core import database, printer_scope
 from backend.app.core.remote_arrival import arriving_from_afar
 from backend.app.models.cloud_link import CloudLink, CloudLinkPrinter
 from backend.app.models.group import Group, group_printers
+from backend.app.models.printer import Printer
 from backend.app.models.user import User
 from backend.app.services import live_authority
 from backend.app.services.cloud_link import store
@@ -115,6 +116,34 @@ async def test_an_open_socket_stops_showing_a_printer_that_lost_its_place(async_
     finally:
         for handle in handles.values():
             runtime.release(handle)
+
+
+@pytest.mark.parametrize("remote", [True, False], ids=["from afar", "at home, limited to some printers"])
+async def test_a_camera_somebody_opens_changes_nothing_for_their_open_socket(db_session, farm, remote):
+    """What a socket may show is compared every second: a difference closes it, and the page loads everything anew."""
+    team = Group(name="Team", permissions=["printers:read", "camera:view", "websocket:connect"], restrict_printers=True)
+    person = User(username="worker", password_hash="x", role="user", groups=[team])
+    db_session.add(person)
+    await db_session.flush()
+    await db_session.execute(insert(group_printers), [{"group_id": team.id, "printer_id": one} for one in farm[:2]])
+    await db_session.commit()
+    capture = (await sign_in(db_session, person, remote=remote)).capture
+    identity = await db_session.scalar(select(Printer.connector_identity).where(Printer.id == farm[0]))
+    runtime, until = live_authority.LiveAuthority(), time.monotonic() + 60
+    socket = runtime.register(live_authority.LiveDescriptor(capture, ("websocket:connect",), expires=until))
+    camera = runtime.register(
+        live_authority.LiveDescriptor(
+            capture, ("camera:view",), expires=until, printer_id=farm[0], printer_identity=identity
+        )
+    )
+    try:
+        alone, _ = await runtime._read([socket])
+        beside, _ = await runtime._read([socket, camera])
+        assert alone[socket][0].printers == frozenset(farm[:2])
+        assert beside[socket][0] == alone[socket][0]
+    finally:
+        runtime.release(socket)
+        runtime.release(camera)
 
 
 async def test_a_job_put_from_afar_may_go_to_any_printer(async_client, db_session, farm, admin):
