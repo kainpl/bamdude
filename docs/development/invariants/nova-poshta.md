@@ -29,3 +29,13 @@ Inside the dispatch transaction compare the account, key, sender location, phone
 A local administrator may release an unknown reservation only if the owner is gone or inactive. Require confirmation, use the administrator's own key, recheck ownership and record the decision. This grants no access to link or retry on another account.
 
 Guard: `test_order_fulfilment_api.py`, `test_np_directory.py`, `test_np_booking.py`, `test_drukarmy_reports.py`. Vault: `inv-np-asked-before-the-dispatch-writes`.
+
+## Saved parcel documents belong to the dispatch note and never change
+
+Only the signed-in operator allowed to issue goods may save or read a sticker. Save only the server-rendered PDF after rechecking the report and the locked dispatch note. Keep one version per issue, kind, place and version number. Place zero covers the whole batch. A repeat reads the current version without contacting PrintArmy.
+
+Compare the Nova Poshta number through `drukarmy_shipping.key` and store that key. Retire versions when the number changes, even if the first number later returns. A change of formatting keeps them current. Historical downloads remain available for the life of the dispatch note.
+
+The PDFs contain the recipient's name, phone number and address and are part of every database backup.
+
+Guard: `test_drukarmy_shipping_api.py`.

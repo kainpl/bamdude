@@ -16,6 +16,7 @@ import { goesNow } from './parcels';
 import { ReportDialog } from './ReportDialog';
 import { useParcelWords } from './requestText';
 import type { SiteParcel } from './useShipReport';
+import { ParcelDocuments } from './ParcelDocuments';
 
 /** Only an explicit press reads PrintArmy. Keep the PDF out of the query cache. */
 function ParcelSticker({ reportId }: { reportId: number }) {
@@ -124,6 +125,8 @@ function Parcel({ parcel, of, onEdit }: { parcel: DrukArmyShipment; of?: Of; onE
     onSettled: refresh,
   });
   const { report_id: reportId, issue_id: issueId, asks, actions, quantity, code, waybill, waybill_there: waybillThere } = parcel;
+  const number = waybill?.replace(/[ .-]/g, '');
+  const stickerNumber = !held && !waybillThere && number && /^\d{14}$/.test(number) ? number : null;
   const button = (label: string, run: () => void) => (
     <Button key={label} size="sm" variant="secondary" onClick={run} disabled={press.isPending}>{label}</Button>
   );
@@ -202,8 +205,12 @@ function Parcel({ parcel, of, onEdit }: { parcel: DrukArmyShipment; of?: Of; onE
         </p>
       )}
       {of?.block.shipping && !held && parcel.state === 'there' && parcel.method === 'np'
-        && reportId !== null && issueId !== null && waybill && /^\d{14}$/.test(waybill.replace(/[ .-]/g, '')) && !waybillThere && (
+        && reportId !== null && issueId !== null && stickerNumber && (
         <ParcelSticker key={`${reportId}-${waybill}`} reportId={reportId} />
+      )}
+      {of?.block.shipping && reportId !== null && issueId !== null && parcel.method === 'np' && parcel.state === 'there' && (
+        <ParcelDocuments key={`${reportId}-${waybill}-${waybillThere}`} reportId={reportId}
+          waybill={stickerNumber} />
       )}
       {todo.length > 0 && <div className="flex flex-wrap gap-2">{todo.map((action) => shown[action]())}</div>}
       <BatchPhotoList photos={parcel.photos} canDelete={Boolean(of?.block.shipping)} />

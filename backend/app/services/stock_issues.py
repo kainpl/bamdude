@@ -30,7 +30,7 @@ from backend.app.models.part_stock import ProductPartStockMovement
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.project import Project
 from backend.app.models.settings import Settings
-from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, StockIssue, StockIssueLine
+from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, ParcelDocument, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.shipping_boxes import BoxSize, Packing
 from backend.app.services import product_skus
@@ -199,8 +199,15 @@ async def update(db: AsyncSession, issue: StockIssue, *, waybill: object = UNSET
             if (pending and new_waybill) or (not pending and shipping_key(new_waybill, "np") != reservation.waybill):
                 await db.delete(reservation)
         if issue.waybill != new_waybill:
+            changed = shipping_key(issue.waybill, "np") != shipping_key(new_waybill, "np")
             issue.waybill = new_waybill
             await db.flush()
+            if changed:
+                await db.execute(
+                    sa_update(ParcelDocument)
+                    .where(ParcelDocument.issue_id == issue.id, ParcelDocument.invalidated_at.is_(None))
+                    .values(invalidated_at=func.now())
+                )
     if note is not UNSET:
         issue.note = _clean(note)  # type: ignore[arg-type]
     await db.flush()
