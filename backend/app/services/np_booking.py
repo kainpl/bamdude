@@ -1,0 +1,413 @@
+"""A durable one-shot reservation. An interrupted save must be reconciled, never replayed."""
+
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from backend.app.models.drukarmy import DrukArmyReport, DrukArmyTake
+from backend.app.models.stock_issue import NpBooking, StockIssue
+from backend.app.models.user import User
+from backend.app.schemas.np_booking import Attach as Attach, Create as Create, Status as Status
+from backend.app.schemas.shipping_boxes import Packing
+from backend.app.services import nova_poshta as np, np_quote, stock_issues
+from backend.app.services.drukarmy_shipping import key
+
+
+def status(row: NpBooking) -> Status:
+    refused = not row.waybill and row.request_data.get("refused") is True
+    return Status(
+        issue_id=row.issue_id,
+        operation=row.operation,
+        waybill=row.waybill,
+        places=row.places,
+        needs_check=row.waybill is None and not refused,
+        refused=refused,
+        can_retry=refused and enabled() and "origin" in row.request_data,
+    )
+
+
+def enabled():
+    return os.getenv("BAMDUDE_NP_CREATE") == "1"
+
+
+def conflict():
+    return HTTPException(409, "Check this dispatch and its existing carrier document before continuing.")
+
+
+async def locked(db, issue_id):
+    issue = await db.scalar(
+        select(StockIssue).where(StockIssue.id == issue_id).with_for_update().execution_options(populate_existing=True)
+    )
+    if issue is None:
+        raise HTTPException(404, "Issue not found")
+    row = await db.get(NpBooking, issue_id, populate_existing=True)
+    return issue, row
+
+
+async def key_for(db, owner):
+    return await db.scalar(select(User.np_secret).where(User.account_identity == owner))
+
+
+async def check_reports(db, issue, number=None):
+    if not issue.project_id:
+        return
+    reports = (
+        await db.scalars(
+            select(DrukArmyReport)
+            .join(DrukArmyTake)
+            .where(
+                DrukArmyTake.project_id == issue.project_id,
+                (DrukArmyReport.issue_id == issue.id) | DrukArmyReport.issue_id.is_(None),
+            )
+        )
+    ).all()
+    for report in reports:
+        if report.state == "dropped":
+            continue
+        if report.issue_id != issue.id:
+            if not number:
+                raise conflict()
+            continue
+        if report.method != "np" or (report.da_waybill and key(report.da_waybill, "np") != number):
+            raise conflict()
+        if not number and (report.state != "refused" or report.sent_at or report.da_id):
+            raise conflict()
+
+
+def phone(issue):
+    return normalized_phone(issue.recipient_phone)
+
+
+def normalized_phone(value):
+    digits = "".join(c for c in value or "" if c in "0123456789")
+    if len(digits) == 10 and digits.startswith("0"):
+        digits = "38" + digits
+    if not digits.startswith("380") or len(digits) != 12:
+        raise conflict()
+    return digits
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Asked:
+    """What the carrier priced. Recheck the same account, origin, phone and packing under the write lock."""
+
+    owner: str
+    credential: str | None
+    origin: np.Origin
+    props: dict
+    estimate: np_quote.Estimate
+
+
+async def _account(db, owner, name, *, lock=False):
+    query = select(User.np_origins, User.np_secret).where(User.account_identity == owner, User.is_active.is_(True))
+    account = (await db.execute(query.with_for_update() if lock else query)).first()
+    if account:
+        origin = next((np.Origin.model_validate(o) for o in account[0] or [] if o["name"] == name), None)
+        if origin:
+            return origin, account[1]
+    raise conflict()
+
+
+async def ask(db, actor, body: Create, recipient_phone) -> Asked:
+    """Call before taking the note's lock or applying a dispatch. Never send a document here."""
+    if not enabled():
+        raise HTTPException(403, "Nova Poshta creation is disabled.")
+    route = body.route
+    owner = actor.account_identity
+    origin, credential = await _account(db, owner, route.origin)
+    recipient_phone = normalized_phone(recipient_phone)
+    await db.commit()
+    estimate = await np_quote.estimate(credential, origin, route)
+    if estimate.issues or estimate.cost_uah != body.expected_uah:
+        raise conflict()
+    try:
+        contacts = await np.call(
+            credential, "Counterparty", "getCounterpartyContactPersons", {"Ref": str(body.recipient)}
+        )
+    except np.Unavailable:
+        raise conflict() from None
+    if not any(
+        c.get("Ref") == str(body.contact) and str(c.get("Phones", "")).lstrip("+") == recipient_phone for c in contacts
+    ):
+        raise conflict()
+    props = np_quote.properties(route, origin, estimate)
+    props.update(
+        Sender=str(origin.sender),
+        SenderAddress=str(origin.address),
+        ContactSender=str(origin.contact),
+        SendersPhone=origin.phone,
+        Recipient=str(body.recipient),
+        RecipientAddress=str(route.branch),
+        ContactRecipient=str(body.contact),
+        RecipientsPhone=recipient_phone,
+        Description=body.description.strip(),
+        PayerType=origin.payer,
+        PaymentMethod=origin.payment,
+        DateTime=datetime.now(ZoneInfo("Europe/Kyiv")).strftime("%d.%m.%Y"),
+        InfoRegClientBarcodes=str(body.operation),
+    )
+    return Asked(owner, credential, origin, props, estimate)
+
+
+async def reserve(db, issue, actor, body: Create, asked: Asked):
+    """Local checks only, in the same transaction as the issue."""
+    route = body.route
+    omitted = {"groups": {"__all__": {"remember"}}}
+    if (
+        not enabled()
+        or issue.waybill
+        or not issue.packing
+        or issue.units != route.units
+        or Packing.model_validate(issue.packing).model_dump(exclude=omitted)
+        != route.packing.model_dump(exclude=omitted)
+        or phone(issue) != asked.props["RecipientsPhone"]
+        or asked.owner != actor.account_identity
+        or await _account(db, asked.owner, route.origin, lock=True) != (asked.origin, asked.credential)
+    ):
+        raise conflict()
+    await check_reports(db, issue)
+    props, estimate, credential = asked.props, asked.estimate, asked.credential
+    record = NpBooking(
+        issue_id=issue.id,
+        operation=str(body.operation),
+        owner=actor.account_identity,
+        request_data={"props": props, "estimate": estimate.model_dump(mode="json"), "origin": route.origin},
+        places=estimate.places,
+    )
+    db.add(record)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise conflict() from None
+    return record, credential
+
+
+async def finish(db, issue, row, ref, number):
+    if issue.waybill and key(issue.waybill, "np") != number:
+        raise conflict()
+    if await db.scalar(select(StockIssue.id).where(StockIssue.id != issue.id, StockIssue.waybill == number).limit(1)):
+        raise conflict()
+    row.carrier_ref = ref
+    row.waybill = number
+    try:
+        await stock_issues.update(db, issue, waybill=number)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise conflict() from None
+    return status(row)
+
+
+async def send_once(db, row, credential):
+    # Only the request which inserted the unique row can reach save.
+    await db.commit()
+    try:
+        docs = await np.call(credential, "InternetDocument", "save", row.request_data["props"])
+        if len(docs) != 1:
+            return status(row)
+        number = Attach(number=str(docs[0]["IntDocNumber"]), operation=row.operation).number
+        ref = str(UUID(docs[0]["Ref"]))
+    except np.Rejected:
+        # Only success:false is a refusal. A lost or contradictory answer stays fenced.
+        operation = row.operation
+        _, current = await locked(db, row.issue_id)
+        if not current or current.operation != operation:
+            raise conflict() from None
+        if current.waybill:
+            return status(current)
+        current.request_data = {**current.request_data, "refused": True}
+        refused = status(current)
+        await db.commit()
+        return refused
+    except (np.Unavailable, KeyError, TypeError, ValueError, AttributeError):
+        return status(row)
+    operation = row.operation
+    issue, current = await locked(db, row.issue_id)
+    if not current or current.operation != operation:
+        raise conflict()
+    if current.waybill:
+        return status(current)
+    return await finish(db, issue, current, ref, number)
+
+
+async def verify_no_duplicate(credential, props, since):
+    """Check complete Kyiv days, including the original request. Fail closed on partial replies."""
+    now = datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    try:
+        first = datetime.strptime(since, "%d.%m.%Y").date()
+        if not 0 <= (now - first).days <= 6:
+            raise conflict()
+        reply = await np._response(
+            np._key(credential),
+            "InternetDocument",
+            "getDocumentList",
+            {"DateTimeFrom": since, "DateTimeTo": now.strftime("%d.%m.%Y"), "GetFullList": "1"},
+        )
+        docs = reply["data"]
+        if reply.get("warnings") or str(reply["info"]["totalCount"]) != str(len(docs)):
+            raise conflict()
+        for doc in docs:
+            if (
+                not doc.get("IntDocNumber")
+                or doc.get("InfoRegClientBarcodes") == props["InfoRegClientBarcodes"]
+                or normalized_phone(doc.get("RecipientsPhone")) == props["RecipientsPhone"]
+            ):
+                raise conflict()
+    except (np.Unavailable, TypeError, ValueError, KeyError, AttributeError):
+        raise conflict() from None
+
+
+async def retry(db, issue_id, user, operation):
+    """Repeat only an explicit refusal. Never replay a pending or ambiguous save."""
+    issue, row = await locked(db, issue_id)
+    if (
+        not row
+        or issue.waybill
+        or row.waybill
+        or row.carrier_ref
+        or row.owner != user.account_identity
+        or row.operation != str(operation)
+        or not status(row).can_retry
+    ):
+        raise conflict()
+    snapshot = row.request_data
+    props = snapshot["props"]
+    if phone(issue) != props["RecipientsPhone"]:
+        raise conflict()
+    since = snapshot.get("first_date", props["DateTime"])
+    body = Create(
+        operation=uuid4(),
+        recipient=props["Recipient"],
+        contact=props["ContactRecipient"],
+        description=props["Description"],
+        expected_uah=snapshot["estimate"]["cost_uah"],
+        route=np_quote.Route(
+            origin=snapshot["origin"],
+            city=props["CityRecipient"],
+            branch=props["RecipientAddress"],
+            units=issue.units,
+            packing=issue.packing,
+            declared_uah=int(props["Cost"]),
+        ),
+    )
+    await check_reports(db, issue)
+    await db.commit()
+    asked = await ask(db, user, body, props["RecipientsPhone"])
+    # A corrected payment method is allowed. Keep the priced parties, packing and payer unchanged.
+    if any(
+        v != asked.props.get(k)
+        for k, v in props.items()
+        if k not in {"DateTime", "InfoRegClientBarcodes", "PaymentMethod"}
+    ):
+        raise conflict()
+    await verify_no_duplicate(asked.credential, props, since)
+    issue, row = await locked(db, issue_id)
+    if (
+        not row
+        or issue.waybill
+        or row.waybill
+        or row.carrier_ref
+        or row.owner != user.account_identity
+        or row.operation != str(operation)
+        or row.request_data != snapshot
+    ):
+        raise conflict()
+    await db.delete(row)
+    await db.flush()
+    record, credential = await reserve(db, issue, user, body, asked)
+    record.request_data = {**record.request_data, "first_date": since}
+    return await send_once(db, record, credential)
+
+
+async def book(db, issue_id, user, body):
+    issue = await db.get(StockIssue, issue_id)
+    if not issue:
+        raise HTTPException(404, "Issue not found")
+    row = await db.get(NpBooking, issue_id)
+    if row:
+        if row.owner != user.account_identity or row.operation != str(body.operation) or row.waybill != issue.waybill:
+            raise conflict()
+        return status(row)
+    if issue.waybill:
+        raise conflict()
+    asked = await ask(db, user, body, issue.recipient_phone)
+    issue, row = await locked(db, issue_id)
+    if row:
+        if row.owner != user.account_identity or row.operation != str(body.operation) or row.waybill != issue.waybill:
+            raise conflict()
+        return status(row)
+    record, credential = await reserve(db, issue, user, body, asked)
+    result = await send_once(db, record, credential)
+    if result.refused:
+        raise HTTPException(
+            409,
+            {"error": "np_refused", "message": "Nova Poshta refused the waybill. Check the shipment and try again."},
+        )
+    return result
+
+
+async def attach(db, issue_id, user, body):
+    issue = await db.get(StockIssue, issue_id)
+    if issue is None:
+        raise HTTPException(404, "Issue not found")
+    owner = user.account_identity
+    row = await db.get(NpBooking, issue_id)
+    if row and row.owner != owner:
+        raise conflict()
+    if row and row.waybill and issue.waybill == row.waybill:
+        if row.waybill == body.number and row.operation == str(body.operation):
+            return status(row)
+        raise conflict()
+    if row and not row.waybill and not status(row).refused and row.operation != str(body.operation):
+        raise conflict()
+    await check_reports(db, issue, body.number)
+    expected = (issue.waybill, row and row.operation, row and row.waybill)
+    credential = await key_for(db, owner)
+    await db.commit()
+    try:
+        docs = await np.call(
+            credential, "InternetDocument", "getDocumentList", {"IntDocNumber": body.number, "GetFullList": "1"}
+        )
+        match = [d for d in docs if str(d.get("IntDocNumber")) == body.number]
+        if len(match) != 1 or match[0].get("DeletionMark") not in (False, 0, "0"):
+            raise conflict()
+        doc = match[0]
+        ref = str(UUID(doc["Ref"]))
+        places = int(doc["SeatsAmount"])
+        recipient_phone = str(doc["RecipientsPhone"]).lstrip("+")
+    except (KeyError, ValueError, AttributeError, TypeError, np.Unavailable):
+        raise conflict() from None
+    issue, row = await locked(db, issue_id)
+    if expected != (issue.waybill, row and row.operation, row and row.waybill) or (row and row.owner != owner):
+        raise conflict()
+    if await key_for(db, owner) != credential or not 1 <= places <= 1000 or recipient_phone != phone(issue):
+        raise conflict()
+    await check_reports(db, issue, body.number)
+    if issue.packing and sum(b["count"] for b in issue.packing["groups"]) != places:
+        raise conflict()
+    if row and not row.waybill and not status(row).refused:
+        if doc.get("InfoRegClientBarcodes") != row.operation or row.places != places:
+            raise conflict()
+    else:
+        # A correction on the note retired the old document. Its price, payment and tracking belong to it.
+        if row:
+            if not status(row).refused and (issue.waybill != body.number or row.operation == str(body.operation)):
+                raise conflict()
+            await db.delete(row)
+            await db.flush()
+        row = NpBooking(
+            issue_id=issue.id,
+            operation=str(body.operation),
+            owner=owner,
+            places=places,
+            request_data={"attached": True},
+        )
+        db.add(row)
+    return await finish(db, issue, row, ref, body.number)

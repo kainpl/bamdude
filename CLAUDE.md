@@ -236,6 +236,8 @@ build when the rule is broken. `Vault: inv-x` is the maintainer's note
 
 ### Nova Poshta · [full text](docs/development/invariants/nova-poshta.md)
 
+- **Retry only a confirmed refusal on the original dispatch.** (`services/np_booking.py`). Keep ambiguous saves fenced. Guard: `test_np_booking.py`.
+
 - **Each shipper owns their key and dispatch locations.** (`services/nova_poshta.py`). Verify a replacement against the saved directory without holding a database transaction. Guard: `test_nova_poshta.py`.
 
 - **One declared value covers the whole waybill.** Use the saved total or the amount entered for this shipment. Guard: `test_np_quote.py`.

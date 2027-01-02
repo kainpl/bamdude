@@ -9,6 +9,8 @@ import { Button } from '../../components/Button';
 import { formatDateTime } from '../../utils/date';
 import type { DateFormat, TimeFormat } from '../../utils/date';
 import { DispatchNoteSheet } from '../../components/stock/DispatchNoteSheet';
+import { NpWaybill } from '../../components/stock/NpWaybill';
+import { canIssue } from '../../utils/workshopRights';
 import { WaybillEditor } from '../../components/stock/WaybillEditor';
 import { LoadFailedNote } from '../../components/workshop/LoadFailedNote';
 import { RefreshFailedNote } from '../../components/workshop/RefreshFailedNote';
@@ -147,6 +149,8 @@ export function DispatchNotePage() {
               ))}
             </p>
             <WaybillEditor noteId={note.id} waybill={note.waybill} canEdit={hasPermission('stock:move')} />
+            {hasPermission('orders:read') && canIssue(hasPermission) &&
+              <NpWaybill key={note.id} id={note.id} waybill={note.waybill} />}
           </div>
           <Button onClick={() => window.print()}>
             <Printer className="w-4 h-4" />
