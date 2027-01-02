@@ -18,7 +18,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.app.services.printer_feed_snapshot import FeedSource
-from backend.app.services.slicer_api import ResolvedProfile, SlicerApiServerError, SliceResult
+from backend.app.services.slicer_api import ResolvedProfile, SidecarVersion, SlicerApiServerError, SliceResult
 from backend.tests.unit.services.test_slice_hotend_rack_3987 import REPORT, RackManager
 from backend.tests.unit.services.test_slice_nozzle_plan_build import Manager
 from backend.tests.unit.services.test_slice_nozzle_plan_flow import H2D_VALUES, H3C_VALUES
@@ -67,7 +67,7 @@ def sliced() -> SliceResult:
 class Sidecar:
     """Records every slice; ``failures`` are raised by the first slices, in order."""
 
-    def __init__(self, failures=(), health=(True, 5)):
+    def __init__(self, failures=(), health=(True, SidecarVersion(1, 5))):
         self.failures = list(failures)
         self.health = health
         self.calls: list[dict] = []
@@ -185,15 +185,15 @@ async def test_a_direct_racks_hotends_go_in_place_of_the_flow(db_session, printe
     manager = RackManager()
     manager.add(printer.id, REPORT)
     source = source_3mf(model="Bambu Lab H3C")
-    sidecar = RackSidecar(health=(True, 8))
+    sidecar = RackSidecar(health=(True, SidecarVersion(1, 8)))
     await run(db_session, slice_request(plate=1), sidecar, source=source, manager=manager)
     [call] = sidecar.calls
     assert call["hotend_rack"].volume_types == ("Standard",) * 7 + ("TPU285", "Standard")
     assert "nozzle_volume_type" not in call and "filament_map" not in call
-    older = RackSidecar(health=(True, 7))
+    older = RackSidecar(health=(True, SidecarVersion(1, 7)))
     await run(db_session, slice_request(plate=1), older, source=source, manager=manager)
     assert "hotend_rack" not in older.calls[0]
-    named = RackSidecar(health=(True, 8))
+    named = RackSidecar(health=(True, SidecarVersion(1, 8)))
     await run(db_session, slice_request(plate=1, nozzle_volume_type=["TPU285"]), named, source=source, manager=manager)
     assert "hotend_rack" not in named.calls[0] and named.calls[0]["nozzle_volume_type"] == ["TPU285"]
 
@@ -204,7 +204,7 @@ async def test_a_slice_that_fails_on_its_spools_hotends_is_left_to_the_slicer(db
     manager = RackManager()
     manager.add(printer.id, REPORT)
     source = source_3mf(model="Bambu Lab H3C")
-    sidecar = RackSidecar(health=(True, 8), failures=["crash"])
+    sidecar = RackSidecar(health=(True, SidecarVersion(1, 8)), failures=["crash"])
     await run(db_session, slice_request(plate=1), sidecar, source=source, manager=manager)
     first, second = (call["hotend_rack"] for call in sidecar.calls)
     assert first.filaments == (1,) and second.filaments is None
@@ -327,7 +327,7 @@ async def test_all_null_flow_list_is_not_sent_and_blocks_nothing(db_session, rig
 async def test_person_sides_on_sidecar_2_fail_outdated(db_session):
     from fastapi import HTTPException
 
-    sidecar = Sidecar(health=(True, 2))
+    sidecar = Sidecar(health=(True, SidecarVersion(1, 2)))
     with pytest.raises(HTTPException) as raised:
         await run(db_session, slice_request(plate=1, filament_map=[2]), sidecar)
     assert raised.value.status_code == 409 and sidecar.calls == []

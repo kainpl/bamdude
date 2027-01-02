@@ -22,7 +22,7 @@ from backend.app.services.local_slicer.bundle import Bundle
 from backend.app.services.local_slicer.discovery import Installed
 from backend.app.services.local_slicer.private_folder import private_folder
 from backend.app.services.preview_process import PreviewProcess
-from backend.app.services.slicer_api import INSTALLED_MODEL_LIMIT_MB
+from backend.app.services.slicer_api import INSTALLED_MODEL_LIMIT_MB, sidecar_facts, sidecar_version_of
 from backend.app.services.slicer_routing import SlicerKind
 
 logger = logging.getLogger(__name__)
@@ -77,6 +77,7 @@ class Generation:
         self.installed = installed
         self.base_url: str | None = None
         self.bundle = bundle
+        self.node_version: str | None = None
         # Short: the slicer's own temporary paths are limited to 260 characters on Windows.
         self._folder = root / "run" / secrets.token_hex(4)
         self._ready_file = self._folder / "ready.json"
@@ -149,9 +150,10 @@ class Generation:
         self.base_url = f"http://127.0.0.1:{int(port)}"
         response = await self.client.get(f"{self.base_url}/health")
         health = response.json()
-        if response.status_code != 200 or health.get("sidecarVersion") != self.bundle.sidecar_version:
+        if response.status_code != 200 or sidecar_version_of(health) != self.bundle.sidecar_version:
             said = health.get("checks", {}).get("orcaslicer", {}).get("error")
             raise StartFailed(f"its health check answered {response.status_code}: {said or 'another service'}")
+        self.node_version = sidecar_facts(health)["sidecar_node_version"]
 
     @property
     def exit_code(self) -> int | None:

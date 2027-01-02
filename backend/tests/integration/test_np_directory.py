@@ -55,12 +55,12 @@ async def test_private_recipient_is_a_parent_not_a_contact(monkeypatch, case):
     req = np.DirectoryRequest(kind="recipients", query="приклад тест", page=2 if case == "second" else 1)
     rows = await np.lookup("fixture", req)
     if case in ("named", "match"):
-        assert rows == [np.Entry(ref=owner, name="Приклад Тест")]
+        assert rows == [np.Entry(ref=owner, name="Приклад Тест", phone=person["Phones"] if case == "match" else None)]
     elif case in ("company", "second"):
         assert rows == []
     else:
         assert rows == [np.Entry(ref=owner, name="Приватна особа")]
-    assert len(calls) == (1 if case in ("named", "second") else 2 if case == "company" else 3)
+    assert len(calls) == (1 if case in ("named", "second") else 2 if case == "company" else 4 if case == "full" else 3)
     if case == "match":
         contacts = await np.lookup("fixture", np.DirectoryRequest(kind="contacts", parent=rows[0].ref))
         assert str(contacts[0].ref) == contact and contacts[0].phone == person["Phones"]
@@ -74,7 +74,7 @@ async def test_private_recipient_is_a_parent_not_a_contact(monkeypatch, case):
         ("getCounterparties", 429, True),
         ("save", 200, False),
         ("save", 429, False),
-        ("getDocumentPrice", 200, False),
+        ("getDocumentPrice", 200, True),
     ],
 )
 async def test_throttle_retry_only_reads(monkeypatch, method, status, again):
@@ -95,3 +95,39 @@ async def test_throttle_retry_only_reads(monkeypatch, method, status, again):
     with pytest.raises(np.Unavailable):
         await np.call("fernet:test", "Address" if method != "save" else "InternetDocument", method, {})
     assert attempts == [method] * (2 if again else 1)
+
+
+@pytest.mark.asyncio
+async def test_private_contact_with_patronymic_on_second_page(monkeypatch):
+    owner = uuid4()
+    contact = uuid4()
+    first = [{"Ref": str(uuid4()), "Description": "Other"} for _ in range(49)] + [{"Ref": "bad", "Description": "Bad"}]
+
+    async def read(secret, model, method, props):
+        if method == "getCounterparties":
+            if props["FindByString"] == "Приватна особа":
+                return [{"Ref": str(owner), "Description": "Приватна особа", "CounterpartyType": "PrivatePerson"}]
+            return []
+        assert method == "getCounterpartyContactPersons" and "FindByString" not in props
+        if props["Page"] == "1":
+            return first
+        assert props["Page"] == "2"
+        return [
+            {
+                "Ref": str(contact),
+                "Description": "Приклад Тест Іванович",
+                "FirstName": "Тест",
+                "LastName": "Приклад",
+                "Phones": "+38 (050) 000-00-00",
+            }
+        ]
+
+    monkeypatch.setattr(np, "call", read)
+    found = await np.lookup(None, np.DirectoryRequest(kind="recipients", query="Приклад Тест"))
+    assert found == [np.Entry(ref=owner, name="Приклад Тест", phone="380500000000")]
+    page = await np.lookup_page(None, np.DirectoryRequest(kind="contacts", parent=owner))
+    assert len(page.entries) == 49 and page.has_more
+    picked = await np.lookup_page(None, np.DirectoryRequest(kind="contacts", parent=owner, query="0500000000"))
+    assert [p.ref for p in picked.entries] == [contact] and not picked.has_more
+    wrong = await np.lookup_page(None, np.DirectoryRequest(kind="contacts", parent=owner, query="0500000001"))
+    assert not wrong.entries

@@ -39,6 +39,7 @@ from backend.app.utils.printer_models import is_nozzle_rack_model, known_printer
 
 if TYPE_CHECKING:
     from backend.app.services.printer_feed_snapshot import FeedSource
+    from backend.app.services.slicer_api import SidecarVersion
     from backend.app.utils.mixed_filaments import SlotMap
 
 logger = logging.getLogger(__name__)
@@ -1255,7 +1256,12 @@ async def _filament_flows(service, filament_json: str, printer_values: dict | No
 
 
 def _sidecar_gate(
-    version: int, answered: bool, flow: FlowDecision, maps: dict[int, MapDecision], profile, log: list[str]
+    version: SidecarVersion | None,
+    answered: bool,
+    flow: FlowDecision,
+    maps: dict[int, MapDecision],
+    profile,
+    log: list[str],
 ) -> tuple[FlowDecision, dict[int, MapDecision]]:
     """§6 «Старіший сайдкар»: what an older sidecar, or one that did not answer, can take."""
     from backend.app.services.slicer_api import SIDECAR_ALL_FLOWS_VERSION, SIDECAR_MAP_FLOW_VERSION
@@ -1277,7 +1283,7 @@ def _sidecar_gate(
         if hard_map or own_map or flow.explicit:
             raise HTTPException(503, SIDECAR_UNAVAILABLE_REFUSAL)
         return dropped("the slicer sidecar did not answer its health check")
-    if version < SIDECAR_MAP_FLOW_VERSION:
+    if version is None or version < SIDECAR_MAP_FLOW_VERSION:
         if hard_map or flow.explicit:
             raise HTTPException(409, SIDECAR_OUTDATED_REFUSAL)
         return dropped(f"the slicer sidecar (version {version or 'unknown'}) is too old for the nozzle fields")
@@ -1412,8 +1418,8 @@ async def build_plan(
         rack = plan_rack(profile, printers, filaments, needs, printed_sets, slicer=slicer, log=log)
     if flow.names is not None or rack is not None or any(d.sent is not None for d in maps.values()):
         answered, version = await service.health_version()
-        flow, maps = _sidecar_gate(version or 0, answered, flow, maps, profile, log)
-        if rack is not None and (not answered or (version or 0) < SIDECAR_RACK_VERSION):
+        flow, maps = _sidecar_gate(version, answered, flow, maps, profile, log)
+        if rack is not None and (version is None or version < SIDECAR_RACK_VERSION):
             if answered:
                 log.append(f"the slicer sidecar (version {version or 'unknown'}) is too old for the rack's hotends")
             rack = None

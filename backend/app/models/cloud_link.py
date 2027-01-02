@@ -10,13 +10,15 @@ actually crossed, which is the only way an operator can answer "what did the
 portal see" after the fact; folding it into the link row would keep a count and
 lose the history.
 
-Nothing here is a cache of portal state. Every column is a local decision or a
-local observation, so a portal that goes away leaves this instance intact.
+Every column is a local decision or a local observation, so a portal that goes
+away leaves this instance intact – except the places of the package
+(``slots_at``, ``places``, ``slot``): the portal's last answer, kept so that a
+printer without a place does not show up each time the portal is out of reach.
 """
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -67,6 +69,22 @@ class CloudLink(Base):
     last_connected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    #: When a person agreed to tell the portal the serials of the printers they
+    #: open. NULL – nobody has, and no serial leaves this farm.
+    serials_agreed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: When the portal last said who has a place. NULL – it does not count
+    #: them, and everything a person opened is shown.
+    slots_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: ``{total: {taken, of}, farm: {taken, of}, frees_at}`` of that answer.
+    places: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: A person's own switch: this farm may be opened from afar (m345). Off until somebody turns it on.
+    remote_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    #: Why BamDude turned it off by itself: ``someone_else``, ``page_differs``. NULL – a person did, or nobody.
+    remote_off_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    #: The portal's last list of what may be done from afar, to say what a new one widens. It opens nothing.
+    remote_actions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    #: The last notice that the package is ending: ``<its end>/<how long before it>``.
+    remote_end_told: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class CloudLinkPrinter(Base):
@@ -93,6 +111,11 @@ class CloudLinkPrinter(Base):
     printer_id: Mapped[int] = mapped_column(
         ForeignKey("printers.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
     )
+    #: The serial this printer has answered under. Another one on its card has
+    #: to be answered under anew.
+    proven_serial: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    #: The portal's word for it: ``ok`` has a place, any other says why not.
+    slot: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class CloudLinkAudit(Base):

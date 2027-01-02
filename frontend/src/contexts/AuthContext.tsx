@@ -2,6 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { ApiError, api, getAuthToken, setAuthToken } from '../api/client';
 import { ADMIN_ONLY_PERMISSIONS } from '../utils/adminOnlyPermissions';
 import type { Permission, UserResponse } from '../api/client';
+import { setFromAfar } from '../utils/fromAfar';
+import { reloadIfAnotherPage } from '../utils/remoteReload';
+
+/** From afar the package and the list of what may be done change while the page is open. */
+const REMOTE_RIGHTS_MS = 5 * 60_000;
 
 export interface AuthContextType {
   user: UserResponse | null;
@@ -51,6 +56,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // setAuthToken path that doesn't touch localStorage.
       const status = await api.getAuthStatus();
       if (!mountedRef.current) return;
+      setFromAfar(status.remote === true);
+      if (status.page_entry) reloadIfAnotherPage(status.page_entry);
       setRequiresSetup(status.requires_setup);
 
       // If setup is required, don't try to load a user - even a cached token
@@ -247,6 +254,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
   };
+
+  const fromAfar = user?.remote != null;
+  useEffect(() => {
+    if (!fromAfar) return;
+    const timer = setInterval(() => void refreshUser(), REMOTE_RIGHTS_MS);
+    return () => clearInterval(timer);
+  }, [fromAfar]);
 
   const refreshAuth = async () => {
     await checkAuthStatus();

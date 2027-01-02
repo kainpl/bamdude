@@ -3,6 +3,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { SlicerHealth, SystemInfo, ZigbeeDevice, ZigbeeStatus } from '../../api/client';
 import { isPassing } from '../../utils/installedSlicer';
+import { SidecarIdentity } from '../SidecarIdentity';
 import { StepPreviewComponentRow } from '../StepPreviewComponentRow';
 import { serviceStates, type ServiceId } from './attention';
 import { Code, InfoCard, ServiceRow, type Tone } from './parts';
@@ -56,6 +57,7 @@ function SlicerRow({ name, query, other }: { name: string; query: UseQueryResult
     >
       {data?.url && <p>{t('slicerHealth.address')}: <Code>{data.url}</Code></p>}
       {!data?.healthy && error && <p className="text-red-700 dark:text-red-400 [overflow-wrap:anywhere]">{error}</p>}
+      <SidecarIdentity health={data} />
       {installed && !!data.restarts && <p>{t('slicerSource.restarts')}: {data.restarts}</p>}
       <p className="text-xs">{t(installed ? 'slicerSource.description' : 'slicerHealth.sectionDescription')}</p>
     </ServiceRow>

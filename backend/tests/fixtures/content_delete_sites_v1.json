@@ -514,14 +514,6 @@
     },
     {
       "site": [
-        "api/routes/mfa.py::clear_failed_attempts",
-        "sqlalchemy.delete",
-        "backend.app.models.auth_ephemeral.AuthRateLimitEvent"
-      ],
-      "owner_policy": "Outside C parent purge: api/routes/mfa.py::clear_failed_attempts retains its domain-owned transaction and policy; any new or changed locator requires adjudication"
-    },
-    {
-      "site": [
         "api/routes/mfa.py::confirm_enable_email_otp",
         "sqlalchemy.delete",
         "backend.app.models.auth_ephemeral.AuthEphemeralToken"
@@ -1106,6 +1098,14 @@
     },
     {
       "site": [
+        "core/auth_lifetime.py::stage_end_remote_sessions",
+        "sqlalchemy.delete",
+        "backend.app.models.auth_ephemeral.AuthEphemeralToken"
+      ],
+      "owner_policy": "Outside C parent purge: core/auth_lifetime.py::stage_end_remote_sessions ends only the sessions opened from afar, in its caller's transaction; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "core/auth_lifetime.py::stage_end_sessions",
         "sqlalchemy.delete",
         "backend.app.models.auth_ephemeral.AuthEphemeralToken"
@@ -1634,6 +1634,22 @@
     },
     {
       "site": [
+        "services/drukarmy_samples.py::drop",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmySample"
+      ],
+      "owner_policy": "Outside C parent purge: services/drukarmy_samples.py::drop removes a test print nothing of which reached DrukArmy, on a person's press; its files are set free before it, and nothing else names it"
+    },
+    {
+      "site": [
+        "services/drukarmy_samples.py::forget_project",
+        "sqlalchemy.delete",
+        "backend.app.models.drukarmy.DrukArmySample"
+      ],
+      "owner_policy": "DrukArmy quality check (m343): services/drukarmy_samples.py::forget_project drops the test prints of an order about to go, in the order delete's own transaction and after its photos; what was sent of them stays with DrukArmy"
+    },
+    {
+      "site": [
         "services/drukarmy_sync.py::resume",
         "sqlalchemy.delete",
         "backend.app.models.settings.Settings"
@@ -1975,6 +1991,38 @@
         "self.ownership_model"
       ],
       "owner_policy": "Outside C parent purge: N48 drops Notify! ownership rows whose provider no longer exists (SQLite does not enforce the provider cascade); worker-owned transaction"
+    },
+    {
+      "site": [
+        "services/np_booking.py::attach",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Replace the outdated or refused booking under the dispatch lock after the carrier confirmed the replacement."
+    },
+    {
+      "site": [
+        "services/np_booking.py::book",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Replace a refused booking only after checking carrier history and locking the original dispatch again."
+    },
+    {
+      "site": [
+        "services/np_booking.py::release",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Remove only the requesting account’s ambiguous reservation after a complete negative carrier check and a locked comparison."
+    },
+    {
+      "site": [
+        "services/np_booking.py::retry",
+        "db.delete",
+        "row"
+      ],
+      "owner_policy": "Replace the explicitly refused reservation in the same transaction as the new reservation for the same dispatch."
     },
     {
       "site": [
@@ -2690,6 +2738,14 @@
     },
     {
       "site": [
+        "services/stock_issues.py::update",
+        "db.delete",
+        "reservation"
+      ],
+      "owner_policy": "A manual number supersedes an explicitly refused booking inside the stock issue transaction."
+    },
+    {
+      "site": [
         "services/telegram_handlers/maintenance_handlers.py::_strip_notification_button",
         "msg.delete",
         ""
@@ -3293,6 +3349,13 @@
     },
     {
       "site": [
+        "api/routes/drukarmy.py::get_sample_window",
+        "backend.app.services.drukarmy_sync.sample_window"
+      ],
+      "owner_policy": "DrukArmy quality check (m343): the window of a test print reads its take and keeps what the curator says; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "api/routes/drukarmy.py::prolong_take",
         "backend.app.services.drukarmy_sync.prolong"
       ],
@@ -3825,6 +3888,20 @@
     },
     {
       "site": [
+        "services/drukarmy_sync.py::SyncRuntime._beside",
+        "backend.app.services.drukarmy_sync.SyncRuntime._settled"
+      ],
+      "owner_policy": "DrukArmy quality check (m343): a take with a test print on its way is settled in a task beside the passes, by the pass's own reading; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::SyncRuntime._lines",
+        "backend.app.services.drukarmy_sync.SyncRuntime._beside"
+      ],
+      "owner_policy": "DrukArmy quality check (m343): a take with a test print on its way is settled in a task beside the passes, by the pass's own reading; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
         "services/drukarmy_sync.py::SyncRuntime._lines",
         "backend.app.services.drukarmy_sync.SyncRuntime._settled"
       ],
@@ -3854,7 +3931,7 @@
     {
       "site": [
         "services/drukarmy_sync.py::SyncRuntime.hurry",
-        "backend.app.services.drukarmy_sync.SyncRuntime._settled"
+        "backend.app.services.drukarmy_sync.SyncRuntime._beside"
       ],
       "owner_policy": "DrukArmy shipping (m336): the reading a person's press hurries is the pass's own; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
     },
@@ -3934,6 +4011,13 @@
         "backend.app.services.drukarmy_sync._pressed"
       ],
       "owner_policy": "DrukArmy shipping (m336): bringing a take back sends the order's own quantity; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
+    },
+    {
+      "site": [
+        "services/drukarmy_sync.py::sample_window",
+        "backend.app.services.drukarmy_sync.settle"
+      ],
+      "owner_policy": "DrukArmy quality check (m343): the window of a test print reads its take and keeps what the curator says; BamDude's own edit of an order's line is its quantity alone (order_line_edit, creds=None), so the plate-fit removal of pending jobs that edit_line can make is never reached; any new or changed locator requires adjudication"
     },
     {
       "site": [

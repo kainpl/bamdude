@@ -48,8 +48,9 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.services.cloud_link.client import CloudLinkClient
-from backend.app.services.cloud_link.store import get_config, get_publish_set, prune_audit
+from backend.app.services.cloud_link.store import get_config, get_visible_set, prune_audit
 from backend.app.services.cloud_link.uplink import Uplink
+from backend.app.services.remote_access.service import remote_access
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,16 @@ class CloudLinkService:
         return self._lock
 
     @property
+    def connected(self) -> bool:
+        """Whether the portal is on the line now."""
+        return self.running and self._client is not None and self._client.connected
+
+    @property
+    def portal_opens_farms(self) -> bool:
+        """Whether the portal on the line can open this farm from afar. Not known without one."""
+        return self.connected and self._client.opens_farms
+
+    @property
     def running(self) -> bool:
         """Whether a client task is live. A task that ended by itself is not."""
         return self._task is not None and not self._task.done()
@@ -172,7 +183,7 @@ class CloudLinkService:
                 enabled = bool(config.enabled)
                 paired = bool(config.instance_id)
                 revoked = bool(config.revoked)
-                published = await get_publish_set(session) if enabled and paired and not revoked else set()
+                published = await get_visible_set(session) if enabled and paired and not revoked else set()
 
             if not enabled:
                 logger.debug("Cloud Link: disabled — not connecting")
@@ -185,12 +196,12 @@ class CloudLinkService:
                 return
 
             uplink = Uplink()
-            # The raw allowlist, as the initial filter. ``build_snapshot_chunks``
+            # The allowlist, as far as it has places, as the initial filter. ``build_snapshot_chunks``
             # replaces it with the availability-filtered set at the first
             # successful hello — that is the set ``flush`` must end up with,
             # and only a session can tell which of these printers are active.
             uplink.set_publish_set(published)
-            client = CloudLinkClient(session_factory=sessions, uplink=uplink)
+            client = CloudLinkClient(session_factory=sessions, uplink=uplink, remote=remote_access)
             hub = self._hub()
             hub.add_internal_listener(uplink.feed)
 
@@ -329,8 +340,8 @@ class CloudLinkService:
         if uplink is None:
             return
         async with self._sessions()() as session:
-            saved = await get_publish_set(session)
-        uplink.set_publish_set(uplink.published & saved)
+            visible = await get_visible_set(session)
+        uplink.set_publish_set(uplink.published & visible)
         if self._client is not None:
             self._client.request_snapshot()
 
@@ -348,7 +359,7 @@ class CloudLinkService:
         return {
             "enabled": bool(config.enabled),
             "paired": bool(config.instance_id),
-            "connected": bool(self._client.connected) if self.running and self._client else False,
+            "connected": self.connected,
             "revoked": bool(config.revoked),
             "last_error": config.last_error,
             "last_connected_at": config.last_connected_at,

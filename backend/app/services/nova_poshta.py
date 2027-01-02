@@ -5,7 +5,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from backend.app.core.encryption import mfa_decrypt, mfa_encrypt
 
@@ -21,7 +21,10 @@ class Origin(BaseModel):
     kind: Literal["Warehouse", "Doors"]
     payer: Literal["Sender", "Recipient"]
     payment: Literal["Cash", "NonCash"]
-    declared_per_unit: int = Field(ge=1, le=1000000, strict=True)
+    # Existing profiles stored the entered amount under the old JSON key.
+    declared_uah: int = Field(
+        ge=1, le=1000000, strict=True, validation_alias=AliasChoices("declared_uah", "declared_per_unit")
+    )
 
 
 class Origins(BaseModel):
@@ -75,6 +78,11 @@ class Entry(BaseModel):
     phone: str | None = None
 
 
+class DirectoryPage(BaseModel):
+    entries: list[Entry]
+    has_more: bool
+
+
 class Unavailable(Exception):
     """Never propagate a response body, phone, or credential."""
 
@@ -107,7 +115,7 @@ class Rejected(Unavailable):
         self.denied = denied
 
 
-class _DirectoryBusy(Unavailable):
+class RateLimited(Unavailable):
     pass
 
 
@@ -120,21 +128,27 @@ async def _response(key: str, model: str, method: str, props: dict[str, Any]) ->
                 "https://api.novaposhta.ua/v2.0/json/",
                 json={"apiKey": key, "modelName": model, "calledMethod": method, "methodProperties": props},
             )
-            directory = method in {"getWarehouses", "getCities", "getCounterparties", "getCounterpartyContactPersons"}
-            if directory and response.status_code == 429:
-                raise _DirectoryBusy
-            if response.status_code in (401, 403):
+            if response.status_code == 429 and method != "save":
+                raise RateLimited
+            if response.status_code in (401, 403) and method != "save":
                 raise Rejected(denied=True)
             response.raise_for_status()
             data = response.json()
             if isinstance(data, dict) and (data.get("success") is False or data.get("errors")):
+                if method == "save" and (data.get("success") is not False or data.get("data")):
+                    raise Unavailable
                 errors = data.get("errors")
-                if (
-                    directory
-                    and isinstance(errors, list)
-                    and any(isinstance(e, str) and "too many requests" in e.casefold() for e in errors)
+                codes = data.get("errorCodes")
+                if method != "save" and (
+                    isinstance(codes, list)
+                    and any(str(code) == "20000401501" for code in codes)
+                    or isinstance(errors, list)
+                    and any(
+                        isinstance(e, str) and e.strip(" .").casefold() in {"to many requests", "too many requests"}
+                        for e in errors
+                    )
                 ):
-                    raise _DirectoryBusy
+                    raise RateLimited
                 denied = isinstance(errors, list) and any(
                     isinstance(error, str)
                     and error.strip(" .").lower()
@@ -167,8 +181,17 @@ async def call(ciphertext: str | None, model: str, method: str, props: dict[str,
     key = _key(ciphertext)
     try:
         return (await _response(key, model, method, props))["data"]
-    except _DirectoryBusy:
-        # One retry for throttled directory reads only. Never replay a document save.
+    except RateLimited:
+        if method not in {
+            "getWarehouses",
+            "getCities",
+            "getCounterparties",
+            "getCounterpartyContactPersons",
+            "getCounterpartyAddresses",
+            "getDocumentPrice",
+        }:
+            raise
+        # One retry for throttled directory and price reads only. Never replay a document save.
         await asyncio.sleep(2)
         return (await _response(key, model, method, props))["data"]
 
@@ -202,27 +225,71 @@ def _name(value: str) -> str:
     return " ".join(value.casefold().replace("’", "'").replace("ʼ", "'").split())
 
 
-async def _private_recipient(ciphertext: str | None, name: str) -> list[Entry]:
-    # Private contacts belong to one counterparty. The client still selects a
-    # separate contact by phone, and booking verifies that pair with the carrier.
+def contact_phone(row):
+    number = str(row.get("Phones") or row.get("Phone") or "").strip()
+    number = number.translate(str.maketrans("", "", "+() -"))
+    if len(number) == 10 and number.startswith("0"):
+        number = "38" + number
+    if len(number) == 12 and number.startswith("380") and number.isascii() and number.isdigit():
+        return number
+    return None
+
+
+async def contact_pages(ciphertext, parent, *, limit=5):
+    """Read a bounded number of pages. A repeated full page never proves uniqueness."""
+    seen = set()
+    for page in range(1, limit + 1):
+        req = DirectoryRequest(kind="contacts", parent=parent, page=page)
+        rows = await call(ciphertext, *req.request())
+        refs = {str(row.get("Ref")) for row in rows}
+        if seen.intersection(refs):
+            return
+        yield rows, len(rows) < 50
+        if len(rows) < 50:
+            return
+        seen.update(refs)
+
+
+async def _private_recipient(ciphertext, name):
     private = DirectoryRequest(kind="recipients", query="Приватна особа")
     owners = await call(ciphertext, *private.request())
     if len(owners) != 1 or owners[0].get("CounterpartyType") != "PrivatePerson":
         return []
-    try:
-        owner = Entry(ref=owners[0]["Ref"], name=owners[0].get("Description") or owners[0].get("DescriptionUA"))
-    except (KeyError, ValueError):
+    entries = _entries(owners, private)
+    if not entries or _name(entries[0].name) != _name(private.query):
         return []
-    if _name(owner.name) != _name(private.query):
-        return []
-    contacts = await lookup(ciphertext, DirectoryRequest(kind="contacts", parent=owner.ref))
-    matches = [person for person in contacts if _name(person.name) == _name(name) and person.phone]
-    if len(contacts) < 50 and len(matches) == 1:
-        return [Entry(ref=owner.ref, name=matches[0].name)]
+    owner = entries[0]
+    contacts = DirectoryRequest(kind="contacts", parent=owner.ref)
+    match = None
+    async for rows, complete in contact_pages(ciphertext, owner.ref):
+        for row in rows:
+            people = _entries([row], contacts)
+            if not people or not people[0].phone:
+                continue
+            person = people[0]
+            given, family = row.get("FirstName"), row.get("LastName")
+            short = f"{family} {given}" if family and given else person.name
+            if _name(name) not in (_name(short), _name(person.name)):
+                continue
+            if match:
+                return [owner]
+            match = Entry(ref=owner.ref, name=short if _name(name) == _name(short) else person.name, phone=person.phone)
+        if complete and match:
+            return [match]
     return [owner]
 
 
-async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entry]:
+async def lookup_page(ciphertext, request: DirectoryRequest) -> DirectoryPage:
+    if request.kind == "contacts" and request.parent and request.query and request.page == 1:
+        # The carrier lists the contacts of one counterparty. Filter locally, never send a phone as a search term.
+        phone = contact_phone({"Phones": request.query})
+        matches = []
+        if phone:
+            async for rows, complete in contact_pages(ciphertext, request.parent):
+                matches.extend(person for person in _entries(rows, request) if person.phone == phone)
+                if complete:
+                    return DirectoryPage(entries=matches, has_more=False)
+            return DirectoryPage(entries=[], has_more=True)
     rows = await call(ciphertext, *request.request())
     if (
         not rows
@@ -231,7 +298,17 @@ async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entr
         and len(request.query.split()) >= 2
         and _name(request.query) != "приватна особа"
     ):
-        return await _private_recipient(ciphertext, request.query)
+        return DirectoryPage(entries=await _private_recipient(ciphertext, request.query), has_more=False)
+    # Count provider rows before malformed records and wrong-city branches are discarded.
+    return DirectoryPage(entries=_entries(rows, request), has_more=len(rows) >= 50)
+
+
+async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entry]:
+    return (await lookup_page(ciphertext, request)).entries
+
+
+def _entries(rows, request):
+
     result = []
     for row in rows[:50]:
         try:
@@ -246,9 +323,7 @@ async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entr
                 )
             entry = Entry(ref=row["Ref"], name=title, city=row.get("CityRef") or None)
             if request.kind == "contacts":
-                number = str(row.get("Phones") or row.get("Phone") or "").strip().removeprefix("+")
-                if len(number) == 12 and number.startswith("380") and number.isascii() and number.isdigit():
-                    entry.phone = number
+                entry.phone = contact_phone(row)
             if request.kind == "branches" and entry.city != request.parent:
                 continue
             result.append(entry)
@@ -257,9 +332,26 @@ async def lookup(ciphertext: str | None, request: DirectoryRequest) -> list[Entr
     return result
 
 
+async def _all_pages(encrypted, request):
+    result = []
+    seen = set()
+    for page in range(1, 1001):
+        request.page = page
+        rows = await call(encrypted, *request.request())
+        entries = _entries(rows, request)
+        result.extend(entries)
+        if len(rows) < 50:
+            return result
+        refs = {row.ref for row in entries}
+        if not refs - seen:
+            raise Unavailable
+        seen.update(refs)
+    raise Unavailable
+
+
 async def verify_replacement(encrypted: str, origins: list[Origin]) -> bool:
     """Verify before writing. An incomplete directory must not orphan saved origins."""
-    senders = await lookup(encrypted, DirectoryRequest(kind="senders"))
+    senders = await _all_pages(encrypted, DirectoryRequest(kind="senders"))
     if not senders:
         return False
     contacts = {}
@@ -268,7 +360,9 @@ async def verify_replacement(encrypted: str, origins: list[Origin]) -> bool:
         if not any(sender.ref == origin.sender for sender in senders):
             return False
         if origin.sender not in contacts:
-            contacts[origin.sender] = await lookup(encrypted, DirectoryRequest(kind="contacts", parent=origin.sender))
+            contacts[origin.sender] = await _all_pages(
+                encrypted, DirectoryRequest(kind="contacts", parent=origin.sender)
+            )
         if not any(
             c.ref == origin.contact and (not c.phone or c.phone == origin.phone) for c in contacts[origin.sender]
         ):
@@ -276,7 +370,7 @@ async def verify_replacement(encrypted: str, origins: list[Origin]) -> bool:
         # Public warehouses are independent of the sender. Door addresses belong to that account.
         if origin.kind == "Doors":
             if origin.sender not in addresses:
-                addresses[origin.sender] = await lookup(
+                addresses[origin.sender] = await _all_pages(
                     encrypted, DirectoryRequest(kind="addresses", parent=origin.sender)
                 )
             if not any(a.ref == origin.address and a.city == origin.city for a in addresses[origin.sender]):

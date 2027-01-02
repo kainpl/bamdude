@@ -41,6 +41,7 @@ import pytest
 from fastapi.routing import APIRoute
 from httpx import ASGITransport, AsyncClient
 
+from backend.app.core.remote_gate import remote_gate
 from backend.app.main import PUBLIC_API_PATTERNS, app
 from backend.tests.auth_helpers import mint_test_authority
 
@@ -289,6 +290,9 @@ def _gate_dependencies(route: APIRoute) -> list[str]:
     """
     names = []
     for dependency in route.dependant.dependencies:
+        # The application's own, on every route alike: it refuses what is closed from afar and never lets anybody in.
+        if dependency.call is remote_gate:
+            continue
         name = _call_name(dependency.call)
         # Both own the same request DB; get_auth_db only maps storage outages
         # and never authenticates a caller or grants access to the route.

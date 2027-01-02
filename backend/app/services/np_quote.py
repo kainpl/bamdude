@@ -17,6 +17,7 @@ class Route(BaseModel):
     branch: UUID
     units: int = Field(gt=0, le=10000000, strict=True)
     packing: Packing
+    declared_uah: int | None = Field(default=None, ge=1, le=1000000, strict=True)
 
     @model_validator(mode="after")
     def match(self):
@@ -42,7 +43,7 @@ def measures(route: Route, origin: np.Origin):
         gross_g=sum(b.count * b.gross_g for b in boxes),
         volume_g=sum(b.count * ((b.length_mm * b.width_mm * b.height_mm + 3999) // 4000) for b in boxes),
         payer=origin.payer,
-        declared_uah=route.units * origin.declared_per_unit,
+        declared_uah=route.declared_uah if route.declared_uah is not None else origin.declared_uah,
     )
 
 
@@ -85,6 +86,11 @@ async def check_branch(secret, city: UUID, branch: UUID, direction: str, route: 
         info.issues.append(direction + "Branch")
         return
     row = matches[0]
+    # Observed in Address.getWarehouses. A locker's dimensions alone
+    # cannot confirm that the carrier accepts this shipment.
+    if row.get("CategoryOfWarehouse") == "Postomat":
+        info.issues.append("Unverified")
+        return
     total = limit(row.get("TotalMaxWeightAllowed"))
     each = limit(row.get("PlaceMaxWeightAllowed"))
     dims = row.get(direction + "LimitationsOnDimensions")
@@ -105,6 +111,7 @@ async def check_branch(secret, city: UUID, branch: UUID, direction: str, route: 
 
 async def estimate(secret: str | None, origin: np.Origin, route: Route) -> Estimate:
     result = measures(route, origin)
+    stage = "Origin"
     try:
         if origin.kind == "Warehouse":
             await check_branch(secret, origin.city, origin.address, "Sending", route, result)
@@ -112,13 +119,23 @@ async def estimate(secret: str | None, origin: np.Origin, route: Route) -> Estim
             rows = await np.call(secret, "Counterparty", "getCounterpartyAddresses", {"Ref": str(origin.sender)})
             if not any(r.get("Ref") == str(origin.address) and r.get("CityRef") == str(origin.city) for r in rows):
                 result.issues.append("SendingBranch")
+        stage = "Destination"
         await check_branch(secret, route.city, route.branch, "Receiving", route, result)
         if not result.issues:
+            stage = "Price"
             prices = await np.call(secret, "InternetDocument", "getDocumentPrice", properties(route, origin, result))
             if len(prices) != 1:
                 raise np.Unavailable
-            result.cost_uah = limit(prices[0].get("Cost"))
+            assessed = prices[0].get("AssessedCost")
+            if assessed is not None and limit(assessed) != result.declared_uah:
+                result.issues.append("AssessmentMismatch")
+            else:
+                result.cost_uah = limit(prices[0].get("Cost"))
+    except np.RateLimited:
+        result.issues.append("RateLimited")
+    except np.Rejected as exc:
+        result.issues.append("KeyDenied" if exc.denied else stage + "Rejected")
     except np.Unavailable:
-        result.issues.append("Unverified")
+        result.issues.append(stage + "Unavailable")
     result.issues = list(dict.fromkeys(result.issues))
     return result

@@ -222,7 +222,7 @@ async def stage_admin_event(
         for u in users
         if u.account_identity == identities[u.id]
         and u.is_active
-        and u.is_admin
+        and u.is_administrator
         and (mandatory or (u.has_permission("notifications:inbox") and wants_inbox_event(u.inbox_events, event_type)))
     ]
     keys = {u.id: f"{event_type}:{episode_id}:{u.account_identity}" for u in eligible}

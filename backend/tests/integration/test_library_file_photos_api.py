@@ -27,6 +27,12 @@ from backend.tests.integration.test_media_token import _make_user, _mint, _raw_g
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def _open_store():
+    """A full restore in an earlier test of this process closes it for good."""
+    photos.photo_writes.reopen()
+
+
 def _jpeg(size=(64, 32), *, gps: bool = False, orientation: int | None = None, color=(200, 30, 30)) -> bytes:
     image = Image.new("RGB", size, color)
     exif = Image.Exif()

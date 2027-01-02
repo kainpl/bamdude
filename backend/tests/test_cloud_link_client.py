@@ -40,19 +40,23 @@ import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
 from aiohttp import WSMsgType, web
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.core.config import APP_VERSION
 from backend.app.models.cloud_link import CloudLinkAudit, CloudLinkPrinter
 from backend.app.models.printer import Printer
 from backend.app.services.cloud_link import (
+    claims,
     client as client_module,
     snapshot as snapshot_module,
+    store,
     uplink as uplink_module,
 )
 from backend.app.services.cloud_link.client import (
@@ -69,6 +73,7 @@ from backend.app.services.cloud_link.remote_ops import REMOTE_OPS
 from backend.app.services.cloud_link.schemas import Cmd, CmdData, Event, EventData
 from backend.app.services.cloud_link.store import get_config, save_credentials
 from backend.app.services.cloud_link.uplink import Uplink
+from backend.app.services.remote_access.service import RemoteState
 
 # --------------------------------------------------------------- the fixtures
 
@@ -85,13 +90,16 @@ def portal_frame(frame_type: str, data: dict | None = None, **extra) -> dict:
     }
 
 
-def hello_ok_frame(heartbeat_interval_s: float = 0.05, throttle_min_interval_s: float = 0.0) -> dict:
+def hello_ok_frame(
+    heartbeat_interval_s: float = 0.05, throttle_min_interval_s: float = 0.0, accepts: list[str] | None = None
+) -> dict:
     return portal_frame(
         "hello_ok",
         {
             "envelope_version": 1,
             "heartbeat_interval_s": heartbeat_interval_s,
             "throttle_min_interval_s": throttle_min_interval_s,
+            **({} if accepts is None else {"accepts": accepts}),
         },
     )
 
@@ -1253,16 +1261,19 @@ async def test_a_link_that_survives_a_heartbeat_settles_the_backoff(session_fact
 
     ⚠️ **The settle is awaited, not read at the instant the heartbeat lands.**
     ``asyncio.sleep`` may return up to one clock resolution EARLY — 15.6 ms on
-    Windows, most of a 20 ms interval — while ``_settle`` measures real elapsed
-    time against the interval it was given. So the first heartbeat can go out
+    Windows — while ``_settle`` measures real elapsed time against the interval
+    it was given. So the first heartbeat can go out
     just short of proving anything, and the counter clears at the second one
     instead: the same rule, one tick later, and harmless in production (a
-    backoff forgiven 20 ms late). Read at the instant, this failed two runs in
-    six on a Windows dev box.
+    backoff forgiven one beat late). Read at the instant, this failed two runs
+    in six on a Windows dev box.
+
+    The interval is 0.2 s and not less: the socket itself waits for a pong half
+    of it, and on a busy computer 10 ms were too few – the link never lived.
     """
 
     async def script(ws, instance, index):
-        await instance.accept(ws, index, heartbeat_interval_s=0.02)
+        await instance.accept(ws, index, heartbeat_interval_s=0.2)
         if index == 0:
             await ws.close()
 
@@ -1662,3 +1673,404 @@ async def test_an_audit_that_cannot_be_written_never_breaks_the_loop(session_fac
     assert result["re"] == "after-a-failed-audit", "the link reconnected and kept working"
     assert instance.connections >= 2
     assert await audit_kinds(session_factory) == [], "every row failed to write, and none of them mattered"
+
+
+# ----------------------------------------------------- places in the package
+
+
+class OnTheLine(FakeManager):
+    """Printers that answer, by the serial their connection was made with."""
+
+    def __init__(self):
+        self.serials: dict[int, str] = {}
+
+    def get_client(self, printer_id: int):
+        serial = self.serials.get(printer_id)
+        return serial and SimpleNamespace(
+            serial_number=serial, report_messages_since_connect=1, state=SimpleNamespace(connected=True)
+        )
+
+
+@pytest.fixture
+async def farm(session_factory, db_session, printer_factory):
+    """Three printers opened and answering, and a person who agreed to send their serials."""
+    manager = OnTheLine()
+    printers = [await printer_factory(name=f"P{n}", serial_number=f"01S00A{n}") for n in (1, 2, 3)]
+    manager.serials = {printer.id: printer.serial_number for printer in printers}
+    await store.set_publish_set(db_session, list(manager.serials))
+    await store.agree_serials(db_session)
+    return SimpleNamespace(ids=list(manager.serials), manager=manager, uplink=Uplink(manager=manager))
+
+
+def slots_frame(slots: dict[int, str]) -> dict:
+    count = {"taken": 1, "of": 1}
+    return portal_frame(
+        "printer_slots",
+        {
+            "printers": {str(printer_id): word for printer_id, word in slots.items()},
+            "places": {"total": count, "farm": count, "frees_at": None},
+        },
+    )
+
+
+def claimed(frame: dict) -> list[int]:
+    return [int(printer["id"]) for printer in frame["data"]["printers"]]
+
+
+def shows(*printer_ids: int):
+    """A snapshot of exactly these printers."""
+    return lambda frame: is_type("snapshot_chunk")(frame) and claimed(frame) == list(printer_ids)
+
+
+def claims_of(instance: Portal) -> list[list[int]]:
+    return [claimed(frame) for frame in instance.frames if frame["type"] == "printer_claims"]
+
+
+async def test_the_farm_says_what_it_opened_and_shows_what_has_a_place(session_factory, portal, farm):
+    one, two, three = farm.ids
+
+    async def script(ws, self, index):
+        hello = await self.accept(ws, index, accepts=["printer_claims"])
+        assert hello["data"]["capabilities"][-1] == "printer_claims"
+        await self.expect(is_type("printer_claims"))
+        await ws.send_json(slots_frame({one: "ok", two: "no_slot", three: "other_account"}))
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(make_client(session_factory, farm.uplink)):
+        claims = await instance.expect(is_type("printer_claims"))
+        await instance.expect(shows(one))
+    assert claims["data"]["printers"][0] == {"id": str(one), "serial": "01S00A1", "name": "P1"}
+    # the list goes first: the portal sifts the state by its own answer to it
+    order = [frame["type"] for frame in instance.frames if frame["type"] != "heartbeat"]
+    assert order[:3] == ["hello", "printer_claims", "snapshot_chunk"]
+    assert claims_of(instance) == [[one, two, three]]
+    # nothing but the list carries a serial
+    assert "01S00A" not in json.dumps([frame for frame in instance.frames if frame["type"] != "printer_claims"])
+    assert farm.uplink.published == {one}
+    async with session_factory() as session:
+        assert await store.get_visible_set(session) == {one}
+
+
+async def test_a_printer_without_a_place_is_off_the_uplink_before_the_next_snapshot(
+    session_factory, portal, farm, monkeypatch
+):
+    answered = asyncio.Event()
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+        await self.expect(is_type("snapshot_chunk"))
+        await ws.send_json(slots_frame(dict.fromkeys(farm.ids, "no_package")))
+        answered.set()
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    client = make_client(session_factory, farm.uplink)
+    monkeypatch.setattr(client, "request_snapshot", lambda: None)
+    async with running(client):
+        await asyncio.wait_for(answered.wait(), 5)
+        async with asyncio.timeout(5):
+            while farm.uplink.published:
+                await asyncio.sleep(0.01)
+
+
+async def test_the_last_answer_holds_until_the_next_one(session_factory, portal, farm):
+    one, *others = farm.ids
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with session_factory() as session:
+        count = {"taken": 1, "of": 1}
+        await store.set_slots(session, {str(one): "ok"}, {"total": count, "farm": count, "frees_at": None})
+    async with running(make_client(session_factory, farm.uplink)):
+        first = await instance.expect(is_type("snapshot_chunk"))
+    assert claimed(first) == [one]
+
+
+async def test_the_list_is_said_again_only_when_it_changed(session_factory, portal, farm):
+    one, two, three = farm.ids
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    client = make_client(session_factory, farm.uplink, claims_check_s=0.02)
+    del farm.manager.serials[three]
+    async with running(client):
+        await instance.expect(lambda frame: is_type("printer_claims")(frame) and claimed(frame) == [one, two])
+        await asyncio.sleep(0.2)
+        assert claims_of(instance) == [[one, two]]
+        # a printer that has just answered for the first time
+        farm.manager.serials[three] = "01S00A3"
+        await instance.expect(lambda frame: is_type("printer_claims")(frame) and claimed(frame) == farm.ids)
+
+
+async def test_a_printer_taken_off_is_said_at_once(session_factory, portal, farm):
+    one, two, three = farm.ids
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    client = make_client(session_factory, farm.uplink, claims_check_s=3600)
+    async with running(client):
+        await instance.expect(is_type("snapshot_chunk"))
+        async with session_factory() as session:
+            await store.set_publish_set(session, [one, three])
+        client.request_snapshot()
+        await instance.expect(lambda frame: is_type("printer_claims")(frame) and claimed(frame) == [one, three])
+
+
+def failing(monkeypatch, where, name: str, times: int, *params) -> list:
+    """The function fails as a busy database does – with its parameters in the text – and then works."""
+    real, left = getattr(where, name), ["busy"] * times
+
+    async def sometimes(*args, **kwargs):
+        if left:
+            left.pop()
+            raise OperationalError("UPDATE cloud_link_printers", params, Exception("database is locked"))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(where, name, sometimes)
+    return left
+
+
+async def written_down(session_factory, caplog) -> str:
+    """Everything a person or a support pack could read a serial in."""
+    async with session_factory() as session:
+        rows = (await session.scalars(select(CloudLinkAudit.summary))).all()
+        config = await get_config(session)
+    ours = [record.getMessage() for record in caplog.records if record.name.startswith("backend.")]
+    return "\n".join([*rows, *ours, config.last_error or ""])
+
+
+async def test_a_list_that_could_not_be_made_costs_neither_the_link_nor_a_serial(
+    session_factory, portal, farm, monkeypatch, caplog
+):
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    left = failing(monkeypatch, claims, "mark_proven", 2, "01S00A1")
+    with caplog.at_level(logging.DEBUG, logger="backend"):
+        async with running(make_client(session_factory, farm.uplink, claims_check_s=0.02)):
+            await instance.expect(lambda frame: is_type("printer_claims")(frame) and claimed(frame) == farm.ids)
+    assert not left
+    assert instance.connections == 1
+    said = await written_down(session_factory, caplog)
+    assert "OperationalError" in said
+    assert "01S00A" not in said
+
+
+async def test_an_answer_that_could_not_be_written_down_is_asked_for_again(
+    session_factory, portal, farm, monkeypatch, caplog
+):
+    one, *_ = farm.ids
+    answered: list[str] = []
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+        for _ in range(2):
+            frame = await self.expect(lambda f: is_type("printer_claims")(f) and f["id"] not in answered)
+            answered.append(frame["id"])
+            await self.expect(is_type("snapshot_chunk"))
+            await ws.send_json(slots_frame({**dict.fromkeys(farm.ids, "no_slot"), one: "ok"}))
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    left = failing(monkeypatch, client_module, "set_slots", 1)
+    client = make_client(session_factory, farm.uplink, claims_check_s=0.3)
+    with caplog.at_level(logging.DEBUG, logger="backend"):
+        async with running(client):
+            async with asyncio.timeout(5):
+                while left:
+                    await asyncio.sleep(0.005)
+                # what has no place is off the air at once, written down or not
+                while farm.uplink.published != {one}:
+                    await asyncio.sleep(0.005)
+            assert len(answered) == 1
+            await instance.expect(shows(one))
+    assert len(answered) == 2
+    assert instance.connections == 1
+    async with session_factory() as session:
+        assert await store.get_visible_set(session) == {one}
+
+
+async def test_after_a_break_the_list_is_said_again(session_factory, portal, farm):
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+        await self.expect(is_type("snapshot_chunk"), connection=index)
+        if index == 0:
+            await ws.close()
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(make_client(session_factory, farm.uplink, claims_check_s=3600)):
+        await instance.expect(is_type("snapshot_chunk"), connection=1)
+    assert [claimed(frame) for frame in instance.per_connection[1] if frame["type"] == "printer_claims"] == [farm.ids]
+
+
+async def test_a_revoked_farm_has_no_places(session_factory, portal, farm):
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["printer_claims"])
+        await self.expect(is_type("snapshot_chunk"))
+        await ws.send_json(cmd("revoke", "over"))
+
+    _, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with session_factory() as session:
+        count = {"taken": 3, "of": 3}
+        words = {str(printer_id): "ok" for printer_id in farm.ids}
+        await store.set_slots(session, words, {"total": count, "farm": count, "frees_at": None})
+    async with running(make_client(session_factory, farm.uplink)) as task:
+        await asyncio.wait_for(asyncio.shield(task), 5)
+    config = await read_config(session_factory)
+    assert (config.revoked, config.slots_at, config.places) == (True, None, None)
+    async with session_factory() as session:
+        assert set(await session.scalars(select(CloudLinkPrinter.slot))) == {None}
+
+
+@pytest.mark.parametrize(("agreed", "accepts"), [(True, None), (True, ["something_else"]), (False, ["printer_claims"])])
+async def test_without_both_sides_the_exchange_is_as_it_was(session_factory, portal, farm, agreed, accepts):
+    async with session_factory() as session:
+        config = await get_config(session)
+        count = {"taken": 0, "of": 0}
+        await store.set_slots(session, {}, {"total": count, "farm": count, "frees_at": None})
+        if not agreed:
+            config.serials_agreed_at = None
+            await session.commit()
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=accepts)
+        # an answer nobody asked for changes nothing
+        await ws.send_json(slots_frame(dict.fromkeys(farm.ids, "no_slot")))
+        await ws.send_json(cmd("ping", "after"))
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(make_client(session_factory, farm.uplink, claims_check_s=0.01)):
+        first = await instance.expect(is_type("snapshot_chunk"))
+        await instance.expect(is_type("cmd_result"))
+        await asyncio.sleep(0.1)
+    assert claimed(first) == farm.ids
+    assert claims_of(instance) == []
+    assert ("printer_claims" in instance.frames[0]["data"]["capabilities"]) is agreed
+    assert farm.uplink.published == set(farm.ids)
+
+
+# ------------------------------------------------------- the access from afar
+
+OFFER = {
+    "page": "f" * 64,
+    "tunnel": "2026.12.2.1",
+    "actions": [{"key": "print", "default": "full", "states": ["full", "view"]}],
+}
+OPEN = {"token": "the-key", "host": "abc.bamdude.farm", "actions": {}, "seconds_left": None, "term": None}
+
+
+class Access:
+    """``RemoteAccess`` narrowed to what the link asks of it."""
+
+    def __init__(self, offer=OFFER):
+        self.offered = offer
+        self.now = RemoteState("needs_key", "no_key")
+        self.closed = []
+
+    async def offer(self):
+        return self.offered
+
+    def state(self):
+        return self.now
+
+    async def open(self, order):
+        self.now = RemoteState("starting")
+        return None
+
+    def close(self, reason):
+        self.closed.append(reason)
+        self.now = RemoteState("needs_key", reason)
+
+
+def states_of(instance) -> list[tuple]:
+    return [(f["data"]["state"], f["data"]["reason"]) for f in instance.frames if f["type"] == "tunnel_state"]
+
+
+async def test_the_portal_is_told_how_the_access_is_and_when_it_changed(session_factory, portal, caplog):
+    caplog.set_level(logging.DEBUG)
+    access = Access()
+
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["tunnel_state"])
+        await self.expect(is_type("tunnel_state"))
+        await ws.send_json(cmd("tunnel_open", "o1", OPEN))
+        broken = cmd("tunnel_open", "o2", OPEN)
+        del broken["ts"]
+        await ws.send_json(broken)
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(make_client(session_factory, remote=access)):
+        answer = await instance.expect(is_type("cmd_result"))
+        await instance.expect(lambda f: f["type"] == "tunnel_state" and f["data"]["state"] == "starting")
+        access.now = RemoteState("open")
+        await instance.expect(lambda f: f["type"] == "tunnel_state" and f["data"]["state"] == "open")
+        await asyncio.sleep(0.1)
+    hello = instance.frames[0]["data"]
+    assert hello["remote"] == OFFER and hello["capabilities"][-1] == "remote_access"
+    assert answer["data"] == {"ok": True}
+    assert states_of(instance) == [("needs_key", "no_key"), ("starting", None), ("open", None)]
+    assert "the-key" not in caplog.text
+    async with session_factory() as session:
+        rows = (await session.execute(select(CloudLinkAudit))).scalars().all()
+    assert "the-key" not in " ".join(row.summary for row in rows)
+
+
+@pytest.mark.parametrize(("offer", "accepts"), [(OFFER, None), (OFFER, ["printer_claims"]), (None, ["tunnel_state"])])
+async def test_a_portal_or_a_farm_without_the_access_speaks_as_before(session_factory, portal, offer, accepts):
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=accepts)
+        await ws.send_json(cmd("ping", "after"))
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(client := make_client(session_factory, remote=Access(offer))):
+        await instance.expect(is_type("cmd_result"))
+        await asyncio.sleep(0.1)
+        # What the settings page goes by: whether this portal can, not whether this computer can.
+        assert client.opens_farms is (accepts == ["tunnel_state"])
+    assert states_of(instance) == []
+    assert ("remote" in instance.frames[0]["data"]) is (offer is not None)
+
+
+async def test_after_a_break_the_state_is_told_again(session_factory, portal):
+    async def script(ws, self, index):
+        await self.accept(ws, index, accepts=["tunnel_state"])
+        await self.expect(is_type("tunnel_state"), connection=index)
+        if index == 0:
+            await ws.close()
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    async with running(make_client(session_factory, remote=Access())):
+        await instance.expect(is_type("tunnel_state"), connection=1)
+    assert states_of(instance) == [("needs_key", "no_key")] * 2
+
+
+async def test_a_revoked_farm_is_closed_from_afar(session_factory, portal):
+    access = Access()
+
+    async def script(ws, self, index):
+        await self.accept(ws, index)
+        await ws.send_json(cmd("revoke", "r1"))
+
+    instance, url = await portal(script)
+    await pair_with(session_factory, url)
+    client = make_client(session_factory, remote=access)
+    await asyncio.wait_for(client.run(asyncio.Event()), 10)
+    assert access.closed == ["revoked"]

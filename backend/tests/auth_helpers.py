@@ -41,7 +41,11 @@ async def mint_test_session(db, *, username: str | None = None, user: User | Non
     if user is None:
         user = (await db.execute(select(User).where(User.username == username))).scalar_one()
     issued = await stage_session(
-        db, VerifiedOutcome(capture_account(user), user.auth_source), remember_me=remember_me, issue_refresh=False
+        db,
+        VerifiedOutcome(capture_account(user), user.auth_source),
+        remember_me=remember_me,
+        remote=False,
+        issue_refresh=False,
     )
     await db.commit()
     return issued

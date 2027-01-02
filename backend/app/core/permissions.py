@@ -217,6 +217,8 @@ class Permission(StrEnum):
     # Settings (admin-level)
     SETTINGS_READ = "settings:read"
     SETTINGS_UPDATE = "settings:update"
+    # Installing an update of BamDude: apart from the settings, because from afar it is a group of its own (m345).
+    UPDATES_APPLY = "updates:apply"
     SETTINGS_BACKUP = "settings:backup"
     SETTINGS_RESTORE = "settings:restore"
 
@@ -436,6 +438,7 @@ PERMISSION_CATEGORIES = {
     "Settings": [
         Permission.SETTINGS_READ,
         Permission.SETTINGS_UPDATE,
+        Permission.UPDATES_APPLY,
         Permission.SETTINGS_BACKUP,
         Permission.SETTINGS_RESTORE,
     ],

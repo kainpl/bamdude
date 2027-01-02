@@ -113,6 +113,8 @@ NOT_OURS = {
     "stock_issue_lines.configuration": _WORDS,
     "stock_write_off_lines.configuration": _WORDS,
     "project_events.payload": _WORDS,
+    "stock_issues.packing": "box dimensions, weights and counts name no product",
+    "np_bookings.request_data": "the carrier request and its quote, no product references",
     "stock_issues.supplier": "who issued it",
     "stock_write_offs.supplier": "who wrote it off",
     "print_queue.plate_id": _INDEX,
@@ -144,10 +146,14 @@ NOT_OURS = {
     "drukarmy_takes.counted": _THEIRS,
     "drukarmy_reports.known": _THEIRS,
     "drukarmy_reports.told": _THEIRS,
+    "drukarmy_samples.known": _THEIRS,
+    "drukarmy_samples.told": _THEIRS,
+    "drukarmy_samples.reasons": _THEIRS,
     "drukarmy_products.lists": "rows of files, which stay",
     "drukarmy_takes.files": "rows of files, which stay",
     "drukarmy_takes.contents": "rows of files, which stay",
     "drukarmy_takes.file_changes": _THEIRS,
+    "drukarmy_takes.quality": _THEIRS,
     "drukarmy_takes.notes": "names of files",
 }
 #: Groups of something else.

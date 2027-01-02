@@ -54,7 +54,7 @@ def _form(body: bytes) -> dict[str, list[str]]:
 
 
 def test_the_version_that_renumbers():
-    assert slicer_api.SIDECAR_REMAP_VERSION == 6
+    assert slicer_api.SIDECAR_REMAP_VERSION == (1, 6, 0)
 
 
 def test_the_remap_is_the_sidecars_json():

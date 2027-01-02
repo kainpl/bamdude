@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from fastapi import HTTPException
 from sqlalchemy import func, select, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -29,10 +30,11 @@ from backend.app.models.part_stock import ProductPartStockMovement
 from backend.app.models.product import Product, ProductPart
 from backend.app.models.project import Project
 from backend.app.models.settings import Settings
-from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, ParcelDocument, StockIssue, StockIssueLine
+from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.shipping_boxes import BoxSize, Packing
 from backend.app.services import product_skus
+from backend.app.services.drukarmy_shipping import key as shipping_key
 from backend.app.services.entity_codes import code_for
 from backend.app.services.finished_stock_views import configuration_refs
 
@@ -148,21 +150,39 @@ async def create(
     return issue
 
 
+async def save_boxes(db: AsyncSession, user: User, sizes: list[BoxSize], *, append: bool = False) -> None:
+    # key_share: two issues of one person both hold their row by the note's foreign key.
+    saved = await db.scalar(
+        select(User.shipping_boxes)
+        .where(User.account_identity == user.account_identity)
+        .with_for_update(key_share=True)
+    )
+    boxes = list(saved or []) if append else []
+    names = {box["name"].casefold() for box in boxes}
+    for size in sizes:
+        data = size.model_dump()
+        if append and data in boxes:
+            continue
+        key = size.name.casefold()
+        if key in names:
+            raise HTTPException(422, "Choose a different name for each saved box size.")
+        boxes.append(data)
+        names.add(key)
+    if len(boxes) > 50:
+        raise HTTPException(422, "You can save up to 50 box sizes.")
+    await db.execute(sa_update(User).where(User.account_identity == user.account_identity).values(shipping_boxes=boxes))
+
+
 async def pack(db: AsyncSession, issue: StockIssue, packing: Packing, user: User | None) -> None:
     """Snapshot the boxes in the issue transaction. Templates have no shipment weight or quantity."""
-    issue.packing = packing.model_dump(exclude={"groups": {"__all__": {"remember"}}})
     if user is not None and any(g.remember for g in packing.groups):
-        saved = await db.scalar(select(User.shipping_boxes).where(User.id == user.id).with_for_update())
         sizes = [
-            BoxSize.model_validate(g.model_dump(include=set(BoxSize.model_fields))).model_dump()
+            BoxSize.model_validate(g.model_dump(include=set(BoxSize.model_fields)))
             for g in packing.groups
             if g.remember
         ]
-        boxes = list(saved or [])
-        for size in sizes:
-            if size not in boxes:
-                boxes.append(size)
-        await db.execute(sa_update(User).where(User.id == user.id).values(shipping_boxes=boxes))
+        await save_boxes(db, user, sizes, append=True)
+    issue.packing = packing.model_dump(exclude={"groups": {"__all__": {"remember"}}})
     await db.flush()
 
 
@@ -172,16 +192,15 @@ async def update(db: AsyncSession, issue: StockIssue, *, waybill: object = UNSET
         new_waybill = _waybill(waybill)  # type: ignore[arg-type]
         await db.scalar(select(StockIssue.id).where(StockIssue.id == issue.id).with_for_update())
         reservation = await db.get(NpBooking, issue.id)
-        if reservation is not None and reservation.waybill != new_waybill:
-            raise StockIssueError("Reconcile the Nova Poshta document before changing the waybill.")
+        if reservation is not None:
+            pending = reservation.waybill is None
+            if pending and new_waybill and reservation.request_data.get("refused") is not True:
+                raise StockIssueError("Reconcile the Nova Poshta document before changing the waybill.")
+            if (pending and new_waybill) or (not pending and shipping_key(new_waybill, "np") != reservation.waybill):
+                await db.delete(reservation)
         if issue.waybill != new_waybill:
             issue.waybill = new_waybill
             await db.flush()
-            await db.execute(
-                sa_update(ParcelDocument)
-                .where(ParcelDocument.issue_id == issue.id, ParcelDocument.invalidated_at.is_(None))
-                .values(invalidated_at=func.now())
-            )
     if note is not UNSET:
         issue.note = _clean(note)  # type: ignore[arg-type]
     await db.flush()

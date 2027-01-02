@@ -26,6 +26,7 @@ import { CameraWall, type CameraWallStatus } from '../components/CameraWall';
 import type { CameraTileStatusMode } from '../components/CameraTile';
 import { saveCamWallControlsMode, savedCamWallControlsMode, type CamWallControlsMode } from '../components/camWallControls';
 import { readStoredCardSize, storeCardSize } from '../utils/cardSize';
+import { useFromAfar } from '../utils/fromAfar';
 import { CAM_WALL_TILE_SIZE_KEY, DEFAULT_CAM_WALL_TILE_SIZE, camWallTileSizeFromParam } from '../utils/camWallTileSize';
 
 // Same localStorage keys the in-app wall uses, so a kiosk started from a
@@ -60,6 +61,16 @@ function paramNumber(raw: string | null, min: number, max: number, fallback: num
 }
 
 export function CamWallPage() {
+  const { t } = useTranslation();
+  if (!useFromAfar()) return <CamWall />;
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-black p-4">
+      <p className="text-center text-sm text-white/70">{t('remote.camera.wall')}</p>
+    </div>
+  );
+}
+
+function CamWall() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');

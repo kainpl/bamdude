@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, or_, select, text, update
@@ -128,6 +128,7 @@ from backend.app.api.routes.support import init_debug_logging
 from backend.app.core import process_gc, process_resources, query_timing
 from backend.app.core.config import APP_VERSION, settings as app_settings
 from backend.app.core.database import async_session, engine, init_db
+from backend.app.core.remote_gate import remote_gate
 from backend.app.core.tasks import spawn_background_task
 from backend.app.core.websocket import ws_manager
 from backend.app.i18n.api_errors import install as install_api_error_translation
@@ -14759,11 +14760,13 @@ async def _application_lifespan(app: FastAPI):
         await octoeverywhere_detection_service.start()
     except Exception as e:
         logging.getLogger(__name__).warning("Failed to start OctoEverywhere detection service: %s", e)
-    # A restore that turned OctoEverywhere off, or DrukArmy's sync, tells the administrators on this first start.
-    from backend.app.services import drukarmy_restore, failure_detection_restore
+    # A restore that turned OctoEverywhere, DrukArmy's sync or the access from afar off tells the administrators
+    # on this first start.
+    from backend.app.services import drukarmy_restore, failure_detection_restore, remote_access_restore
 
     spawn_background_task(failure_detection_restore.deliver_restore_notice(), name="octoeverywhere-restore-notice")
     spawn_background_task(drukarmy_restore.deliver_restore_notice(), name="drukarmy-restore-notice")
+    spawn_background_task(remote_access_restore.deliver_restore_notice(), name="remote-access-restore-notice")
 
     # Daily archive 3MF cleanup loop (gated internally by the
     # ``archive_3mf_retention_enabled`` setting; always launched so a
@@ -14793,6 +14796,15 @@ async def _application_lifespan(app: FastAPI):
         await archive_purge_service.start_scheduler()
     except Exception as e:
         logging.getLogger(__name__).warning("Failed to start archive auto-purge sweeper: %s", e)
+
+    # The access from afar, before the link that opens it. Nothing opens until a person has turned it on and the
+    # portal has given a key.
+    try:
+        from backend.app.services.remote_access.service import remote_access
+
+        await remote_access.start(app)
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to start the access from afar: %s", e)
 
     # Cloud Link (opt-in, off by default). ``start()`` reads the pairing row
     # and returns having done nothing unless the link is enabled, paired and
@@ -14869,6 +14881,12 @@ async def _application_lifespan(app: FastAPI):
             )
     except Exception:
         logging.getLogger(__name__).exception("Timelapse edit jobs could not be reset at startup")
+    from backend.app.services.drukarmy_videos import videos as drukarmy_videos
+
+    try:
+        await drukarmy_videos.start()  # the videos of test prints cut off by the end of the last run begin anew
+    except Exception:
+        logging.getLogger(__name__).exception("PrintArmy videos could not be taken up at startup")
     # What a killed process left of a streamed model import (its own old ``.part`` files only).
     try:
         from backend.app.services import model_import
@@ -14882,6 +14900,10 @@ async def _application_lifespan(app: FastAPI):
     yield
 
     # Shutdown
+    # Nobody comes from afar any more: what they would ask of goes next, and the tunnel program ends with its proof.
+    from backend.app.services.remote_access.service import remote_access
+
+    await remote_access.stop()
     # Worker group spec §3: nothing restarts from here on; a cycle still running past 10 s goes on owned.
     if not await worker_group.close("shutdown", within=10):
         logging.getLogger(__name__).warning("Worker group restart cycle was still running at shutdown")
@@ -15090,6 +15112,9 @@ async def _application_lifespan(app: FastAPI):
     from backend.app.services.label_sender import label_sender
 
     await label_sender.stop()
+    from backend.app.services.drukarmy_videos import videos as drukarmy_videos
+
+    await drukarmy_videos.stop()
     from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
 
     await drukarmy_sync_runtime.stop()  # for a start that failed; ``lifespan`` has stopped a running one
@@ -15356,7 +15381,9 @@ async def lifespan(app: FastAPI):
                 yield
             finally:
                 from backend.app.services.drukarmy_sync import sync_runtime as drukarmy_sync_runtime
+                from backend.app.services.drukarmy_videos import videos as drukarmy_videos
 
+                await drukarmy_videos.stop()  # one that is ready lets its test print go
                 # Before the doors close: a pair of tokens the call under way brings could not be stored any more.
                 await drukarmy_sync_runtime.stop()
                 auth_runtime.close_admission()
@@ -15408,6 +15435,7 @@ app = FastAPI(
     description="Archive and manage Bambu Lab 3MF files",
     version=APP_VERSION,
     lifespan=lifespan,
+    dependencies=[Depends(remote_gate)],
 )
 
 app.add_middleware(FarmReadyMiddleware)

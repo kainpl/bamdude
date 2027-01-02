@@ -43,12 +43,14 @@ import {
   Loader2,
   ShieldOff,
 } from 'lucide-react';
-import { ApiError, api, type CloudLinkStatus } from '../../api/client';
+import { ApiError, api, type CloudLinkPlaceCount, type CloudLinkStatus } from '../../api/client';
 import { Card, CardContent, CardHeader } from '../Card';
 import { ConfirmModal } from '../ConfirmModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useRemote } from '../../hooks/useRemote';
 import { parseUTCDate } from '../../utils/date';
+import { RemoteAccessFromAfar, RemoteAccessSection } from './RemoteAccessCard';
 
 /** Rows per page of the audit table. The backend caps a page at 100. */
 const AUDIT_PAGE_SIZE = 20;
@@ -60,6 +62,19 @@ const STATUS_POLL_MS = 5_000;
  *  badge on purpose — it is a log somebody scans, not a state somebody waits
  *  on — but not never: a frozen table beside a live badge reads as a bug. */
 const AUDIT_POLL_MS = 15_000;
+
+/** The words the portal and the farm use for a printer's place. The portal may learn new ones: only `ok` means yes. */
+const SLOT_LABELS: Record<string, string> = {
+  ok: 'cloudLink.places.ok',
+  no_package: 'cloudLink.places.noPackage',
+  farm_closed: 'cloudLink.places.farmClosed',
+  farm_full: 'cloudLink.places.farmFull',
+  no_slot: 'cloudLink.places.packageFull',
+  other_account: 'cloudLink.places.otherAccount',
+  starter_used: 'cloudLink.places.starterUsed',
+  unproven: 'cloudLink.places.unproven',
+  waiting: 'cloudLink.places.waiting',
+};
 
 function formatWhen(iso: string | null): string | null {
   if (!iso) return null;
@@ -76,6 +91,7 @@ export function CloudLinkSettings() {
   const { showToast } = useToast();
   const qc = useQueryClient();
   const canManage = hasPermission('cloud_link:manage');
+  const mayClose = useRemote()?.may_close ?? false;
 
   const [pairingCode, setPairingCode] = useState('');
   const [portalUrlInput, setPortalUrlInput] = useState('');
@@ -138,6 +154,8 @@ export function CloudLinkSettings() {
         return t('cloudLink.errors.badCode');
       case 404:
         return t('cloudLink.errors.unknownCode');
+      case 409:
+        return t('cloudLink.errors.farmLimit');
       case 502:
         return t('cloudLink.errors.portalRefused');
       default:
@@ -194,6 +212,12 @@ export function CloudLinkSettings() {
     },
   });
 
+  const agreeMutation = useMutation({
+    mutationFn: () => api.agreeCloudLinkSerials(),
+    onSuccess: adoptStatus,
+    onError: () => showToast(t('cloudLink.errors.agreeFailed'), 'error'),
+  });
+
   const publishMutation = useMutation({
     mutationFn: (ids: number[]) => api.setCloudLinkPublishSet(ids),
     onSuccess: (next) => {
@@ -214,7 +238,7 @@ export function CloudLinkSettings() {
     },
   });
 
-  if (!canManage) return null;
+  if (!canManage && !mayClose) return null;
 
   const header = (
     <CardHeader>
@@ -224,6 +248,17 @@ export function CloudLinkSettings() {
       </div>
     </CardHeader>
   );
+
+  if (!canManage) {
+    return (
+      <Card id="card-cloud-link" data-testid="cloud-link-card">
+        {header}
+        <CardContent>
+          <RemoteAccessFromAfar />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (!status) {
     return (
@@ -292,16 +327,17 @@ export function CloudLinkSettings() {
   })();
   const BadgeIcon = badge.Icon;
 
+  const savedSet = status.published_printer_ids;
   // "Available" is both halves of the backend's definition — see the comment
-  // on `printersQuery` above.
+  // on `printersQuery` above. One that is published already stays on the list
+  // in Maintenance Mode: it keeps its place, and a save must not give it up.
   const availablePrinters = (printersQuery.data ?? []).filter(
-    (p) => p.is_active && !p.archived,
+    (p) => !p.archived && (p.is_active || savedSet.includes(p.id)),
   );
   const availableIds = new Set(availablePrinters.map((p) => p.id));
 
-  const savedSet = status.published_printer_ids;
   // ⚠️ A saved id outlives the printer it names: publish a printer, then
-  // archive it or park it in Maintenance Mode, and its id stays in
+  // archive it, and its id stays in
   // `published_printer_ids` with no row to render. Left in the selection it
   // would be invisible, ride into every save, and 422 the whole thing forever
   // — while "N of M selected" counted rows that are not on screen. Prune it
@@ -334,6 +370,14 @@ export function CloudLinkSettings() {
       selectedSet.includes(id) ? selectedSet.filter((x) => x !== id) : [...selectedSet, id],
     );
   };
+
+  const { places } = status;
+  const placeCount = ({ taken, of }: CloudLinkPlaceCount) =>
+    of === null ? String(taken) : t('cloudLink.places.of', { taken, of });
+  // The answer is as old as the link: an hour that has come says nothing more.
+  const freesAt =
+    places?.frees_at && new Date(places.frees_at) > new Date() ? formatWhen(places.frees_at) : null;
+  const elsewhere = Object.values(status.printer_slots).includes('other_account');
 
   const audit = auditQuery.data;
   const auditTotalPages = Math.max(1, Math.ceil((audit?.total ?? 0) / AUDIT_PAGE_SIZE));
@@ -405,6 +449,25 @@ export function CloudLinkSettings() {
             <div className="w-11 h-6 bg-bambu-dark-tertiary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-bambu-green" />
           </label>
         </div>
+
+        {/* ── A farm paired before the portal counted places. Until somebody
+              agrees no serial leaves it, and a package that counts printers
+              shows none of its. ── */}
+        {status.paired && !status.revoked && !status.serials_agreed && (
+          <div className="space-y-2 rounded-lg border border-blue-500/40 bg-blue-500/10 p-3">
+            <p className="text-sm text-white">{t('cloudLink.serials.consent')}</p>
+            <p className="text-sm text-white">{t('cloudLink.serials.untilAgreed')}</p>
+            <button
+              type="button"
+              disabled={agreeMutation.isPending}
+              onClick={() => agreeMutation.mutate()}
+              className="flex items-center gap-2 px-3 py-1.5 text-sm rounded-md bg-bambu-green text-white hover:bg-bambu-green/90 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {agreeMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+              {t('cloudLink.serials.agree')}
+            </button>
+          </div>
+        )}
 
         {/* ── Pairing (shown when unpaired, OR when revoked so a killed link
               can be re-paired in one step rather than forcing an Unpair first —
@@ -480,6 +543,8 @@ export function CloudLinkSettings() {
                 </div>
               )}
 
+              <p className="text-xs text-bambu-gray">{t('cloudLink.serials.consent')}</p>
+
               <button
                 type="submit"
                 disabled={pairMutation.isPending || !pairingCode.trim()}
@@ -526,6 +591,24 @@ export function CloudLinkSettings() {
               <p className="text-sm text-bambu-gray italic">{t('cloudLink.publish.empty')}</p>
             ) : (
               <>
+                {places && (
+                  <p className="text-sm text-white">
+                    {t('cloudLink.places.summary', {
+                      total: placeCount(places.total),
+                      farm: placeCount(places.farm),
+                    })}
+                    {freesAt && (
+                      <span className="block text-xs text-bambu-gray">
+                        {t('cloudLink.places.freesAt', { when: freesAt })}
+                      </span>
+                    )}
+                    {!status.connected && (
+                      <span className="block text-xs text-bambu-gray">
+                        {t('cloudLink.places.lastAnswer')}
+                      </span>
+                    )}
+                  </p>
+                )}
                 <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
                   {availablePrinters.map((p) => (
                     <label
@@ -540,9 +623,31 @@ export function CloudLinkSettings() {
                       />
                       <span className="text-sm text-white truncate">{p.name}</span>
                       <span className="text-xs text-bambu-gray truncate">{p.model || '–'}</span>
+                      {!p.is_active && (
+                        <span className="text-xs text-bambu-gray">
+                          {t('cloudLink.publish.maintenance')}
+                        </span>
+                      )}
+                      {status.printer_slots[p.id] && (
+                        <span
+                          className={`ml-auto shrink-0 text-xs ${
+                            status.printer_slots[p.id] === 'ok'
+                              ? 'text-green-600 dark:text-green-400'
+                              : 'text-yellow-700 dark:text-yellow-400'
+                          }`}
+                        >
+                          {t(SLOT_LABELS[status.printer_slots[p.id]] ?? 'cloudLink.places.none')}
+                        </span>
+                      )}
                     </label>
                   ))}
                 </div>
+                {places && (
+                  <p className="text-xs text-bambu-gray">{t('cloudLink.places.hold')}</p>
+                )}
+                {elsewhere && (
+                  <p className="text-xs text-bambu-gray">{t('cloudLink.places.elsewhere')}</p>
+                )}
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span className="text-xs text-bambu-gray">
                     {t('cloudLink.publish.selected', {
@@ -571,6 +676,8 @@ export function CloudLinkSettings() {
             )}
           </div>
         )}
+
+        {status.paired && !status.revoked && <RemoteAccessSection remote={status.remote} />}
 
         {/* ── Audit (paired only) ── */}
         {status.paired && (

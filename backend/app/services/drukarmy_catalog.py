@@ -36,7 +36,7 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import chain, count
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import delete, exists, null, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -147,6 +147,17 @@ class KnownProduct:
     id: int
     name: str
     linked: bool
+
+
+async def for_link(db: AsyncSession, product_id: int, code: str) -> DrukArmyProduct | Literal["other"] | None:
+    """A merged product keeps all its codes. No code is fine, only unrelated codes are not."""
+    row = await db.scalar(
+        select(DrukArmyProduct)
+        .where(DrukArmyProduct.product_id == product_id)
+        .order_by((DrukArmyProduct.code == code).desc())
+        .limit(1)
+    )
+    return row if row is None or row.code == code else "other"
 
 
 async def known_product(db: AsyncSession, code: str) -> KnownProduct | None:

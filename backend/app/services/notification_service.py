@@ -944,7 +944,14 @@ class NotificationService:
         )
 
     async def _fan_out_to_chats(
-        self, config: dict, targets: list[tuple[Any, list[str]]], *, noun: str, provider_id: int, **send
+        self,
+        config: dict,
+        targets: list[tuple[Any, list[str]]],
+        *,
+        noun: str,
+        provider_id: int,
+        summaries: dict | None = None,
+        **send,
     ) -> Delivery:
         """Send each chat its texts and say what became of them, chat by chat.
 
@@ -964,10 +971,13 @@ class NotificationService:
         for chat, texts in targets:
             answer = stopped
             if answer is None:
+                options = send
+                if summaries and chat.id in summaries:
+                    options = {"event_type": "daily_digest", "extra_data": {"keyboard": summaries[chat.id]}}
                 answer = await self._send_in_turn(
                     texts,
-                    lambda text, chat_id=str(chat.chat_id): self._send_telegram(
-                        config, text, chat_id=chat_id, provider_id=provider_id, **send
+                    lambda text, chat_id=str(chat.chat_id), options=options: self._send_telegram(
+                        config, text, chat_id=chat_id, provider_id=provider_id, **options
                     ),
                 )
                 if not answer.success:
@@ -1040,7 +1050,7 @@ class NotificationService:
 
         ``entries`` (N62 acceptance A04): the queued events themselves — then each chat gets the
         digest of the events of the printers it reaches (its list ∩ its group's reach) and the
-        events of no printer; a chat left with nothing is not written to. Without ``entries`` every
+        events of no printer. Only production reports can go out without events. Without ``entries`` every
         chat gets ``title`` / ``body`` as given. A digest too long for one message goes out in several.
         """
         bot_token = config.get("bot_token", "").strip()
@@ -1073,23 +1083,42 @@ class NotificationService:
         if not chats:
             return Delivery.skipped("No chats opted into daily digest")
 
+        from backend.app.i18n import get_language
+        from backend.app.services import telegram_digest
+
         messages: dict[int, list[str]] = {}
+        summaries = {}
+        moment = now or datetime.now(timezone.utc).replace(tzinfo=None)
         for chat in chats:
             if entries is None:
                 messages[chat.id] = [f"*{title}*\n{body}"]
                 continue
             own = [entry for entry in entries if chat.allows_printer(entry.printer_id)]
-            if own:
-                parts = digest_messages(
-                    own, now or datetime.now(timezone.utc).replace(tzinfo=None), limit=MESSAGE_LIMIT["telegram"]
-                )
+            if not own and chat.digest_format != "production":
+                continue
+            parts = digest_messages(own, moment, limit=MESSAGE_LIMIT["telegram"]) if own else []
+            if chat.digest_format in ("production", "compact"):
+                try:
+                    text, keyboard = await telegram_digest.summary(chat, own, parts, await get_language(), moment)
+                    if text:
+                        messages[chat.id] = [text]
+                        summaries[chat.id] = keyboard
+                        continue
+                except Exception as exc:
+                    # One unavailable report must not prevent this or the other chats receiving their events.
+                    logger.warning("Telegram digest summary unavailable (%s)", type(exc).__name__)
+            if parts:
                 messages[chat.id] = [f"*{chat_title}*\n{chat_body}" for chat_title, chat_body in parts]
         chats = [chat for chat in chats if chat.id in messages]
         if not chats:
             return Delivery.skipped("No digest events for the chats' printers")
 
         return await self._fan_out_to_chats(
-            config, [(chat, messages[chat.id]) for chat in chats], noun="digest", provider_id=provider_id
+            config,
+            [(chat, messages[chat.id]) for chat in chats],
+            noun="digest",
+            provider_id=provider_id,
+            summaries=summaries,
         )
 
     @staticmethod
@@ -1157,6 +1186,8 @@ class NotificationService:
         # Try this provider's own aiogram bot first, when it is running
         from backend.app.services.telegram_bot import get_bot, send_message, send_photo
 
+        summary = event_type == "daily_digest"
+        keyboard = (extra_data or {}).get("keyboard") if summary else None
         aiogram_bot = get_bot(provider_id) if provider_id is not None else None
         if aiogram_bot is not None:
             try:
@@ -1181,6 +1212,10 @@ class NotificationService:
                 # A completion or reminder message is remembered by the id Telegram
                 # gives it, so a reaction on it finds its print (``telegram_outcome_messages``).
                 sent_kwargs = {}
+                if summary:
+                    # Plain text on both transports. Printer and order names are user input.
+                    sent_kwargs["parse_mode"] = None
+                    md2_message, reply_markup = message, keyboard
                 outcome_identity = (extra_data or {}).get("archive_identity")
                 if event_type in ("print_complete", "print_outcome_unchecked") and outcome_identity:
                     from backend.app.services import telegram_outcome_messages
@@ -1214,7 +1249,8 @@ class NotificationService:
                 # message is not lost for that: it goes the direct way, on the
                 # provider's own token, exactly as it would had the bot not
                 # been running. The inline keyboard is the one thing the
-                # fallback cannot carry; a duplicate is the one thing it can
+                # fallback omits for instant events. Digest buttons work on both.
+                # A duplicate is the one thing the fallback can
                 # do — a network error raised AFTER Telegram accepted the
                 # request reads as ``False`` too — and for an alarm channel a
                 # rare double beats a silent loss.
@@ -1225,7 +1261,7 @@ class NotificationService:
                 )
 
         # Fallback to direct httpx (different token or bot not running)
-        if "\n" in message:
+        if not summary and "\n" in message:
             title_part, body_part = message.split("\n", 1)
             body_part = body_part.replace("_", "\\_")
             message = f"{title_part}\n{body_part}"
@@ -1246,6 +1282,10 @@ class NotificationService:
                 "text": message,
                 "parse_mode": "Markdown",
             }
+            if summary:
+                data.pop("parse_mode")
+                if keyboard:
+                    data["reply_markup"] = keyboard.model_dump(exclude_none=True)
             response = await client.post(url, json=data)
 
         if response.status_code == 200:
@@ -4595,11 +4635,28 @@ class NotificationService:
                 )
                 queue_entries = [e for e in queue_entries if e not in stale]
 
-            if not queue_entries:
+            # A production day can have work to report even when no notification was queued.
+            if not queue_entries and provider.provider_type != "telegram":
                 logger.debug("No queued notifications for provider %s", provider.name)
                 return
 
-            [(title, body)] = digest_messages(queue_entries, now)
+            if queue_entries:
+                [(title, body)] = digest_messages(queue_entries, now)
+            else:
+                from backend.app.models.telegram_chat import TelegramChat
+
+                if not await db.scalar(
+                    select(TelegramChat.id)
+                    .where(
+                        TelegramChat.provider_id == provider.id,
+                        TelegramChat.is_active.is_(True),
+                        TelegramChat.daily_digest.is_(True),
+                        TelegramChat.digest_format == "production",
+                    )
+                    .limit(1)
+                ):
+                    return
+                title, body = "BamDude", ""
             provider_name, sent_config = provider.name, provider.config
             await db.commit()  # several messages take a while: no transaction stays open meanwhile
 

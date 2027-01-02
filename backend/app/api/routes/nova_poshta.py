@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +55,7 @@ async def replace_key(
     except np.Unavailable:
         raise HTTPException(503, "Encryption unavailable.") from None
     old, saved = (await db.execute(select(User.np_secret, User.np_origins).where(User.id == user.id))).one()
+    await db.commit()
     if old or saved:
         try:
             compatible = await np.verify_replacement(encrypted, [np.Origin.model_validate(o) for o in saved or []])
@@ -76,7 +77,9 @@ async def replace_key(
 @router.post("/key/check")
 async def check_key(user: User = Depends(shipper), db: AsyncSession = Depends(get_db)) -> np.KeyCheck:
     """Read the signed-in operator's sender directory once without changing the stored key."""
-    return await np.check_key(await secret(user, db))
+    credential = await secret(user, db)
+    await db.commit()
+    return await np.check_key(credential)
 
 
 @router.delete("/key")
@@ -110,7 +113,25 @@ async def quote(
     body: np_quote.Route, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
 ) -> np_quote.Estimate:
     origin = await selected_origin(db, user, body.origin)
-    return await np_quote.estimate(await secret(user, db), origin, body)
+    credential = await secret(user, db)
+    await db.commit()
+    return await np_quote.estimate(credential, origin, body)
+
+
+@router.post("/directory")
+async def directory(
+    body: np.DirectoryRequest, user: User = Depends(shipper), db: AsyncSession = Depends(get_db), paged: bool = False
+) -> list[np.Entry] | np.DirectoryPage:
+    credential = await secret(user, db)
+    await db.commit()
+    try:
+        if paged:
+            return await np.lookup_page(credential, body)
+        return await np.lookup(credential, body)
+    except ValueError:
+        raise HTTPException(422, "Select a parent or enter a city name.") from None
+    except np.Unavailable:
+        raise HTTPException(503, "Nova Poshta directory unavailable.") from None
 
 
 @router.get("/operations/{operation}")
@@ -130,9 +151,12 @@ async def booking(
     issue_id: int, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
 ) -> np_booking.Status | None:
     row = await db.get(NpBooking, issue_id)
-    if row and row.owner != user.account_identity:
-        raise np_booking.conflict()
-    return np_booking.status(row) if row else None
+    await np_booking.check_release_owner(db, row, user)
+    if not row:
+        return None
+    result = np_booking.status(row)
+    result.release_only = row.owner != user.account_identity
+    return result
 
 
 @router.post("/issues/{issue_id}/create")
@@ -142,20 +166,26 @@ async def create(
     return await np_booking.book(db, issue_id, user, body)
 
 
+@router.post("/issues/{issue_id}/release", status_code=204)
+async def release_booking(
+    issue_id: int,
+    operation: UUID = Body(embed=True),
+    confirmed: bool = Body(False, strict=True),
+    user: User = Depends(shipper),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await np_booking.release(db, issue_id, user, operation, confirmed=confirmed)
+
+
+@router.post("/issues/{issue_id}/retry")
+async def retry_booking(
+    issue_id: int, operation: UUID = Body(embed=True), user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
+) -> np_booking.Status:
+    return await np_booking.retry(db, issue_id, user, operation)
+
+
 @router.post("/issues/{issue_id}/attach")
 async def attach(
     issue_id: int, body: np_booking.Attach, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
 ) -> np_booking.Status:
     return await np_booking.attach(db, issue_id, user, body)
-
-
-@router.post("/directory")
-async def directory(
-    body: np.DirectoryRequest, user: User = Depends(shipper), db: AsyncSession = Depends(get_db)
-) -> list[np.Entry]:
-    try:
-        return await np.lookup(await secret(user, db), body)
-    except ValueError:
-        raise HTTPException(422, "Select a parent or enter a city name.") from None
-    except np.Unavailable:
-        raise HTTPException(503, "Nova Poshta directory unavailable.") from None

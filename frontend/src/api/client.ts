@@ -24,9 +24,12 @@ import type { MonitorSnapshot, MonitorView } from '../features/monitor/types';
 import type { PrintOptions as PrintDialogOptions } from '../components/PrintModal/types';
 import { isMonitorKioskLocation } from '../features/monitor/location';
 import { createPrinterStatusBatcher } from './printerStatusBatch';
+import i18next from 'i18next';
 import { getInterfaceLanguage } from '../i18n/languages';
 import { createIdBatcher } from '../utils/idBatch';
+import { isFromAfar } from '../utils/fromAfar';
 import { bumpPresetContext } from '../utils/presetContext';
+import { reloadClosedFarm } from '../utils/remoteReload';
 import { farmRead, farmReadBudget } from './farmReadBudget';
 
 export type PrintStateAction =
@@ -477,8 +480,17 @@ function partImageQuery(v: string | null, size: PartImageSize): string {
   return v ? `?v=${encodeURIComponent(v)}&size=${size}` : `?size=${size}`;
 }
 
+/** Cloudflare carries no larger request to the farm, and says so only once all of it has been sent. */
+export const REMOTE_UPLOAD_LIMIT = 100_000_000;
+
+function refuseTooBigFromAfar(files: Blob[]): void {
+  if (!isFromAfar() || files.reduce((sum, file) => sum + file.size, 0) <= REMOTE_UPLOAD_LIMIT) return;
+  throw new ApiError(i18next.t('remote.fileTooBig'), 413, 'remote_file_too_big');
+}
+
 /**
- * A multipart upload, which `request()` cannot carry.
+ * A multipart upload, which `request()` cannot carry. The one place that makes a form: from afar every one of them
+ * is measured first.
  *
  * `request()` sets `Content-Type: application/json` on every call; with a
  * `FormData` body that header would replace the one the browser writes, and the
@@ -495,15 +507,19 @@ function partImageQuery(v: string | null, size: PartImageSize): string {
  * bare "Not authenticated" toast and lost the file the operator had picked,
  * while every JSON call beside it recovered silently.
  *
- * A `FormData` body survives the retry: `fetch` serialises it per call, it is
- * not a consumed stream.
+ * A field without a value (`null`, `undefined`) is left out.
  */
 async function sendForm<T>(
   endpoint: string,
-  formData: FormData,
+  fields: Record<string, string | File | null | undefined>,
   method: 'POST' | 'PUT' = 'POST',
   __isRetry = false,
 ): Promise<T> {
+  const formData = new FormData();
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== null && value !== undefined) formData.append(name, value);
+  }
+  refuseTooBigFromAfar(Object.values(fields).filter((value) => value instanceof File));
   if (authToken && !__isRetry && isTokenNearExpiry()) {
     await refreshAccessToken();
   }
@@ -528,11 +544,63 @@ async function sendForm<T>(
   if (!response.ok) {
     // Either throws, or says "refreshed — send it again".
     await handleErrorResponse(response, __isRetry);
-    return sendForm<T>(endpoint, formData, method, true);
+    return sendForm<T>(endpoint, fields, method, true);
   }
   const contentLength = response.headers.get('content-length');
   if (response.status === 204 || contentLength === '0') {
     return undefined as T;
+  }
+  return response.json();
+}
+
+/** How an upload that takes minutes is followed, and given up. */
+export interface FollowedUpload {
+  onProgress: (percent: number) => void;
+  signal: AbortSignal;
+}
+
+/**
+ * POST a file as the body itself and say how much of it has gone. The one call that is no `fetch`: that one
+ * does not tell. Its headers, its one retry after a 401 and its errors are `request()`'s – a connection that
+ * broke is a `TypeError`, a stopped one an `AbortError`.
+ */
+async function sendFile<T>(endpoint: string, file: File, on: FollowedUpload, __isRetry = false): Promise<T> {
+  on.signal.throwIfAborted();
+  refuseTooBigFromAfar([file]);
+  if (authToken && !__isRetry && isTokenNearExpiry()) {
+    await refreshAccessToken();
+    on.signal.throwIfAborted();
+  }
+  const interfaceLanguage = getInterfaceLanguage();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/octet-stream',
+    ...(clientTimeZone ? { 'X-Client-Timezone': clientTimeZone } : {}),
+    ...(interfaceLanguage ? { 'X-BamDude-Language': interfaceLanguage } : {}),
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+  };
+  const response = await new Promise<Response>((resolve, reject) => {
+    const sending = new XMLHttpRequest();
+    const stop = () => sending.abort();
+    const settled = (settle: () => void) => () => {
+      on.signal.removeEventListener('abort', stop);
+      settle();
+    };
+    sending.open('POST', `${API_BASE}${endpoint}`);
+    sending.withCredentials = true;
+    for (const [name, value] of Object.entries(headers)) sending.setRequestHeader(name, value);
+    sending.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable && total > 0) on.onProgress(Math.floor((loaded / total) * 100));
+    };
+    sending.onload = settled(() => resolve(new Response(sending.responseText || null, { status: sending.status })));
+    sending.onerror = settled(() => reject(new TypeError('Failed to fetch')));
+    sending.onabort = settled(() => reject(new DOMException('The upload was stopped.', 'AbortError')));
+    on.signal.addEventListener('abort', stop);
+    sending.send(file);
+  });
+  if (!response.ok) {
+    // Either throws, or says "refreshed — send it again".
+    await handleErrorResponse(response, __isRetry, on.signal);
+    return sendFile<T>(endpoint, file, on, true);
   }
   return response.json();
 }
@@ -827,6 +895,7 @@ async function handleErrorResponse(response: Response, __isRetry: boolean, signa
   signal?.throwIfAborted();
   const message = formatErrorDetail(error.detail, response.status);
   const code = refusalCode(error.detail);
+  if (code === 'remote_closed') reloadClosedFarm();
 
   if (response.status === 401) {
     const refreshable = !__isRetry && REFRESH_ERROR_MESSAGES.some(m => message.includes(m));
@@ -5246,7 +5315,6 @@ export interface FulfilmentLineBody {
   parts?: FulfilmentPartBody[];
 }
 
-/** `POST /projects/{id}/fulfilment` — one «Виконати». */
 export interface BoxSize {
   name: string;
   length_mm: number;
@@ -5254,6 +5322,8 @@ export interface BoxSize {
   height_mm: number;
   tare_g: number;
 }
+
+export type ShippingBox = BoxSize | (Omit<BoxSize, 'name'> & { preset: 'np'; kg: number });
 
 export interface BoxGroup extends BoxSize {
   count: number;
@@ -6771,6 +6841,45 @@ export interface CloudLinkStatus {
   revoked: boolean;
   /** The allowlist **as saved**, which is what the checkboxes reflect. */
   published_printer_ids: number[];
+  /** A person agreed that the portal is told the serials of the opened printers. */
+  serials_agreed: boolean;
+  /** Places taken in the package, as the portal last said; `null` – it does not count them. */
+  places: CloudLinkPlaces | null;
+  /** With `places`: the word beside each opened printer, by its id. */
+  printer_slots: Record<string, string>;
+  remote: RemoteAccessStatus;
+}
+
+/** The farm opened from afar: what a person chose, what became of it, who is in. */
+export interface RemoteAccessStatus {
+  enabled: boolean;
+  /** The portal on the line can open farms. */
+  offered: boolean;
+  state: 'off' | 'needs_key' | 'starting' | 'open' | 'unreachable';
+  /** Why it is so. An open set: the portal has words of its own. */
+  reason: string | null;
+  address: string | null;
+  groups: { key: string; state: RemoteGroupState; default: RemoteGroupState }[];
+  never: string[];
+  until: string | null;
+  seconds_left: number | null;
+  sessions: number;
+  /** The administrators whom a password alone lets in. */
+  password_only: string[];
+  oidc_return: string | null;
+}
+
+/** `of: null` – no limit. */
+export interface CloudLinkPlaceCount {
+  taken: number;
+  of: number | null;
+}
+
+export interface CloudLinkPlaces {
+  total: CloudLinkPlaceCount;
+  farm: CloudLinkPlaceCount;
+  /** When the first place of a printer taken off comes free. */
+  frees_at: string | null;
 }
 
 export interface CloudLinkAuditEntry {
@@ -6952,6 +7061,16 @@ export interface DrukArmyTakeResult {
   own: { take_id: number; reserved: number; shipped: number; project_id: number | null }[];
 }
 
+export interface DrukArmyLinkOption {
+  project_id: number;
+  line_id: number;
+  product_id: number;
+  name: string;
+  product: string;
+  quantity: number;
+  issued: number;
+}
+
 /** A take with something left to ship and no order here. */
 export interface DrukArmyUnorderedTake {
   take_id: number;
@@ -6972,16 +7091,115 @@ export interface DrukArmyUnorderedTake {
   shipments: DrukArmyShipment[];
 }
 
-/** A photo of what was printed for an order; `report_id` null – it belongs to no parcel yet. */
+/** A photo or a video of what was printed for an order; it belongs to one report, to one test print or to none. */
 export interface DrukArmyPhoto {
   id: number;
   name: string | null;
   width: number;
   height: number;
+  /** The report it goes with; null – no parcel yet. */
   report_id: number | null;
-  /** False while DrukArmy does not have that report. */
+  /** The test print it goes with. */
+  sample_id: number | null;
+  /** DrukArmy has it, as a file of that test print. */
+  arrived: boolean;
+  /** False while that report or that test print is on its way. */
   removable: boolean;
+  /** Null – a photo. */
+  video: {
+    state: 'processing' | 'ready' | 'failed';
+    seconds: number | null;
+    /** How much of it is processed; null – it waits for its turn, or is not being processed. */
+    percent: number | null;
+    /** Why it was not made. */
+    failure: string | null;
+  } | null;
   created_at: string;
+}
+
+/** Why a test print was returned, and where DrukArmy writes how to put it right. */
+export interface DrukArmyReason {
+  text: DrukArmyText;
+  article: DrukArmyText;
+}
+
+/** One test print of an order: what was sent, how far it is, and what the curator said of it. */
+export interface DrukArmySample {
+  id: number;
+  state: 'waiting' | 'refused' | 'there' | 'ended';
+  created_at: string;
+  created_by: string | null;
+  minutes: number | null;
+  comment: string;
+  /** With those that did not go: they are not `arrived`. */
+  files: DrukArmyPhoto[];
+  /** What of it is being sent now; of photos – which of how many. */
+  going: 'fields' | 'video' | 'photo' | 'answer' | null;
+  number: number | null;
+  of: number | null;
+  waits_for_video: boolean;
+  reason: string | null;
+  verdict: 'accepted' | 'rejected' | null;
+  reasons: DrukArmyReason[];
+  words: string | null;
+  answered_at: string | null;
+  actions: ('retry' | 'change' | 'drop')[];
+}
+
+/** Where the quality check of an order's take stands, as it was last read. */
+export interface DrukArmyCheck {
+  /** Whose turn it is: `needed` and `rejected` – the maker's, `curator` – the curator's. `over` – the take ended. */
+  state: 'needed' | 'going' | 'curator' | 'rejected' | 'accepted' | 'over';
+  /** What DrukArmy has, however it got there. */
+  photos_there: number;
+  videos_there: number;
+  /** Of a take that is returned; an older refusal is with its own try. */
+  reasons: DrukArmyReason[];
+  words: string | null;
+  /** The product itself is passed already: a returned take of it opens with one photo. */
+  passed: boolean;
+  /** The curator has shown what is looked at. */
+  has_video: boolean;
+  /** How many photos a new test print needs; 1 – one file of any kind. */
+  at_least: number;
+  /** The one the state is about: on its way, before the curator, or answered last. */
+  sample: DrukArmySample | null;
+  earlier: DrukArmySample[];
+  /** `full` – the order has as many as may wait; `unavailable` – the server cannot make them. */
+  videos: 'yes' | 'full' | 'unavailable';
+  actions: ('send' | 'more')[];
+}
+
+/** What goes to the curator: photos and a video among them. The comment takes the place of what is written there. */
+export interface DrukArmySampleBody {
+  photos: number[];
+  minutes: number | null;
+  comment: string;
+}
+
+/** What the window of a test print opens with. */
+export interface DrukArmySampleWindow {
+  /** Why what is written on the site was not read just now: it will be replaced. */
+  not_read: 'held' | 'no_answer' | 'disconnected' | null;
+  comment: string;
+  minutes: number | null;
+  passed: boolean;
+  at_least: number;
+  /** The model the order was last printed on. */
+  printer: string | null;
+}
+
+/** One kit of what the take is of, as the order's plan would print it. */
+export interface DrukArmySampleKit {
+  /** The take's line; null – it is gone. */
+  line_id: number | null;
+  /** The order's other lines of the same product. */
+  others: number[];
+  /** Nothing when a part of it has no sliced plate. */
+  rows: PlanRow[];
+  minutes: number | null;
+  /** Something of the line is queued or printing already. */
+  busy: boolean;
 }
 
 /** `np` – Nova Post, `datn` – any other way. */
@@ -7243,10 +7461,12 @@ export interface DrukArmyOrder {
   /** The take on DrukArmy's site, which shows it to its maker only. */
   take_url: string | null;
   shipments: DrukArmyShipment[];
-  /** The photos that belong to no parcel yet. */
+  /** What belongs to no parcel and no test print yet. */
   photos: DrukArmyPhoto[];
   /** Null – the reader may not issue the order's goods. */
   shipping: DrukArmyShipping | null;
+  /** Null – nobody checks it, and nothing of it went from here. */
+  check: DrukArmyCheck | null;
 }
 
 export interface DrukArmyRequestFilters {
@@ -8130,8 +8350,10 @@ export interface InstalledSlicer {
   checked_version: string | null;
   downloaded_bytes: number | null;
   restarts: number;
-  /** Its service is a sidecar of our own; null while it does not run. */
-  sidecar_version: number | null;
+  /** Its service is a sidecar of our own; the three are null while it does not run. */
+  sidecar_version: string | null;
+  sidecar_node_version: string | null;
+  sidecar_commit: string | null;
   /** The program's folder. Administrators only. */
   path?: string | null;
 }
@@ -8146,12 +8368,16 @@ export interface SlicerHealth extends Partial<Omit<InstalledSlicer, 'version' | 
   url: string | null;
   version?: string | null;
   error?: string;
-  // The sidecar's own code version (not the slicer's `version`), the one this
-  // backend needs, and whether the running sidecar is older. Sent for a
+  // The sidecar's own code version `x.y.z` (not the slicer's `version`), the
+  // one this backend needs, and whether the running sidecar is older; the
+  // Node.js it runs on and the commit its image was built from. Sent for a
   // healthy sidecar only; `sidecar_version` is null for an image built before
-  // the version existed, which counts as older.
-  sidecar_version?: number | null;
-  sidecar_required?: number;
+  // the version existed, which counts as older, and the last two for an image
+  // older than 1.10.0.
+  sidecar_version?: string | null;
+  sidecar_node_version?: string | null;
+  sidecar_commit?: string | null;
+  sidecar_required?: string;
   sidecar_outdated?: boolean;
 }
 
@@ -13084,7 +13310,7 @@ export type Permission =
   | 'printer_sensor_history:read'
   | 'system:read'
   | 'farm:resume'
-  | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore'
+  | 'settings:read' | 'settings:update' | 'settings:backup' | 'settings:restore' | 'updates:apply'
   | 'git:backup' | 'git:restore'
   | 'cloud:auth' | 'orca_cloud:auth' | 'threedfp:auth' | 'drukarmy:auth' | 'cloud_link:manage'
   | 'makerworld:view' | 'makerworld:import'
@@ -13450,6 +13676,20 @@ export interface UserResponse {
   /** N62: limited to some printers by a group (a key: by its list or its owner). */
   printers_restricted?: boolean;
   created_at: string;
+  /** The page opened from afar; `null` at home. */
+  remote?: RemoteView | null;
+}
+
+/** What may be done of one group of actions from afar. */
+export type RemoteGroupState = 'full' | 'view' | 'hidden';
+
+export interface RemoteView {
+  groups: Record<string, RemoteGroupState>;
+  /** The end of the package, and how long it is till then by the farm's clock; `null` – no end. */
+  until: string | null;
+  seconds_left: number | null;
+  /** This person may turn the access off. On again – only at home. */
+  may_close: boolean;
 }
 
 /** Just enough to resolve a user id to a display name (`GET /users/slim`).
@@ -13582,6 +13822,9 @@ export interface AuthStatus {
    */
   auth_enabled: boolean;
   requires_setup: boolean;
+  /** Said from afar alone: that it is so, and the files the farm's own page is made of. */
+  remote?: boolean;
+  page_entry?: string[];
 }
 
 export interface EncryptionRowCounts {
@@ -13977,34 +14220,15 @@ export interface PACalibHistoryEntryOut {
   n_coef: number;
 }
 
-/** Upload a CSV to the spool import endpoint (#1576). Multipart, so it bypasses
- *  `request<T>()` (which sends JSON): the browser must set the form-data
- *  boundary itself. `dryRun` toggles preview-only vs. real import. */
-async function uploadSpoolsCsv<T>(file: File, dryRun: boolean, options?: CsvImportOptions): Promise<T> {
-  const form = new FormData();
-  form.append('file', file);
-  const headers: Record<string, string> = {};
-  if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+/** Upload a CSV to the spool import endpoint (#1576). `dryRun` toggles preview-only vs. real import. */
+function uploadSpoolsCsv<T>(file: File, dryRun: boolean, options?: CsvImportOptions): Promise<T> {
   const params = new URLSearchParams();
   if (dryRun) params.set('dry_run', 'true');
   if (options?.encoding && options.encoding !== 'auto') params.set('encoding', options.encoding);
   if (options?.delimiter && options.delimiter !== 'auto') params.set('delimiter', options.delimiter);
   if (options?.decimal && options.decimal !== 'auto') params.set('decimal', options.decimal);
   const qs = params.toString();
-  const response = await fetch(`${API_BASE}/inventory/spools/import${qs ? `?${qs}` : ''}`, {
-    method: 'POST',
-    headers,
-    body: form,
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    // detail may be a plain string or a structured {code, message} object
-    // (e.g. the 413 too-large response). Surface the human message either way.
-    const detail = error?.detail;
-    const message = typeof detail === 'string' ? detail : detail?.message;
-    throw new Error(message || `HTTP ${response.status}`);
-  }
-  return response.json();
+  return sendForm<T>(`/inventory/spools/import${qs ? `?${qs}` : ''}`, { file });
 }
 
 // ── CSV import/export (#1576) ──────────────────────────────────────────────
@@ -14201,7 +14425,7 @@ export interface NpOrigin {
   kind: 'Warehouse' | 'Doors';
   payer: 'Sender' | 'Recipient';
   payment: 'Cash' | 'NonCash';
-  declared_per_unit: number;
+  declared_uah: number;
 }
 export interface NpEntry { ref: string; name: string; phone?: string | null; city?: string | null }
 export interface NpKeyCheck {
@@ -14213,6 +14437,7 @@ export interface NpStatus { creation_enabled?: boolean; configured: boolean; ori
 export type NpDirectory = 'recipients' | 'senders' | 'contacts' | 'cities' | 'branches' | 'addresses';
 
 export interface NpRoute {
+  declared_uah?: number;
   origin: string;
   city: string;
   branch: string;
@@ -14244,9 +14469,16 @@ export interface NpBooking {
   waybill: string | null;
   places: number;
   needs_check: boolean;
+  refused?: boolean;
+  can_retry?: boolean;
+  release_only?: boolean;
 }
 
 export const api = {
+  releaseNpBooking: (id: number, operation: string, confirmed = false) =>
+    request<void>(`/nova-poshta/issues/${id}/release`, { method: 'POST', body: JSON.stringify({ operation, confirmed }) }),
+  retryNpBooking: (id: number, operation: string) =>
+    request<NpBooking>(`/nova-poshta/issues/${id}/retry`, { method: 'POST', body: JSON.stringify({ operation }) }),
   npBooking: (id: number) => request<NpBooking | null>(`/nova-poshta/issues/${id}`),
   npAttach: (id: number, operation: string, number: string) =>
     request<NpBooking>(`/nova-poshta/issues/${id}/attach`, { method: 'POST', body: JSON.stringify({ operation, number }) }),
@@ -14263,7 +14495,7 @@ export const api = {
     method: 'PUT', body: JSON.stringify({ origins }),
   }),
   npDirectory: (kind: NpDirectory, parent?: string, query?: string, page = 1) =>
-    request<NpEntry[]>('/nova-poshta/directory', {
+    request<{ entries: NpEntry[]; has_more: boolean }>('/nova-poshta/directory?paged=true', {
       method: 'POST', body: JSON.stringify({ kind, parent, query, page }),
     }),
   getFarmStartup: () => request<FarmStartupState>('/system/farm-startup'),
@@ -15501,24 +15733,8 @@ export const api = {
     request<{ status: string }>(`/archives/${id}/timelapse`, {
       method: 'DELETE',
     }),
-  uploadArchiveTimelapse: async (archiveId: number, file: File): Promise<{ status: string; filename: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/timelapse/upload`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadArchiveTimelapse: (archiveId: number, file: File): Promise<{ status: string; filename: string }> =>
+    sendForm(`/archives/${archiveId}/timelapse/upload`, { file }),
   // Timelapse Editor
   getTimelapseInfo: (archiveId: number) =>
     request<{
@@ -15580,24 +15796,8 @@ export const api = {
   // short-lived copy of its own.
   getArchivePhotoUrl: (archiveId: number, filename: string) =>
     withMediaToken(`${API_BASE}/archives/${archiveId}/photos/${encodeURIComponent(filename)}`),
-  uploadArchivePhoto: async (archiveId: number, file: File): Promise<{ status: string; filename: string; photos: string[] }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/photos`, {
-      headers,
-      method: 'POST',
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadArchivePhoto: (archiveId: number, file: File): Promise<{ status: string; filename: string; photos: string[] }> =>
+    sendForm(`/archives/${archiveId}/photos`, { file }),
   deleteArchivePhoto: (archiveId: number, filename: string) =>
     request<{ status: string; photos: string[] | null }>(`/archives/${archiveId}/photos/${encodeURIComponent(filename)}`, {
       method: 'DELETE',
@@ -15638,24 +15838,8 @@ export const api = {
     const safe = filename.replace(/[/\\?#]/g, '_');
     return `${API_BASE}/archives/${archiveId}/source-dl/${token}/${encodeURIComponent(safe.endsWith('.3mf') ? safe : safe + '.3mf')}`;
   },
-  uploadSource3mf: async (archiveId: number, file: File): Promise<{ status: string; filename: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/source`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadSource3mf: (archiveId: number, file: File): Promise<{ status: string; filename: string }> =>
+    sendForm(`/archives/${archiveId}/source`, { file }),
   deleteSource3mf: (archiveId: number) =>
     request<{ status: string }>(`/archives/${archiveId}/source`, {
       method: 'DELETE',
@@ -15685,24 +15869,8 @@ export const api = {
     document.body.removeChild(a);
     window.URL.revokeObjectURL(url);
   },
-  uploadF3d: async (archiveId: number, file: File): Promise<{ status: string; filename: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/archives/${archiveId}/f3d`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadF3d: (archiveId: number, file: File): Promise<{ status: string; filename: string }> =>
+    sendForm(`/archives/${archiveId}/f3d`, { file }),
   deleteF3d: (archiveId: number) =>
     request<{ status: string }>(`/archives/${archiveId}/f3d`, {
       method: 'DELETE',
@@ -15826,11 +15994,8 @@ export const api = {
       message: string;
     }>(`/archives/${archiveId}/retry-download`, { method: 'POST' }),
   /** Complete an archive that has no print file with the sliced 3MF it printed. */
-  attachPrintFile: (archiveId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<{ status: 'attached'; filename: string }>(`/archives/${archiveId}/print-file`, formData);
-  },
+  attachPrintFile: (archiveId: number, file: File) =>
+    sendForm<{ status: 'attached'; filename: string }>(`/archives/${archiveId}/print-file`, { file }),
   reprintArchive: (
     archiveId: number,
     printerId: number,
@@ -15911,38 +16076,24 @@ export const api = {
   },
   importBackup: async (file: File, calibrationReceipt?: string): Promise<BackupRestoreResult> => {
     // New simplified restore - replaces database + all directories
-    const formData = new FormData();
-    formData.append('file', file);
-    if (calibrationReceipt) {
-      formData.append('accept_calibration_residual', 'true');
-      formData.append('calibration_receipt', calibrationReceipt);
-    }
-    const url = `${API_BASE}/settings/restore`;
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      // A refusal is {detail: {error, message}} or {detail: "sentence"} — never the success shape.
-      const detail = (body as { detail?: unknown }).detail;
-      const structured = detail && typeof detail === 'object' ? (detail as { error?: unknown; message?: unknown; receipt?: unknown; duplicate_groups?: unknown }) : null;
-      const message = structured && typeof structured.message === 'string' ? structured.message : typeof detail === 'string' ? detail : '';
-      const code = structured && typeof structured.error === 'string' ? structured.error : undefined;
+    try {
+      return await sendForm<BackupRestoreResult>('/settings/restore', {
+        file,
+        ...(calibrationReceipt
+          ? { accept_calibration_residual: 'true', calibration_receipt: calibrationReceipt }
+          : {}),
+      });
+    } catch (refusal) {
+      if (!(refusal instanceof ApiError)) throw refusal;
+      const { status, message, code, calibrationReceipt: receipt, duplicateGroups } = refusal;
       return {
-        success: false, message, ...(code ? { code } : {}),
-        ...(code === 'calibration_restore_confirmation_required' && typeof structured?.receipt === 'string'
-          && typeof structured.duplicate_groups === 'number' && Number.isSafeInteger(structured.duplicate_groups)
-          && structured.duplicate_groups > 0
-          ? { receipt: structured.receipt, duplicateGroups: structured.duplicate_groups } : {}),
+        success: false,
+        // A refusal that says nothing: the page has a sentence of its own.
+        message: message === `HTTP ${status}` ? '' : message,
+        ...(code ? { code } : {}),
+        ...(receipt && duplicateGroups ? { receipt, duplicateGroups } : {}),
       };
     }
-    return body as { success: boolean; message: string; code?: string };
   },
   optimizeDatabase: () =>
     request<{ success: boolean; message: string; db_size: number; wal_size: number }>('/settings/optimize-db', { method: 'POST' }),
@@ -15971,11 +16122,7 @@ export const api = {
   // The installation's logo for the stream overlay (`logo=1`). One per
   // installation; uploading and removing it needs `settings:update`.
   getOverlayLogoInfo: () => request<OverlayLogoInfo>('/settings/overlay-logo/info'),
-  uploadOverlayLogo: (file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<OverlayLogoInfo>('/settings/overlay-logo', formData);
-  },
+  uploadOverlayLogo: (file: File) => sendForm<OverlayLogoInfo>('/settings/overlay-logo', { file }),
   deleteOverlayLogo: () => request<OverlayLogoInfo>('/settings/overlay-logo', { method: 'DELETE' }),
   /** The saved logo for a signed-in page, as a blob (the route needs the session's header). */
   getOverlayLogo: (revision: string) =>
@@ -16055,6 +16202,21 @@ export const api = {
   drukarmyTake: (id: number, wanted: DrukArmyLineWish & { quantity: number; known: number[] }) =>
     request<DrukArmyTakeResult>(`/drukarmy/requests/${id}/take`, { method: 'POST', body: JSON.stringify(wanted) }),
   drukarmyTakes: () => request<DrukArmyUnorderedTake[]>('/drukarmy/takes'),
+  drukarmyLinkOptions: () => request<DrukArmyLinkOption[]>('/drukarmy/takes/link-options'),
+  drukarmyLink: (take: DrukArmyUnorderedTake, option: DrukArmyLinkOption) =>
+    request<DrukArmyTakeResult>(`/drukarmy/takes/${take.take_id}/link`, {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: take.request_id,
+        reserved: take.reserved,
+        shipped: take.shipped,
+        project_id: option.project_id,
+        line_id: option.line_id,
+        product_id: option.product_id,
+        issued: option.issued,
+        quantity: option.quantity,
+      }),
+    }),
   drukarmyOrderTake: (takeId: number, wish: DrukArmyLineWish) =>
     request<DrukArmyTakeResult>(`/drukarmy/takes/${takeId}/order`, { method: 'POST', body: JSON.stringify(wish) }),
   /** Gives back what is not shipped of a take. The order stays. */
@@ -16082,16 +16244,6 @@ export const api = {
   drukarmyReport: (orderId: number, body: DrukArmyReportBody & { issue_id: number }) =>
     request<{ report_id: number }>(`/drukarmy/orders/${orderId}/reports`, { method: 'POST', body: JSON.stringify(body) }),
   drukarmySticker: (reportId: number) => fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/sticker.pdf`),
-  parcelDocuments: (reportId: number) =>
-    request<{ id: number; kind: string; place: number | null; version: number; created_at: string; current: boolean }[]>(
-      `/drukarmy/reports/${reportId}/documents`,
-    ),
-  saveParcelSticker: (reportId: number, waybill: string) =>
-    request<{ id: number }>(`/drukarmy/reports/${reportId}/documents/sticker`, {
-      method: 'POST', body: JSON.stringify({ waybill }),
-    }),
-  parcelDocument: (reportId: number, documentId: number) =>
-    fetchAuthorizedBlob(`${API_BASE}/drukarmy/reports/${reportId}/documents/${documentId}`),
   drukarmyReportRetry: (reportId: number) => request<void>(`/drukarmy/reports/${reportId}/retry`, { method: 'POST' }),
   /** A `waybill` left out stays as it is. */
   drukarmyReportChange: (reportId: number, body: DrukArmyReportBody & { waybill?: string | null }) =>
@@ -16107,11 +16259,21 @@ export const api = {
   /** The parcel reported on the site is this dispatch note. */
   drukarmyReportNote: (reportId: number, issueId: number) =>
     request<void>(`/drukarmy/reports/${reportId}/note`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) }),
-  drukarmyAddPhoto: (orderId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/photos`, formData);
-  },
+  drukarmyAddPhoto: (orderId: number, file: File) =>
+    sendForm<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/photos`, { file }),
+  /** What comes back is being processed: the page reads how far it is. */
+  drukarmyAddVideo: (orderId: number, file: File, on: FollowedUpload) =>
+    sendFile<DrukArmyPhoto>(`/drukarmy/orders/${orderId}/videos?${new URLSearchParams({ name: file.name })}`, file, on),
+  /** Reads the take at DrukArmy first. Refused with `drukarmy_sample_not_needed` when nobody waits for one. */
+  drukarmySampleWindow: (orderId: number) => request<DrukArmySampleWindow>(`/drukarmy/orders/${orderId}/sample`),
+  drukarmySampleKit: (orderId: number) => request<DrukArmySampleKit>(`/drukarmy/orders/${orderId}/sample-kit`),
+  drukarmySample: (orderId: number, body: DrukArmySampleBody) =>
+    request<{ sample_id: number }>(`/drukarmy/orders/${orderId}/samples`, { method: 'POST', body: JSON.stringify(body) }),
+  drukarmySampleRetry: (sampleId: number) => request<void>(`/drukarmy/samples/${sampleId}/retry`, { method: 'POST' }),
+  drukarmySampleChange: (sampleId: number, body: DrukArmySampleBody) =>
+    request<void>(`/drukarmy/samples/${sampleId}/change`, { method: 'POST', body: JSON.stringify(body) }),
+  /** Sends no more of it. When nothing of it went, its files belong to no test print again. */
+  drukarmySampleDrop: (sampleId: number) => request<void>(`/drukarmy/samples/${sampleId}/drop`, { method: 'POST' }),
   drukarmyDeletePhoto: (photoId: number) => request<void>(`/drukarmy/photos/${photoId}`, { method: 'DELETE' }),
   drukarmyPhotoUrl: (photoId: number, small = false) =>
     withMediaToken(`${API_BASE}/drukarmy/photos/${photoId}${small ? '?small=true' : ''}`),
@@ -16203,12 +16365,18 @@ export const api = {
     }),
   unpairCloudLink: () =>
     request<CloudLinkStatus>('/cloud-link/unpair', { method: 'POST' }),
+  /** For a farm paired before the portal counted places; pairing asks by itself. */
+  agreeCloudLinkSerials: () =>
+    request<CloudLinkStatus>('/cloud-link/agree-serials', { method: 'POST' }),
   /** Replaces the allowlist wholesale — an empty array means "publish nothing". */
   setCloudLinkPublishSet: (printer_ids: number[]) =>
     request<CloudLinkStatus>('/cloud-link/publish-set', {
       method: 'PUT',
       body: JSON.stringify({ printer_ids }),
     }),
+  openRemoteAccess: () => request<CloudLinkStatus>('/cloud-link/remote/enable', { method: 'POST' }),
+  closeRemoteAccess: () => request<CloudLinkStatus>('/cloud-link/remote/disable', { method: 'POST' }),
+  endRemoteSessions: () => request<CloudLinkStatus>('/cloud-link/remote/end-sessions', { method: 'POST' }),
   setCloudLinkEnabled: (enabled: boolean) =>
     request<CloudLinkStatus>('/cloud-link/enabled', {
       method: 'PUT',
@@ -18051,12 +18219,8 @@ export const api = {
   deleteDowntimeRecord: (recordId: number) =>
     request<{ deleted: number }>(`/downtime/records/${recordId}`, { method: 'DELETE' }),
   /** One photo per request (PNG, JPEG or WebP); saved again without its metadata. */
-  uploadDowntimePhoto: (recordId: number, file: File, caption?: string | null) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (caption) formData.append('caption', caption);
-    return sendForm<DowntimePhoto>(`/downtime/records/${recordId}/photos`, formData);
-  },
+  uploadDowntimePhoto: (recordId: number, file: File, caption?: string | null) =>
+    sendForm<DowntimePhoto>(`/downtime/records/${recordId}/photos`, { file, caption: caption || null }),
   updateDowntimePhoto: (recordId: number, photoId: number, caption: string | null) =>
     request<DowntimePhoto>(`/downtime/records/${recordId}/photos/${photoId}`, {
       method: 'PATCH',
@@ -18350,24 +18514,8 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ ids }),
     }),
-  uploadExternalLinkIcon: async (id: number, file: File): Promise<ExternalLink> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/external-links/${id}/icon`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  uploadExternalLinkIcon: (id: number, file: File): Promise<ExternalLink> =>
+    sendForm(`/external-links/${id}/icon`, { file }),
   deleteExternalLinkIcon: (id: number) =>
     request<ExternalLink>(`/external-links/${id}/icon`, { method: 'DELETE' }),
   getExternalLinkIconUrl: (id: number) => `${API_BASE}/external-links/${id}/icon`,
@@ -18466,7 +18614,10 @@ export const api = {
   /** What each line of the order can assemble, receive and issue now. */
   getFulfilment: (orderId: number) => request<FulfilmentState>(`/projects/${orderId}/fulfilment`),
   /** One batch of the issue dialog; a refusal is the server's sentence and nothing is written. */
-  shippingBoxes: () => request<BoxSize[]>('/stock-issues/packing/boxes'),
+  shippingBoxes: () => request<ShippingBox[]>('/stock-issues/packing/boxes'),
+  saveShippingBoxes: (sizes: BoxSize[]) => request<BoxSize[]>('/stock-issues/packing/boxes', {
+    method: 'PUT', body: JSON.stringify(sizes),
+  }),
   fulfilOrder: (orderId: number, body: FulfilmentBody) =>
     request<FulfilmentResult>(`/projects/${orderId}/fulfilment`, { method: 'POST', body: JSON.stringify(body) }),
   getStockOffers: (orderId: number) => request<StockOffer[]>(`/projects/${orderId}/stock-offers`),
@@ -18916,12 +19067,8 @@ export const api = {
   /** The category travels as a form field beside the file: it decides which
    *  extension allowlist the server checks, which is the only thing standing
    *  between this route and an executable in the attachments directory. */
-  uploadProductAttachment: (productId: number, file: File, category: AttachmentCategory) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('category', category);
-    return sendForm<ProductAttachment>(`/products/${productId}/attachments`, formData);
-  },
+  uploadProductAttachment: (productId: number, file: File, category: AttachmentCategory) =>
+    sendForm<ProductAttachment>(`/products/${productId}/attachments`, { file, category }),
   /** Bearer-authenticated download — fetch it and save the blob; an `<a href>`
    *  cannot carry the token and would 401 into a file that looks corrupt. */
   getProductAttachmentUrl: (productId: number, filename: string) =>
@@ -18954,15 +19101,12 @@ export const api = {
     }),
   /** Uploads a DEDICATED cover — stored beside the gallery and deliberately not
    *  listed in it. Same route as the pick; the server branches on the body. */
-  uploadProductCover: (productId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<{ status: string; filename: string; size: number }>(
+  uploadProductCover: (productId: number, file: File) =>
+    sendForm<{ status: string; filename: string; size: number }>(
       `/products/${productId}/cover-image`,
-      formData,
+      { file },
       'PUT',
-    );
-  },
+    ),
   /** A part's picture (spec part-thumbnails §11.1). `v` and `size` go INTO the address, before the
    *  token `withMediaToken` stamps: with the current `v` the server lets the browser keep it. */
   partImageUrl: (partId: number, v: string | null, size: PartImageSize = 'sm') =>
@@ -18991,11 +19135,8 @@ export const api = {
     partId: number,
     body: { source: 'auto' } | { source: 'instance'; instance: PartImageInstanceKey },
   ) => request<ProductPart>(`/product-parts/${partId}/image`, { method: 'PUT', body: JSON.stringify(body) }),
-  uploadPartPhoto: (partId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<ProductPart>(`/product-parts/${partId}/image/photo`, formData);
-  },
+  uploadPartPhoto: (partId: number, file: File) =>
+    sendForm<ProductPart>(`/product-parts/${partId}/image/photo`, { file }),
   deletePartPhoto: (partId: number) =>
     request<ProductPart>(`/product-parts/${partId}/image/photo`, { method: 'DELETE' }),
   rerenderPartImages: (productId: number, full = false) =>
@@ -19062,37 +19203,17 @@ export const api = {
    *  here belongs to this product" is not what an operator said by importing
    *  into their Downloads folder. Omitted entirely when nothing was picked —
    *  the server then reuses or makes a root folder named after the product. */
-  importProduct: (file: File, folderId?: number | null) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (folderId != null) formData.append('folder_id', String(folderId));
-    return sendForm<ProductImportResponse>('/products/import', formData);
-  },
+  importProduct: (file: File, folderId?: number | null) =>
+    sendForm<ProductImportResponse>('/products/import', { file, folder_id: folderId?.toString() }),
 
   // Project Attachments
-  uploadProjectAttachment: async (projectId: number, file: File): Promise<{
+  uploadProjectAttachment: (projectId: number, file: File): Promise<{
     status: string;
     filename: string;
     original_name: string;
     attachments: ProjectAttachment[];
-  }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/projects/${projectId}/attachments`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  }> =>
+    sendForm(`/projects/${projectId}/attachments`, { file }),
   getProjectAttachmentUrl: (projectId: number, filename: string) =>
     `${API_BASE}/projects/${projectId}/attachments/${encodeURIComponent(filename)}`,
   /** An order attachment's bytes, for the viewer and the download (WS-13 E4 G04) — `fetchAuthorizedBlob`. */
@@ -19107,28 +19228,12 @@ export const api = {
   // B.2 (#1155) — Project cover image. The GET URL is consumed by an
   // <img src> tag, so it threads through withMediaToken() to satisfy the
   // route's media-token gate (<img> tags can't send Authorization headers).
-  uploadProjectCoverImage: async (projectId: number, file: File): Promise<{
+  uploadProjectCoverImage: (projectId: number, file: File): Promise<{
     status: string;
     filename: string;
     size: number;
-  }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const headers: Record<string, string> = {};
-    if (authToken) {
-      headers['Authorization'] = `Bearer ${authToken}`;
-    }
-    const response = await fetch(`${API_BASE}/projects/${projectId}/cover-image`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.detail || `HTTP ${response.status}`);
-    }
-    return response.json();
-  },
+  }> =>
+    sendForm(`/projects/${projectId}/cover-image`, { file }),
   getProjectCoverImageUrl: (projectId: number) =>
     withMediaToken(`${API_BASE}/projects/${projectId}/cover-image`),
   deleteProjectCoverImage: (projectId: number) =>
@@ -19357,12 +19462,10 @@ export const api = {
     folderId?: number | null,
     generateStlThumbnails: boolean = true
   ): Promise<LibraryFileUploadResponse> => {
-    const formData = new FormData();
-    formData.append('file', file);
     const params = new URLSearchParams();
     if (folderId) params.set('folder_id', String(folderId));
     params.set('generate_stl_thumbnails', String(generateStlThumbnails));
-    return sendForm<LibraryFileUploadResponse>(`/library/files?${params}`, formData);
+    return sendForm<LibraryFileUploadResponse>(`/library/files?${params}`, { file });
   },
   /** The rows of the target folder under these names that the caller may give a new version. */
   libraryNameCheck: (folderId: number | null, names: string[]) =>
@@ -19370,11 +19473,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ folder_id: folderId, names }),
     }),
-  stageLibraryVersion: (fileId: number, file: File) => {
-    const form = new FormData();
-    form.append('file', file);
-    return sendForm<VersionComparison>(`/library/files/${fileId}/versions/stage`, form);
-  },
+  stageLibraryVersion: (fileId: number, file: File) =>
+    sendForm<VersionComparison>(`/library/files/${fileId}/versions/stage`, { file }),
   stagePreviousLibraryVersion: (fileId: number) =>
     request<VersionComparison>(`/library/files/${fileId}/versions/stage-previous`, { method: 'POST' }),
   commitLibraryVersion: (fileId: number, body: VersionCommitBody) =>
@@ -19404,14 +19504,12 @@ export const api = {
     createFolderFromZip: boolean = false,
     generateStlThumbnails: boolean = true
   ): Promise<ZipExtractResponse> => {
-    const formData = new FormData();
-    formData.append('file', file);
     const params = new URLSearchParams();
     if (folderId) params.set('folder_id', String(folderId));
     params.set('preserve_structure', String(preserveStructure));
     params.set('create_folder_from_zip', String(createFolderFromZip));
     params.set('generate_stl_thumbnails', String(generateStlThumbnails));
-    return sendForm<ZipExtractResponse>(`/library/files/extract-zip?${params}`, formData);
+    return sendForm<ZipExtractResponse>(`/library/files/extract-zip?${params}`, { file });
   },
   updateLibraryFile: (id: number, data: LibraryFileUpdate) =>
     request<LibraryFile>(`/library/files/${id}`, {
@@ -19421,11 +19519,8 @@ export const api = {
   // -- photos attached to a library file (m233) --
   getLibraryFilePhotos: (fileId: number) => request<LibraryFilePhoto[]>(`/library/files/${fileId}/photos`),
   /** One photo per request: the server answers for exactly this file. */
-  uploadLibraryFilePhoto: (fileId: number, file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return sendForm<LibraryFilePhoto>(`/library/files/${fileId}/photos`, formData);
-  },
+  uploadLibraryFilePhoto: (fileId: number, file: File) =>
+    sendForm<LibraryFilePhoto>(`/library/files/${fileId}/photos`, { file }),
   updateLibraryFilePhoto: (fileId: number, photoId: number, caption: string | null) =>
     request<LibraryFilePhoto>(`/library/files/${fileId}/photos/${photoId}`, {
       method: 'PATCH',
@@ -19963,18 +20058,7 @@ export const api = {
     request<LocalPresetsResponse>('/local-presets/'),
   getLocalPresetDetail: (id: number) =>
     request<LocalPresetDetail>(`/local-presets/${id}`),
-  importLocalPresets: (formData: FormData) =>
-    fetch(`${API_BASE}/local-presets/import`, {
-      method: 'POST',
-      headers: authToken ? { 'Authorization': `Bearer ${authToken}` } : {},
-      body: formData,
-    }).then(async (res) => {
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `HTTP ${res.status}`);
-      }
-      return res.json() as Promise<ImportResponse>;
-    }),
+  importLocalPresets: (file: File) => sendForm<ImportResponse>('/local-presets/import', { file }),
   createLocalPreset: (data: { name: string; preset_type: string; setting: Record<string, unknown> }) =>
     request<LocalPreset>('/local-presets/', {
       method: 'POST',
@@ -20080,6 +20164,8 @@ export interface TelegramChat {
   is_active: boolean;
   notify_events: string[] | null;
   daily_digest: boolean;
+  digest_format?: 'full' | 'compact' | 'production';
+  digest_finance?: boolean;
   quiet_hours_enabled: boolean;
   quiet_hours_start: string | null;
   quiet_hours_end: string | null;
@@ -20105,6 +20191,8 @@ export interface TelegramChatCreate {
   is_active?: boolean;
   notify_events?: string[] | null;
   daily_digest?: boolean;
+  digest_format?: 'full' | 'compact' | 'production';
+  digest_finance?: boolean;
   quiet_hours_enabled?: boolean;
   quiet_hours_start?: string | null;
   quiet_hours_end?: string | null;
@@ -20119,6 +20207,8 @@ export interface TelegramChatUpdate {
   is_active?: boolean;
   notify_events?: string[] | null;
   daily_digest?: boolean;
+  digest_format?: 'full' | 'compact' | 'production';
+  digest_finance?: boolean;
   quiet_hours_enabled?: boolean;
   quiet_hours_start?: string | null;
   quiet_hours_end?: string | null;

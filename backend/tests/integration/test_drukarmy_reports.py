@@ -199,7 +199,8 @@ async def ships(farm, clock, tmp_path, monkeypatch) -> Ships:  # noqa: F811
 # --- one note, one report -------------------------------------------------------------------------
 
 
-async def test_unknown_booking_holds_photos_even_on_refresh(ships):
+@pytest.mark.parametrize("held", [False, True])
+async def test_unknown_booking_holds_photos_even_on_refresh(ships, held):
     from uuid import uuid4
 
     from backend.app.models.stock_issue import NpBooking, StockIssue
@@ -214,6 +215,14 @@ async def test_unknown_booking_holds_photos_even_on_refresh(ships):
     await ships.passes(2 * ROUND)
     assert await ships.states() == ["waiting"]
     assert ships.sent() == []
+    if held:
+        await drukarmy_reports.hold_for_waybill(ships.db, ships.issue)
+        await ships.db.delete(booking)
+        await ships.db.commit()
+        await ships.passes(2 * ROUND)
+        assert await ships.states() == ["refused"]
+        assert ships.sent() == []
+        return
     note = await ships.db.get(StockIssue, ships.issue)
     # Confirmed carrier bookings store the canonical 14 digits, without display spacing.
     booking.waybill = note.waybill = THERE
@@ -663,6 +672,22 @@ async def test_tried_again(ships):
     assert (ships.quantities_there(), await ships.states()) == ([8], ["there"])
 
 
+async def test_pending_carrier_reservation_explains_why_change_is_blocked(ships):
+    from uuid import uuid4
+
+    from backend.app.models.stock_issue import NpBooking
+
+    await not_accepted(ships)
+    ships.db.add(
+        NpBooking(
+            issue_id=ships.issue, owner=ships.user.account_identity, operation=str(uuid4()), places=1, request_data={}
+        )
+    )
+    await ships.db.commit()
+    (photo,) = await ships.photos()
+    refused(await ships.does("change", method="np", photos=[photo], waybill="59000000000001"), 409, "np_pending")
+
+
 async def test_changed(ships):
     await not_accepted(ships)
     before = (await ships.report_row()).id
@@ -889,6 +914,46 @@ async def test_an_ordinary_order_has_nothing_to_report(ships):
     assert (await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", body)).status_code == 404
 
 
+async def test_a_linked_order_reports_only_the_next_dispatch_once(ships):
+    from backend.tests.integration.test_drukarmy_takes import REQUEST
+
+    # The maker issued five here and reported those five on PrintArmy before linking.
+    (source,) = await ships.lines()
+    original = await ships.db.get(Project, ships.project)
+    existing = Project(name="Existing", customer_id=original.customer_id)
+    ships.db.add(existing)
+    await ships.db.flush()
+    line = ProjectLine(project_id=existing.id, product_id=source.product_id, quantity=20)
+    ships.db.add(line)
+    await ships.db.commit()
+    ships.project = existing.id
+    await ships.issues(5, report=False)
+    old_issue = ships.issue
+    ships.number = ships.farm.taken_there(20, state="accepted")
+    ships.there.ship(ships.number, 5)
+    link = {
+        "project_id": existing.id,
+        "line_id": line.id,
+        "product_id": source.product_id,
+        "quantity": 20,
+        "issued": 5,
+        "request_id": REQUEST,
+        "reserved": 20,
+        "shipped": 5,
+    }
+    ships.farm.said(await ships.pressed("POST", f"{API}/takes/{ships.number}/link", link))
+    await ships.passes(ROUND)
+    assert ships.sent() == [] and await ships.rows() == []
+    body = {"issue_id": old_issue, "method": "np", "photos": await ships.photos()}
+    refused(
+        await ships.pressed("POST", f"{API}/orders/{ships.project}/reports", body), 409, "drukarmy_nothing_to_report"
+    )
+    await ships.goes(3, waybill=WAYBILL)
+    await ships.passes(2 * ROUND)
+    assert [post["quantity_sent"] for post in ships.sent()] == ["3"]
+    assert await ships.states() == ["there"]
+
+
 async def test_a_note_without_a_report_gets_one(ships):
     out = await ships.issues(20, waybill=WAYBILL, report=False, complete=True)
     assert (out["report_id"], await ships.rows()) == (None, [])
@@ -932,7 +997,9 @@ async def test_a_long_upload_holds_no_page(ships, monkeypatch):
     await ships.issues(20)
     await asyncio.wait_for(inside.wait(), 10)
     await ships.opens()  # what is kept
-    refused(await ships.prolongs(), 409, "drukarmy_busy")
+    resp = await ships.prolongs()
+    refused(resp, 409, "drukarmy_busy")
+    assert "посилку або зразок" in resp.json()["detail"]["message"]
     refused(await ships.farm.refuse(ships.number), 409, "drukarmy_busy")
     refused(await ships.does("retry"), 409, "drukarmy_busy")
     assert await ships.runtime.quiesce_for_restore(0.05) is False

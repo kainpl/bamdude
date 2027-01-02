@@ -41,23 +41,6 @@ const list = () => screen.findByRole('list', { name: 'Parcels' });
 const rows = async () => within(await list()).getAllByTestId('parcel');
 const row = async () => (await rows())[0];
 
-it('saves a sticker only on request and keeps superseded versions distinct', async () => {
-  const old = { kind: 'drukarmy', id: 8, version: 1, place: null, created_at: '2026-01-02T10:00:00Z', current: false };
-  const listDocs = vi.spyOn(api, 'parcelDocuments').mockResolvedValueOnce([old])
-    .mockResolvedValue([{ ...old, id: 9, version: 2, current: true }, old]);
-  const save = vi.spyOn(api, 'saveParcelSticker').mockResolvedValue({ id: 9 });
-  serve(parcels({}));
-  show();
-  await press('Saved documents');
-  expect(await screen.findByText(/Outdated/)).toBeInTheDocument();
-  expect(listDocs).toHaveBeenCalledWith(6);
-  expect(save).not.toHaveBeenCalled();
-  await press('Save sticker with this dispatch note');
-  expect(await screen.findByText(/Sticker PDF · v2/)).toBeInTheDocument();
-  expect(save).toHaveBeenCalledWith(6, SHIPMENT.waybill);
-  expect(screen.queryByText('Save sticker with this dispatch note')).not.toBeInTheDocument();
-});
-
 it('reads one sticker only on demand and never offers the old PDF for a new waybill', async () => {
   const get = vi.spyOn(api, 'drukarmySticker').mockResolvedValue(new Blob(['pdf'], { type: 'application/pdf' }));
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sticker');
@@ -73,6 +56,11 @@ it('reads one sticker only on demand and never offers the old PDF for a new wayb
   expect(create).toHaveBeenCalledTimes(1);
   page.unmount();
   expect(revoke).toHaveBeenCalledWith('blob:sticker');
+});
+it.each(['20 4500 1234 5678', '20-4500-1234-5678'])('offers the sticker for a waybill typed as %s', async (waybill) => {
+  serve(parcels({ waybill }));
+  show();
+  expect(await screen.findByRole('button', { name: /Parcel sticker/ })).toBeVisible();
 });
 const press = async (name: string) => fireEvent.click(within(await row()).getByRole('button', { name }));
 const names = (shown: HTMLElement) => within(shown).queryAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent);
@@ -145,7 +133,17 @@ describe('the parcels', () => {
     expect(screen.queryByRole('list', { name: 'Parcels' })).toBeNull();
   });
 
-  it('are only read by who may not ship', async () => {
+  it('have their photos added and taken away by who may change the order, without the right to ship', async () => {
+    auth.granted = new Set(['orders:read', 'orders:update']);
+    serve(block({ shipping: null, photos: [photo(2)] }));
+    show();
+    const next = await screen.findByRole('group', { name: 'Photos for the next parcel' });
+    expect(within(next).getByRole('button', { name: 'Add a photo' })).toBeInTheDocument();
+    expect(within(next).getByRole('button', { name: 'Delete batch 2.jpg' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send…' })).toBeNull();
+  });
+
+  it('are only read by who may not change the order', async () => {
     auth.granted = new Set(['orders:read']);
     serve({ ...parcels({ ...REFUSED, actions: [], photos: [photo(1)] }), shipping: null, photos: [photo(2)] });
     show({}, false);

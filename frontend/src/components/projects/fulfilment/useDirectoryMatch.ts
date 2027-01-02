@@ -37,7 +37,7 @@ export function deliveryHints(person?: FulfilmentRecipient, source?: DrukArmyRec
       const actual = branchHint(row.name);
       return !!point.kind && point.kind === actual.kind && !!point.number && actual.number === point.number;
     },
-    recipients: (row: NpEntry) => !!name && clean(row.name) === name,
+    recipients: (row: NpEntry) => !!name && clean(row.name) === name && (!row.phone || (!!number && phone(row.phone) === number)),
     contacts: (row: NpEntry) => !!number && phone(row.phone) === number,
   };
 }
@@ -52,7 +52,7 @@ export function useDirectoryMatch(
   const [manual, setManual] = useState<{ scope: string; ref: string }>();
   const scope = JSON.stringify([user, kind, parent, term]);
   const override = manual?.scope === scope ? manual.ref : undefined;
-  const query = kind === 'contacts' ? '' : term;
+  const query = term;
   const ready = enabled && !!user && term.length >= (parent === undefined ? 2 : 1) &&
     term.length <= 100 && parent !== '';
   const options = useQuery({
@@ -60,9 +60,9 @@ export function useDirectoryMatch(
     queryFn: () => api.npDirectory(kind, parent, query, 1),
     enabled: ready, gcTime: 0, retry: false, staleTime: Infinity, refetchOnWindowFocus: false,
   });
-  const rows = ready ? options.data?.filter(row => kind !== 'branches' || row.city === parent) ?? [] : [];
+  const rows = ready ? options.data?.entries.filter(row => kind !== 'branches' || row.city === parent) ?? [] : [];
   const matches = rows.filter(match);
-  const exact = matches.length === 1 && (options.data?.length ?? 0) < 50 ? matches[0] : undefined;
+  const exact = matches.length === 1 && !options.data?.has_more ? matches[0] : undefined;
   return {
     kind, parent, rows, loading: ready && options.isFetching,
     value: override ?? exact?.ref ?? '',

@@ -583,11 +583,13 @@ async def _check_port(ip: str, port: int, timeout: float = 2.0) -> bool:
 
 
 async def _fetch_slicer_health(url: str, timeout: float = 2.0) -> dict | None:
-    """Fetch ``/health`` from a slicer sidecar and extract the CLI version.
+    """Fetch ``/health`` from a slicer sidecar: the CLI version and what the sidecar says of itself.
 
     Returns ``None`` when ``url`` is empty (so the caller can distinguish
-    "not configured" from "unreachable"). On any failure to fetch or
-    parse, returns ``{"reachable": False, "version": None}``. The
+    "not configured" from "unreachable"). Otherwise ``reachable``, the CLI's
+    ``version`` and ``slicer_api.sidecar_facts`` (its code version, Node.js and
+    commit), each None when it is not known; a sidecar whose slicer does not
+    start answers 503 with them, so a JSON body counts whatever its status. The
     slicer-API wrapper labels both sidecars' CLI under
     ``checks.orcaslicer`` regardless of which slicer is actually bundled
     (cosmetic wrapper bug), so we read the version from whichever
@@ -599,17 +601,17 @@ async def _fetch_slicer_health(url: str, timeout: float = 2.0) -> dict | None:
     if not url or not url.strip():
         return None
     health_url = url.rstrip("/") + "/health"
+    from backend.app.services.slicer_api import sidecar_facts
+
     try:
         import httpx
 
         async with httpx.AsyncClient(timeout=timeout, verify=False) as client:  # noqa: S501 — local sidecars often self-signed
             r = await client.get(health_url, follow_redirects=False)
-            if r.status_code != 200:
-                return {"reachable": True, "version": None}
             try:
                 data = r.json()
             except Exception:
-                return {"reachable": True, "version": None}
+                data = None
             version = None
             checks = data.get("checks") if isinstance(data, dict) else None
             if isinstance(checks, dict):
@@ -619,9 +621,9 @@ async def _fetch_slicer_health(url: str, timeout: float = 2.0) -> dict | None:
                     if isinstance(child, dict) and child.get("version"):
                         version = child["version"]
                         break
-            return {"reachable": True, "version": version}
+            return {"reachable": True, "version": version, **sidecar_facts(data)}
     except Exception:
-        return {"reachable": False, "version": None}
+        return {"reachable": False, "version": None, **sidecar_facts(None)}
 
 
 async def _collect_slicer_api_info() -> dict:
@@ -646,6 +648,7 @@ async def _collect_slicer_api_info() -> dict:
     """
     from backend.app.services.local_slicer.bundle import BundleMismatch, verified_bundle
     from backend.app.services.local_slicer.runtime import local_slicers
+    from backend.app.services.slicer_api import REQUIRED_SIDECAR_VERSION
     from backend.app.services.slicer_routing import SLICER_KINDS, slicer_source
 
     async with async_session() as db:
@@ -678,7 +681,11 @@ async def _collect_slicer_api_info() -> dict:
         "orcaslicer_reachable": oc_health.get("reachable") if oc_health else None,
         "bambu_studio_version": bs_health.get("version") if bs_health else None,
         "orcaslicer_version": oc_health.get("version") if oc_health else None,
+        # How old the sidecar's image is: the code version it names, the Node.js it
+        # runs on and the commit it was built from, beside what this BamDude needs.
+        "sidecar_required": str(REQUIRED_SIDECAR_VERSION),
     }
+    said = {"bambu_studio": bs_health, "orcaslicer": oc_health}
     for kind, source in sources.items():
         info[f"{kind}_source"] = source
         if source == "installed":
@@ -686,9 +693,12 @@ async def _collect_slicer_api_info() -> dict:
             info[f"{kind}_version"] = status["version"]
             for fact in ("state", "reason", "checked_version", "restarts"):
                 info[f"{kind}_{fact}"] = status[fact]
+            said[kind] = status
+        for fact in ("sidecar_version", "sidecar_node_version", "sidecar_commit"):
+            info[f"{kind}_{fact}"] = said[kind][fact] if said[kind] else None
     if "installed" in sources.values():
         try:
-            info["service_version"] = (await asyncio.to_thread(verified_bundle)).sidecar_version
+            info["service_version"] = str((await asyncio.to_thread(verified_bundle)).sidecar_version)
         except BundleMismatch as exc:
             info["service_version"] = str(exc)
     return info

@@ -183,6 +183,8 @@ from backend.app.services import (
     archive_parts,
     combination_gate,
     drukarmy_photos,
+    drukarmy_recipient,
+    drukarmy_samples,
     drukarmy_sync,
     drukarmy_takes,
     farm_forecast,
@@ -261,7 +263,13 @@ from backend.app.services.order_queue import (
     live_archive_conditions,
     queued_printer_row_conditions,
 )
-from backend.app.services.plan_engine import OrderPlan, counted_parts_by_line, plan_for_order, queued_yield_by_line
+from backend.app.services.plan_engine import (
+    OrderPlan,
+    PlanRow,
+    counted_parts_by_line,
+    plan_for_order,
+    queued_yield_by_line,
+)
 from backend.app.services.print_option_defaults import preference_options
 from backend.app.services.product_composition import PlateRecipe, recipes_for_products
 from backend.app.services.product_files import (
@@ -1539,6 +1547,7 @@ async def update_project(
         await order_journal.record(
             db, project.id, "status_changed", {"from": status_before, "to": project.status}, actor=current_user
         )
+        await drukarmy_samples.end_closed(db, project.id)
     if responsible_change:
         await order_journal.record(db, project.id, "responsible_changed", responsible_change, actor=current_user)
     if project.status == "completed" and status_before != "completed":
@@ -1776,6 +1785,13 @@ async def fulfil_order(
     if (data.report is not None or data.report_there is not None) and current_user is None:
         raise HTTPException(status_code=403, detail="A PrintArmy account belongs to a person.")
     project = await _get_project(db, project_id)
+    if data.create_waybill is not None:
+        asked = await np_booking.ask(db, current_user, data.create_waybill, data.recipient.phone)
+        if not (data.recipient.delivery_method or "").strip():
+            data.recipient = data.recipient.model_copy(
+                update={"delivery_method": await drukarmy_recipient._called_here(db, "np")}
+            )
+        project = await _get_project(db, project_id, fresh=True)
     requests = []
     for line in data.lines:
         parts: dict[int, tuple[int, int]] = {}
@@ -1826,6 +1842,8 @@ async def fulfil_order(
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     except part_stock.PartStockError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
+    if data.complete:
+        await drukarmy_samples.end_closed(db, project_id)
     issue, act = done.issue, done.write_off
     if data.packing is not None:
         if issue is None or not data.packing.matches(issue.units):
@@ -1836,7 +1854,7 @@ async def fulfil_order(
     if data.create_waybill is not None:
         if issue is None:
             raise HTTPException(422, "No dispatch note.")
-        booking, credential = await np_booking.prepare(db, issue, current_user, data.create_waybill)
+        booking, credential = await np_booking.reserve(db, issue, current_user, data.create_waybill, asked)
     report = None
     if data.report is not None:  # written with the note, or neither
         report = await drukarmy_sync.report(db, project_id, issue, data.report, actor=current_user)
@@ -1854,7 +1872,7 @@ async def fulfil_order(
     if data.create_waybill is not None:
         # Commit the document, reservation and optional photo report together before sending once.
         out.booking = await np_booking.send_once(db, booking, credential)
-        if out.booking.needs_check:
+        if not out.booking.waybill:
             return out
     if report is not None:
         await drukarmy_sync.hurry(db, report.id)
@@ -1971,7 +1989,8 @@ async def delete_project(
                 raise HTTPException(status_code=e.status, detail=str(e)) from e
         early_state.update(project=fresh, owns=owns)
 
-    async with claim_lanes(db, sorted(lanes), before_db=early):
+    # A file of its test print may be going to DrukArmy: it is cut off, and no other one is opened until it is gone.
+    async with drukarmy_samples.no_files_of(db, project_id), claim_lanes(db, sorted(lanes), before_db=early):
         response = await _delete_project_in_lanes(
             db,
             project_id,
@@ -2034,8 +2053,9 @@ async def _delete_project_in_lanes(
     await stock_issues.detach_project(db, project_id)
     # Its write-off acts stay as documents with the order's code and name.
     await stock_write_offs.detach_project(db, project_id)
-    # Its photos go with it, but for those a report on its way still takes along.
+    # Its photos go with it, but for those a report on its way still takes along; then its test prints.
     await drukarmy_photos.forget_project(db, project_id)
+    await drukarmy_samples.forget_project(db, project_id)
     # Taken at DrukArmy it still is: the take stays and says the order is gone.
     await drukarmy_takes.detach_project(db, project_id)
     # Read before the un-filing: after the UPDATE below, no archive names this
@@ -3949,6 +3969,53 @@ def _plan_file_ids(plan: OrderPlan) -> set[int]:
     }
 
 
+def plan_row_out(row: PlanRow, part_names: dict[int, str], file_names: dict[int, str]) -> PlanRowOut:
+    """One plate of a plan as the wire has it; a file its reader may not see goes without its name."""
+    return PlanRowOut(
+        entry_id=row.entry_id,
+        line_token=row.line_token,
+        source_token=row.source_token,
+        target_printer_id=row.target_printer_id,
+        manual=row.manual,
+        protected_count=row.protected_count,
+        issue=row.issue,
+        plate_id=row.plate_id,
+        library_file_id=row.library_file_id,
+        plate_index=row.plate_index,
+        filename=file_names.get(row.library_file_id),
+        hidden=row.library_file_id not in file_names,
+        count=row.count,
+        useful=_counts(row.useful, part_names),
+        print_time_seconds=row.print_time_seconds,
+        filament_used_grams=row.filament_used_grams,
+        cost=row.cost,
+        time_unknown=row.time_unknown,
+        printer_model=row.printer_model,
+        # ⚠️ The totals below are the PICKED plate's, and stay
+        # so. Switching a row to one of these is the block's
+        # what-if (``planMath.projectPlan``), asked of a plan
+        # the server has already answered — recomputing it here
+        # would mean sending a plan per combination of choices
+        # nobody has made yet.
+        alternatives=[
+            PlanAlternativeOut(
+                source_token=alt.source_token,
+                plate_id=alt.plate_id,
+                library_file_id=alt.library_file_id,
+                plate_index=alt.plate_index,
+                filename=file_names.get(alt.library_file_id),
+                hidden=alt.library_file_id not in file_names,
+                printer_model=alt.printer_model,
+                print_time_seconds=alt.print_time_seconds,
+                filament_used_grams=alt.filament_used_grams,
+                cost=alt.cost,
+                time_unknown=alt.time_unknown,
+            )
+            for alt in row.alternatives
+        ],
+    )
+
+
 def _plan_response(plan: OrderPlan, pending_auto: dict[int, int], file_names: dict[int, str]) -> OrderPlanResponse:
     """Name every id the engine returned — no SELECT, no walk.
 
@@ -3971,52 +4038,7 @@ def _plan_response(plan: OrderPlan, pending_auto: dict[int, int], file_names: di
                 product_name=product_names.get(line.product_id, "?"),
                 material=line.material,
                 outstanding_before=_counts(line.outstanding_before, part_names),
-                rows=[
-                    PlanRowOut(
-                        entry_id=row.entry_id,
-                        line_token=row.line_token,
-                        source_token=row.source_token,
-                        target_printer_id=row.target_printer_id,
-                        manual=row.manual,
-                        protected_count=row.protected_count,
-                        issue=row.issue,
-                        plate_id=row.plate_id,
-                        library_file_id=row.library_file_id,
-                        plate_index=row.plate_index,
-                        filename=file_names.get(row.library_file_id),
-                        hidden=row.library_file_id not in file_names,
-                        count=row.count,
-                        useful=_counts(row.useful, part_names),
-                        print_time_seconds=row.print_time_seconds,
-                        filament_used_grams=row.filament_used_grams,
-                        cost=row.cost,
-                        time_unknown=row.time_unknown,
-                        printer_model=row.printer_model,
-                        # ⚠️ The totals below are the PICKED plate's, and stay
-                        # so. Switching a row to one of these is the block's
-                        # what-if (``planMath.projectPlan``), asked of a plan
-                        # the server has already answered — recomputing it here
-                        # would mean sending a plan per combination of choices
-                        # nobody has made yet.
-                        alternatives=[
-                            PlanAlternativeOut(
-                                source_token=alt.source_token,
-                                plate_id=alt.plate_id,
-                                library_file_id=alt.library_file_id,
-                                plate_index=alt.plate_index,
-                                filename=file_names.get(alt.library_file_id),
-                                hidden=alt.library_file_id not in file_names,
-                                printer_model=alt.printer_model,
-                                print_time_seconds=alt.print_time_seconds,
-                                filament_used_grams=alt.filament_used_grams,
-                                cost=alt.cost,
-                                time_unknown=alt.time_unknown,
-                            )
-                            for alt in row.alternatives
-                        ],
-                    )
-                    for row in line.rows
-                ],
+                rows=[plan_row_out(row, part_names, file_names) for row in line.rows],
                 surplus_after=_counts(line.surplus_after, part_names),
                 # The count on an unsatisfiable part is what is still MISSING —
                 # its outstanding figure, which no candidate plate yields.

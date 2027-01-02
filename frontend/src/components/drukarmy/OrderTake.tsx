@@ -92,7 +92,8 @@ export function OrderTake({ orderId, active, block, canEdit, onOrderAction }: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 text-white">
           {[
-            t(`drukarmyOrder.take.${take.state}`, { defaultValue: take.state.replace(/_/g, ' ') }),
+            // While the curator looks at a test print the take still says that it is needed.
+            t(`drukarmyOrder.take.${block.check?.state === 'curator' ? 'curator' : take.state}`, { defaultValue: take.state.replace(/_/g, ' ') }),
             t('drukarmyTake.reserved', { count: take.reserved }),
             t('drukarmyTake.printed', { count: take.printed }),
             t('drukarmyTake.shipped', { count: take.shipped }),

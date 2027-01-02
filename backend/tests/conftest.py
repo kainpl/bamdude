@@ -914,7 +914,11 @@ async def _build_client(test_engine, *, commit: bool) -> AsyncGenerator[AsyncCli
             setup_db.add(admin)
             await setup_db.flush()
             issued = await stage_session(
-                setup_db, VerifiedOutcome(capture_account(admin), "local"), remember_me=False, issue_refresh=False
+                setup_db,
+                VerifiedOutcome(capture_account(admin), "local"),
+                remember_me=False,
+                remote=False,
+                issue_refresh=False,
             )
             await setup_db.commit()
             admin_token = issued.access_token

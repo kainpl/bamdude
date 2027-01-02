@@ -1,19 +1,27 @@
 """Shipping dimensions in mm, gross weight per place in grams. No float totals."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Dimension = Annotated[int, Field(strict=True, ge=1, le=10000)]
 
 
-class BoxSize(BaseModel):
+class Dimensions(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=80)
     length_mm: Dimension
     width_mm: Dimension
     height_mm: Dimension
     tare_g: int = Field(0, ge=0, le=100000, strict=True)
+
+
+class CarrierSize(Dimensions):
+    preset: Literal["np"] = "np"
+    kg: int
+
+
+class BoxSize(Dimensions):
+    name: str = Field(min_length=1, max_length=80)
 
 
 class BoxGroup(BoxSize):
@@ -48,7 +56,7 @@ class Packing(BaseModel):
 # The dimensions printed for the waybill, with the carrier's folding heights.
 # shop.novaposhta.ua product IDs 682, 540, 100, 184, 97 and 99.
 STANDARD = [
-    BoxSize(name=f"НП {kg} kg", length_mm=length, width_mm=width, height_mm=height)
+    CarrierSize(kg=kg, length_mm=length, width_mm=width, height_mm=height)
     for kg, length, width, heights in [
         (1, 240, 170, [90]),
         (2, 340, 240, [90]),

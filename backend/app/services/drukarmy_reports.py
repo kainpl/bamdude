@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.database import take_write_lock
 from backend.app.core.permissions import Permission
-from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmyTake
+from backend.app.models.drukarmy import FINISHED_REPORTS, DrukArmyReport, DrukArmySample, DrukArmyTake
 from backend.app.models.stock_issue import WAYBILL_MAX, NpBooking, StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy_report import DrukArmyReportAnswer, DrukArmyReportChange, DrukArmyReportIn
@@ -67,16 +67,16 @@ _FOR_GOOD = (
     "drukarmy_photo_lost",
 )
 # Not of the report: whoever asked for the reading has to know.
-_OF_THE_CONNECTION = ("drukarmy_unreachable", "drukarmy_ended", "drukarmy_not_connected", "cloud_credentials_changed")
+OF_THE_CONNECTION = ("drukarmy_unreachable", "drukarmy_ended", "drukarmy_not_connected", "cloud_credentials_changed")
 
 
-def is_due(row: DrukArmyReport, now: datetime) -> bool:
+def is_due(row: DrukArmyReport | DrukArmySample, now: datetime) -> bool:
     """Whether it may be tried now. A moment further away than a pause is a clock that was set back."""
     pauses = (row.try_after, row.sent_at + PAUSE if row.sent_at is not None else None)
-    return not any(_ahead(end, now) for end in pauses)
+    return not any(is_ahead(end, now) for end in pauses)
 
 
-def _ahead(end: datetime | None, now: datetime) -> bool:
+def is_ahead(end: datetime | None, now: datetime) -> bool:
     return end is not None and now < end <= now + PAUSE
 
 
@@ -122,6 +122,24 @@ async def unsent(db: AsyncSession) -> list[tuple[int, DrukArmyReport]]:
     return found
 
 
+async def hold_for_waybill(db: AsyncSession, issue_id: int) -> None:
+    """A refused or released reservation cannot let a waiting photo report leave without its number."""
+    await db.execute(
+        update(DrukArmyReport)
+        .where(
+            DrukArmyReport.issue_id == issue_id,
+            DrukArmyReport.method == "np",
+            DrukArmyReport.state == "waiting",
+            DrukArmyReport.da_id.is_(None),
+            DrukArmyReport.sent_at.is_(None),
+        )
+        .values(
+            state="refused",
+            reason="Check the Nova Poshta waybill on the dispatch note before retrying this report.",
+        )
+    )
+
+
 async def due(db: AsyncSession) -> set[int]:
     """The takes, by their numbers there, with a report or a waybill to send now."""
     rows = await db.execute(
@@ -139,7 +157,7 @@ async def due(db: AsyncSession) -> set[int]:
     return {
         take_id
         for take_id, row in rows
-        if (is_due(row, now) if row.state == "waiting" else not _ahead(row.try_after, now))
+        if (is_due(row, now) if row.state == "waiting" else not is_ahead(row.try_after, now))
     }
 
 
@@ -194,6 +212,8 @@ async def intend(
     In the caller's transaction, the order's row held. A note has one report, and one given up may go after all."""
     if take.da_state in ("application", "rejected"):
         raise _refusal(409, "drukarmy_not_accepted", "PrintArmy has not accepted the test print of this take yet.")
+    if issue and issue.id in await previous_dispatches(db, take):
+        raise _refusal(409, "drukarmy_nothing_to_report", "This dispatch predates linking and was counted already.")
     units = await _units(db, issue.id, product_id) if issue is not None and product_id is not None else 0
     if not units:
         raise _refusal(
@@ -323,6 +343,18 @@ def units_in_note(product_id: int | None):
         .correlate(StockIssue)
         .scalar_subquery()
     )
+
+
+async def previous_dispatches(db: AsyncSession, take: DrukArmyTake) -> set[int]:
+    """A linked order's existing dispatches are already reflected in the site's shipped total."""
+    from backend.app.models.project import ProjectEvent
+
+    events = await db.scalars(
+        select(ProjectEvent.payload).where(
+            ProjectEvent.project_id == take.project_id, ProjectEvent.kind == "drukarmy_linked"
+        )
+    )
+    return {i for event in events if event.get("take_id") == take.da_id for i in event.get("prior_issues", [])}
 
 
 async def _units(db: AsyncSession, issue_id: int, product_id: int) -> int:
@@ -563,7 +595,12 @@ async def _write_down(
     note = select(StockIssue).where(StockIssue.id == row.issue_id).with_for_update()
     issue = await db.scalar(note.execution_options(populate_existing=True))
     if issue is not None and issue.waybill == ours:  # else it was edited meanwhile, and both have changed
-        await stock_issues.update(db, issue, waybill=parcel.waybill)
+        try:
+            await stock_issues.update(db, issue, waybill=parcel.waybill)
+        except stock_issues.StockIssueError:
+            logger.info("DrukArmy: report %s: dispatch note %s awaits carrier reconciliation", row.id, row.issue_id)
+            await db.commit()
+            return
         await _put(db, row, agreed_waybill=parcel.waybill or "", unshared=None, reason=None, freeing=None)
         logger.info("DrukArmy: report %s: dispatch note %s has its waybill now", row.id, row.issue_id)
     await db.commit()
@@ -656,7 +693,7 @@ async def _send(
     except HTTPException as e:  # nothing got there
         await _held_up(db, row, e, **before)
         logger.info("DrukArmy: report %s of take %s was not sent (%s)", row.id, take_id, code_of(e))
-        if code_of(e) in _OF_THE_CONNECTION:
+        if code_of(e) in OF_THE_CONNECTION:
             raise
         return row.state == "refused"
     if number is not None:
@@ -680,7 +717,7 @@ async def not_read(db: AsyncSession, take_id: int, error: HTTPException) -> None
             await _held_up(db, row, error)
     told = _of(take_id).where(DrukArmyReport.id.in_(waybill_to_tell())).execution_options(populate_existing=True)
     for row in list(await db.scalars(told)):
-        if not _ahead(row.try_after, now):
+        if not is_ahead(row.try_after, now):
             await _put(db, row, try_after=now + PAUSE)
     await db.commit()
 
@@ -692,30 +729,42 @@ def _changed() -> HTTPException:
     return _refusal(409, "drukarmy_report_changed", "This report has changed since. Look at it again.")
 
 
-@asynccontextmanager
-async def pressed(db: AsyncSession, report_id: int, *states: str) -> AsyncIterator[DrukArmyReport]:
+def pressed(db: AsyncSession, report_id: int, *states: str) -> AbstractAsyncContextManager[DrukArmyReport]:
     """A report in one of these states, for a person to change it; committed after it."""
+    missing = HTTPException(status_code=404, detail="Report not found")
+    return held_row(db, DrukArmyReport, report_id, states, missing=missing, changed=_changed())
+
+
+@asynccontextmanager
+async def held_row[T: (DrukArmyReport, DrukArmySample)](
+    db: AsyncSession,
+    model: type[T],
+    row_id: int,
+    states: Sequence[str],
+    *,
+    missing: HTTPException,
+    changed: HTTPException,
+) -> AsyncIterator[T]:
+    """Something that goes to DrukArmy for a take, in one of these states, for a person to change it; committed
+    after it."""
     take = await db.scalar(
         select(DrukArmyTake)
-        .join(DrukArmyReport, DrukArmyReport.take_id == DrukArmyTake.id)
-        .where(DrukArmyReport.id == report_id)
+        .join(model, model.take_id == DrukArmyTake.id)
+        .where(model.id == row_id)
         .execution_options(populate_existing=True)
     )
     await db.commit()
     if take is None:
-        raise HTTPException(status_code=404, detail="Report not found")
+        raise missing
     async with drukarmy_takes.lock_soon(take.da_id):
-        if take.project_id is not None:  # before the report, as whoever deletes the order takes them
+        if take.project_id is not None:  # before the row, as whoever deletes the order takes them
             await lock_order(db, take.project_id)
-        await take_write_lock(db, DrukArmyReport.__table__, report_id)
+        await take_write_lock(db, model.__table__, row_id)
         row = await db.scalar(
-            select(DrukArmyReport)
-            .where(DrukArmyReport.id == report_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+            select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True)
         )
         if row is None or row.state not in states:
-            raise _changed()
+            raise changed
         yield row
         await db.commit()
 
@@ -737,7 +786,12 @@ async def change(db: AsyncSession, report_id: int, data: DrukArmyReportChange) -
         project_id = await db.scalar(select(DrukArmyTake.project_id).where(DrukArmyTake.id == row.take_id))
         issue = await db.get(StockIssue, row.issue_id, populate_existing=True) if row.issue_id is not None else None
         if issue is not None and "waybill" in data.model_fields_set:
-            await stock_issues.update(db, issue, waybill=data.waybill)
+            try:
+                await stock_issues.update(db, issue, waybill=data.waybill)
+            except stock_issues.StockIssueError as exc:
+                raise _refusal(
+                    409, "np_pending", "Reconcile the Nova Poshta document before changing the waybill."
+                ) from exc
         row.method, row.comment = data.method, _clean(data.comment)
         _anew(row)
         await db.flush()

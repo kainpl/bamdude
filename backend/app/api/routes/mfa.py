@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, undefer
 
 from backend.app.api.routes._oidc_helpers import assert_safe_public_https_url
+from backend.app.api.routes._own_account import own_account
 from backend.app.api.routes.settings import get_setting, set_setting
 from backend.app.core.auth import (
     AUTH_DATABASE_FAILURES,
@@ -73,6 +74,14 @@ from backend.app.core.credential_config import canonical_url, lock_credential_co
 from backend.app.core.database import take_write_lock
 from backend.app.core.oidc_env import env_bool
 from backend.app.core.permissions import Permission
+from backend.app.core.rate_limit import (
+    MAX_2FA_ATTEMPTS,  # noqa: F401 – named by its tests
+    check_rate_limit,
+    event_here,
+    record_failed_attempt,
+)
+from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import FIRST_SIGN_IN_AT_HOME
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, AuthRateLimitEvent, EventType, TokenType
 from backend.app.models.group import Group
 from backend.app.models.oidc_provider import OIDCProvider, UserOIDCLink, assign_group_mapping
@@ -86,7 +95,6 @@ from backend.app.schemas.auth import (
     EmailOTPDisableRequest,
     EmailOTPEnableConfirmRequest,
     EmailOTPSendRequest,
-    GroupBrief,
     LoginResponse,
     OIDCAuthorizeResponse,
     OIDCExchangeRequest,
@@ -103,7 +111,6 @@ from backend.app.schemas.auth import (
     TwoFAStatusResponse,
     TwoFAVerifyRequest,
     TwoFAVerifyResponse,
-    UserResponse,
 )
 from backend.app.services import oidc_group_sync
 from backend.app.services.email_service import get_smtp_settings, send_email
@@ -130,7 +137,6 @@ pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 # ---------------------------------------------------------------------------
 # TTL / rate-limit constants
 # ---------------------------------------------------------------------------
-MAX_2FA_ATTEMPTS = 5
 MAX_LOGIN_ATTEMPTS = 10
 LOCKOUT_WINDOW = timedelta(minutes=15)
 MAX_EMAIL_OTP_SENDS = 3
@@ -143,24 +149,6 @@ OIDC_EXCHANGE_TTL = timedelta(minutes=2)
 # Router
 # ---------------------------------------------------------------------------
 router = APIRouter(prefix="/auth", tags=["2fa", "oidc"])
-
-
-# ---------------------------------------------------------------------------
-# Helper: user response
-# ---------------------------------------------------------------------------
-def _user_to_response(user: User) -> UserResponse:
-    return UserResponse(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        role=user.role,
-        is_active=user.is_active,
-        is_admin=user.is_admin,
-        auth_source=getattr(user, "_auth_source", None) or getattr(user, "auth_source", "local") or "local",
-        groups=[GroupBrief(id=g.id, name=g.name) for g in user.groups],
-        permissions=sorted(user.get_permissions()),
-        created_at=user.created_at.isoformat(),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -301,61 +289,6 @@ async def peek_pre_auth_token(db: AsyncSession, token: str, challenge_id: str | 
 # ---------------------------------------------------------------------------
 # DB-backed rate-limiting helpers
 # ---------------------------------------------------------------------------
-async def check_rate_limit(
-    db: AsyncSession,
-    username: str,
-    event_type: str = EventType.TWO_FA_ATTEMPT,
-    max_attempts: int = MAX_2FA_ATTEMPTS,
-) -> None:
-    """Raise HTTP 429 if the user has exceeded the failed attempt limit.
-
-    The username is normalised to lower-case so case-variant attempts
-    (which all resolve to the same user) share the same rate-limit bucket.
-
-    L-2: Known TOCTOU — the SELECT (count) and the subsequent INSERT
-    (record_failed_attempt) are not atomic.  Two concurrent requests can both
-    read a count below the threshold and both proceed.  This is an inherent
-    trade-off of the event-log rate-limit pattern: fixing it would require
-    a serialising lock (SELECT FOR UPDATE on a dedicated counter row), which
-    adds contention and is not worth it for a soft rate-limit whose window is
-    already measured in minutes.  In practice the race window is microseconds
-    and the limit can be slightly exceeded only under precise concurrent timing.
-    """
-    username_key = username.lower()
-    now = utcnow()
-    cutoff = now - LOCKOUT_WINDOW
-    result = await db.execute(
-        select(AuthRateLimitEvent).where(
-            AuthRateLimitEvent.username == username_key,
-            AuthRateLimitEvent.event_type == event_type,
-            AuthRateLimitEvent.occurred_at > cutoff,
-        )
-    )
-    recent_count = len(result.scalars().all())
-    if recent_count >= max_attempts:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many failed attempts. Please try again later.",
-        )
-
-
-async def record_failed_attempt(db: AsyncSession, username: str, event_type: str = EventType.TWO_FA_ATTEMPT) -> None:
-    """Record a failed attempt for rate-limiting purposes."""
-    db.add(AuthRateLimitEvent(username=username.lower(), event_type=event_type))
-    await db.commit()
-
-
-async def clear_failed_attempts(db: AsyncSession, username: str, event_type: str = EventType.TWO_FA_ATTEMPT) -> None:
-    """Delete all recorded failed attempts for a user on successful verification."""
-    await db.execute(
-        delete(AuthRateLimitEvent).where(
-            AuthRateLimitEvent.username == username.lower(),
-            AuthRateLimitEvent.event_type == event_type,
-        )
-    )
-    await db.commit()
-
-
 async def check_email_otp_send_rate(db: AsyncSession, username: str) -> None:
     """Raise HTTP 429 if the user has requested too many OTP emails recently.
 
@@ -371,7 +304,7 @@ async def check_email_otp_send_rate(db: AsyncSession, username: str) -> None:
     result = await db.execute(
         select(AuthRateLimitEvent).where(
             AuthRateLimitEvent.username == username_key,
-            AuthRateLimitEvent.event_type == EventType.EMAIL_SEND,
+            AuthRateLimitEvent.event_type == event_here(EventType.EMAIL_SEND),
             AuthRateLimitEvent.occurred_at > cutoff,
         )
     )
@@ -389,7 +322,7 @@ async def record_email_otp_send(db: AsyncSession, username: str) -> None:
     Must be called *after* the email has been sent successfully so that failed
     sends do not consume a slot from the user's quota.
     """
-    db.add(AuthRateLimitEvent(username=username.lower(), event_type=EventType.EMAIL_SEND))
+    db.add(AuthRateLimitEvent(username=username.lower(), event_type=event_here(EventType.EMAIL_SEND)))
     await db.commit()
 
 
@@ -992,7 +925,7 @@ async def send_email_otp(request: Request, body: EmailOTPSendRequest, db: AsyncS
             expires_at=utcnow() + timedelta(minutes=UserOTPCode.OTP_TTL_MINUTES),
         )
     )
-    db.add(AuthRateLimitEvent(username=username, event_type=EventType.EMAIL_SEND, occurred_at=utcnow()))
+    db.add(AuthRateLimitEvent(username=username, event_type=event_here(EventType.EMAIL_SEND), occurred_at=utcnow()))
     fresh = await create_pre_auth_token(
         db,
         username,
@@ -1125,7 +1058,7 @@ async def verify_2fa(
     await db.execute(
         delete(AuthRateLimitEvent).where(
             AuthRateLimitEvent.username == username,
-            AuthRateLimitEvent.event_type == EventType.TWO_FA_ATTEMPT,
+            AuthRateLimitEvent.event_type == event_here(EventType.TWO_FA_ATTEMPT),
         )
     )
     if carried is not None:
@@ -1145,9 +1078,7 @@ async def verify_2fa(
         oidc_group_sync.require_deadline(carried.deadline)
     await db.commit()
     response.delete_cookie("2fa_challenge", path="/api/v1/auth/2fa")
-    return TwoFAVerifyResponse(
-        access_token=issued.access_token, token_type="bearer", user=_user_to_response(issued.user)
-    )
+    return TwoFAVerifyResponse(access_token=issued.access_token, token_type="bearer", user=own_account(issued.user))
 
 
 @router.delete("/2fa/admin/{user_id}", dependencies=[RequireAdmin()])
@@ -1627,6 +1558,7 @@ async def delete_oidc_provider(
 @router.get("/oidc/authorize/{provider_id}", response_model=OIDCAuthorizeResponse)
 async def oidc_authorize(
     provider_id: int,
+    request: Request,
     remember_me: bool = False,
     db: AsyncSession = Depends(get_auth_db),
 ) -> OIDCAuthorizeResponse:
@@ -1664,7 +1596,7 @@ async def oidc_authorize(
             detail="OIDC discovery document contains invalid authorization_endpoint",
         )
 
-    external_url = await _get_base_external_url(db)
+    external_url = await _get_base_external_url(db, request)
     redirect_uri = f"{external_url}/api/v1/auth/oidc/callback"
 
     now = utcnow()
@@ -1717,13 +1649,14 @@ async def oidc_authorize(
 
 @router.get("/oidc/callback")
 async def oidc_callback(
+    request: Request,
     code: str | None = Query(default=None, max_length=2048),
     state: str | None = Query(default=None, max_length=2048),
     error: str | None = Query(default=None, max_length=256),
     db: AsyncSession = Depends(get_auth_db),
 ) -> RedirectResponse:
     """Handle the OIDC authorization code callback from the identity provider."""
-    external_url = await _get_base_external_url(db)
+    external_url = await _get_base_external_url(db, request)
     # N07 S30: the public login page, never "/" — the guard of "/" sends a guest to
     # /login and the code would be lost on the way.
     frontend_error_url = f"{external_url}/login?oidc_error="
@@ -2004,6 +1937,11 @@ async def oidc_callback(
                 if provider_email:
                     email_user = await get_user_by_email(db, provider_email)
 
+                would_link = email_user is not None and provider.auto_link_existing_accounts
+                if arrived_remote() and (would_link or provider.auto_create_users):
+                    # Accounts and their links are made at home alone: a provider may be one that lets anybody in.
+                    return await refusal(await policy_gate() or FIRST_SIGN_IN_AT_HOME)
+
                 if email_user and provider.auto_link_existing_accounts:
                     await guard_accounts(db, [capture_account(email_user)])
                     # N07 §C.3: every precondition of the auto-link holds again under the
@@ -2277,9 +2215,7 @@ async def oidc_exchange(
             + (["email"] if email_enabled else [])
             + (["backup"] if totp_enabled else [])
         )
-        return LoginResponse(
-            requires_2fa=True, pre_auth_token=pending, two_fa_methods=methods, user=_user_to_response(user)
-        )
+        return LoginResponse(requires_2fa=True, pre_auth_token=pending, two_fa_methods=methods, user=own_account(user))
     await oidc_group_sync.apply_at_issuance(db, user.id, carried)
     from backend.app.api.routes.auth import _issue_refresh_cookie
 
@@ -2288,7 +2224,7 @@ async def oidc_exchange(
     await db.flush()
     oidc_group_sync.require_deadline(carried.deadline)
     await db.commit()
-    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=_user_to_response(issued.user))
+    return LoginResponse(access_token=issued.access_token, token_type="bearer", user=own_account(issued.user))
 
 
 @router.get("/oidc/links", response_model=list[OIDCLinkResponse])
@@ -2387,8 +2323,14 @@ async def remove_oidc_link(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-async def _get_base_external_url(db: AsyncSession) -> str:
-    """Return the base external URL (no trailing slash, no /login suffix)."""
+async def _get_base_external_url(db: AsyncSession, request: Request) -> str:
+    """Return the base external URL (no trailing slash, no /login suffix).
+
+    From afar it is the address the person is at: the session is for that side, and a provider that sent them to the
+    farm's own network would lose them.
+    """
+    if arrived_remote():
+        return str(request.base_url).rstrip("/")
     external_url = await get_setting(db, "external_url")
     if external_url:
         return external_url.rstrip("/")

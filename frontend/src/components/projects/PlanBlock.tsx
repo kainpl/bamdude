@@ -3,7 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Calculator, Loader2, Send } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import type { Order, OrderPlan, PlanProposal, PlanSubmission, PlanEnqueueItem, PlanRow as PlanRowData, WorkingPlan } from '../../api/client';
+import type { DrukArmySampleKit, Order, OrderPlan, PlanProposal, PlanSubmission, PlanEnqueueItem, PlanRow as PlanRowData, WorkingPlan } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { canFileFuturePrint } from '../../utils/workshopRights';
 import { useToast } from '../../contexts/ToastContext';
@@ -18,7 +18,9 @@ import { OrderPrintOptions } from './OrderPrintOptions';
 import { lineConfigLabel } from './lineConfigLabel';
 import { workingEntries, withWorkingEntries } from './workingPlanMath';
 import { MAX_PER_PLATE } from './PlanRow';
+import { linesDraft, type LineDraft } from './planDraft';
 import { projectPlan, rowDistribution, splitIsOff, type ChosenByRow, type SplitByRow } from './planMath';
+import { SampleFirst } from './SampleFirst';
 import { invalidateOrderViews, invalidateQueueViews } from '../../utils/queryInvalidation';
 import { useWorkingPlan, workingSignature } from '../../hooks/useWorkingPlan';
 import { useOrderPlan } from '../../hooks/useOrderPlan';
@@ -510,6 +512,14 @@ export function PlanBlock({
     onPlateSelection?.(selected);
   }, [lines, counts, chosen, split, onPlateSelection]);
 
+  const applyDrafts = useCallback((drafts: Map<number, LineDraft>) => {
+    const each = <T,>(pick: (draft: LineDraft) => T) => Object.fromEntries([...drafts].map(([lineId, draft]) => [lineId, pick(draft)]));
+    freeze();
+    setCounts(prev => ({ ...prev, ...each(draft => draft.counts) }));
+    setAdded(prev => ({ ...prev, ...each(draft => draft.added) }));
+    setChosen(prev => ({ ...prev, ...each(() => ({})) }));
+    setSplit(prev => ({ ...prev, ...each(draft => draft.split) }));
+  }, [freeze]);
   const appliedFit = useRef<PlateFitDraft | null>(null);
   useEffect(() => {
     if (!fitDraft || fitDraft === appliedFit.current || fitDraft.orderId !== order.id || !plan) return;
@@ -521,29 +531,13 @@ export function PlanBlock({
       showToast(t('plateFit.errors.stale'), 'warning');
       return;
     }
-    const byPlate = new Map(fitDraft.rows.map(row => [row.plate_id, row.count]));
-    const represented = new Set<number>();
-    const nextCounts: Record<number, number> = {};
-    const nextSplit: SplitByRow = {};
-    for (const row of baseline.rows) {
-      const ids = [row.plate_id, ...row.alternatives.map(alt => alt.plate_id)];
-      ids.forEach(id => represented.add(id));
-      nextCounts[row.plate_id] = ids.reduce((sum, id) => sum + (byPlate.get(id) ?? 0), 0);
-      // The fleet may use equal-yield files on several models. Preserve those
-      // exact runs in the existing split editor, rather than merging everything
-      // onto the first file or adding a duplicate row for an alternative.
-      if (ids.slice(1).some(id => (byPlate.get(id) ?? 0) > 0)) {
-        nextSplit[row.plate_id] = Object.fromEntries(ids.map(id => [id, byPlate.get(id) ?? 0]));
-      }
-    }
-    const extraRows = fitDraft.rows.filter(row => !represented.has(row.plate_id));
-    for (const row of extraRows) nextCounts[row.plate_id] = row.count;
-    freeze();
-    setCounts(prev => ({ ...prev, [fitDraft.lineId]: nextCounts }));
-    setAdded(prev => ({ ...prev, [fitDraft.lineId]: extraRows }));
-    setChosen(prev => ({ ...prev, [fitDraft.lineId]: {} }));
-    setSplit(prev => ({ ...prev, [fitDraft.lineId]: nextSplit }));
-  }, [fitDraft, order.id, order.lines, plan, showToast, t, freeze]);
+    applyDrafts(new Map([[fitDraft.lineId, linesDraft(baseline, fitDraft.rows)]]));
+  }, [fitDraft, order.id, order.lines, plan, showToast, t, applyDrafts]);
+  /** The line that was taken keeps one kit and its product's other lines nothing: an edit like any other. */
+  const planOneKit = ({ line_id: lineId, others, rows }: DrukArmySampleKit) => applyDrafts(new Map(
+    plan?.lines.filter(line => line.line_id === lineId || others.includes(line.line_id))
+      .map(line => [line.line_id, linesDraft(line, line.line_id === lineId ? rows : [])]),
+  ));
 
   // A forecast belongs to the exact server plan. Compare effective enqueue
   // items rather than the editor's state maps: setting a count back to its
@@ -736,6 +730,8 @@ export function PlanBlock({
   const invalidDraft = selectedItems.some((item) => item.count > MAX_PER_PLATE) || selectedSplitOff;
   const queueBlocked = !active || !canQueue || waitingForPlan || queueRequest?.refreshFailed || reviewMismatch || isError || optionsBlocked || invalidDraft
     || selectedItems.length === 0 || enqueue.isPending || uncertainRequest === queueRequest;
+  const sampleFirst = (lineId?: number) => <SampleFirst order={order} lineId={lineId}
+    onOneKit={canEdit ? planOneKit : undefined} disabled={!plan || !working.state || frozen || enqueue.isPending} />;
   const queueConfirmation = queueRequest && onQueueRequestClose ? (
     <ActionConfirm
       title={t('orders.plan.queueConfirm.title')}
@@ -758,6 +754,7 @@ export function PlanBlock({
         }
       }}
       body={<div className="space-y-3" data-testid="plan-queue-review">
+        {sampleFirst(queueRequest.lineId)}
         <p>{t(queueRequest.lineId == null ? 'orders.plan.queueConfirm.orderScope' : 'orders.plan.queueConfirm.lineScope')}</p>
         {queueRequest.refreshFailed || (!waitingForPlan && reviewMismatch) ? <div role="alert">
           <p>{t('orders.plan.queueConfirm.refreshFailed')}</p>
@@ -915,6 +912,7 @@ export function PlanBlock({
 
   if (nothingToPlan) {
     return <section id="order-plan" className="space-y-3" data-testid="plan-block">
+      {sampleFirst()}
       <p className="rounded-xl border border-bambu-green/30 bg-bambu-green/10 px-4 py-3 text-sm text-white"
         role="status" data-testid="plan-empty">{t('orders.plan.nothingOutstanding')}</p>
       {variant === 'dialog' && (exact.filament ?? (!draftChanged ? filament.data : undefined)) &&
@@ -944,6 +942,7 @@ export function PlanBlock({
           } catch (error) { throw new Error(planErrorText(error, t)); }
           finally { setPlanAction(false); }
         }} />}
+      {sampleFirst()}
       {intro}
       <div className="rounded-xl border border-bambu-dark-tertiary p-3 space-y-2" data-testid="working-plan-controls">
         <p className="text-sm text-bambu-gray-light" role="status">

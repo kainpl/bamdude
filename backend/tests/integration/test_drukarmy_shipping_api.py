@@ -12,7 +12,7 @@ from sqlalchemy import update
 
 from backend.app.models.group import Group
 from backend.app.models.settings import Settings
-from backend.app.models.stock_issue import StockIssueLine
+from backend.app.models.stock_issue import StockIssue, StockIssueLine
 from backend.app.models.user import User
 from backend.app.services import drukarmy_restore
 from backend.app.services.entity_codes import code_for
@@ -60,9 +60,16 @@ async def strip(ships: Ships, headers: dict | None = None) -> list[dict]:
 # --- where each stands ------------------------------------------------------------------------------
 
 
-async def test_sticker(ships):
+@pytest.mark.parametrize("note_number,report_number", [(A, A), ("20 4500 1234 5678", A), (A, "20 4500 1234 5678")])
+async def test_sticker(ships, note_number, report_number):
+    from pypdfium2 import PdfDocument
+
     recipient = {"name": "Тест Отримувач", "phone": "0000000000", "delivery_details": "Тестове відділення №12"}
-    await ships.goes(8, waybill=A, recipient=recipient)
+    await ships.goes(8, waybill=note_number, recipient=recipient)
+    (report,) = ships.there.reports()
+    report["ttn"] = report_number
+    await ships.passes(ROUND)
+    before = (await ships.report_row()).da_waybill
     url = f"{API}/reports/{ships.report}/sticker.pdf"
     reader = await somebody(ships, "reader", READ)
     assert (await ships.farm.client.get(url, headers=reader)).status_code == 403
@@ -73,40 +80,16 @@ async def test_sticker(ships):
         assert result.headers["content-type"] == "application/pdf"
         assert "no-store" in result.headers["cache-control"]
         assert result.content.startswith(b"%PDF")
-    (report,) = ships.there.reports()
+        with PdfDocument(result.content) as document:
+            assert document[0].get_textpage().get_text_range().splitlines()[-1] == A
+    assert (await ships.db.get(StockIssue, ships.issue, populate_existing=True)).waybill == note_number
+    assert (await ships.report_row()).da_waybill == before
+    assert report["ttn"] == report_number
     report["ttn"] = B
-    assert (await ships.farm.client.get(url)).status_code == 409
+    refused = await ships.farm.client.get(url)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "drukarmy_sticker_conflict"
     assert len(ships.there.reports()) == 1
-
-
-async def test_document_snapshot(ships):
-    from backend.tests.integration.test_drukarmy_waybills import writes
-
-    recipient = {"name": "Тест Отримувач", "phone": "0000000000", "delivery_details": "Тестове відділення №12"}
-    await ships.goes(8, waybill=A, recipient=recipient)
-    path = f"{API}/reports/{ships.report}/documents"
-    client = ships.farm.client
-    create = path + "/sticker"
-    assert (await client.get(path)).json() == []
-    assert (await client.post(create, json={"waybill": B})).status_code == 409
-    stored = await client.post(create, json={"waybill": A})
-    assert stored.status_code == 200, stored.text
-    url = f"{path}/{stored.json()['id']}"
-    pdf = (await client.get(url)).content
-    assert pdf.startswith(b"%PDF")
-    reader = await somebody(ships, "reader", READ)
-    for resource in [path, url]:
-        assert (await client.get(resource, headers=reader)).status_code == 403
-    assert (await client.post(create, headers=reader, json={"waybill": A})).status_code == 403
-    with ships.offline():
-        assert (await client.post(create, json={"waybill": A})).json() == stored.json()
-        (saved,) = (await client.get(path)).json()
-        assert saved["current"] and saved["version"] == 1 and saved["place"] is None
-        assert (await client.get(url)).content == pdf
-    await writes(ships, B)
-    assert not (await client.get(path)).json()[0]["current"]
-    assert (await client.get(url)).content == pdf
-    assert (await client.post(create, json={"waybill": A})).status_code == 409
 
 
 async def test_no_sticker_without_the_notes_address(ships):

@@ -24,7 +24,9 @@ env:
   # Ubuntu 24.04 LTS — the most common self-host base for a bare-metal install —
   # is also 3.12, and `requires-python` floors there. Keep those four in step.
   PYTHON_VERSION: '3.12'
-  NODE_VERSION: '22'
+  # The line install.sh puts on a server, and the one the images and the Windows installer build with
+  # (test_node_line_is_one.py). The floor of a native build stays lower: `engines` in frontend/package.json.
+  NODE_VERSION: '26'
   # The runners' network to PyPI fails now and then (DNS, resets): every pip retries instead of failing its job.
   PIP_RETRIES: '10'
   PIP_TIMEOUT: '60'

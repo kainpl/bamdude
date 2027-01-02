@@ -1,4 +1,5 @@
 import { Select } from './Select';
+import { NO_AUTOFILL_SECRET } from '../utils/noAutofill';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +9,7 @@ import { Button } from './Button';
 
 const field = 'block w-full rounded border border-bambu-gray/40 bg-bambu-dark p-2 text-sm text-white';
 const blank: NpOrigin = { name: '', sender: '', contact: '', phone: '', city: '', address: '',
-  kind: 'Warehouse', payer: 'Sender', payment: 'Cash', declared_per_unit: 1 };
+  kind: 'Warehouse', payer: 'Sender', payment: 'Cash', declared_uah: 500 };
 
 type LookupProps = { kind: NpDirectory; parent?: string; value: string; choose: (ref: string, phone?: string) => void; city?: string };
 
@@ -31,7 +32,7 @@ export function NpLookup({ kind, parent, value, choose, city }: LookupProps) {
     enabled: ready, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
   const title = t(`npOrigin.${kind}`);
-  const rows = ready ? lookup.data?.filter(item => !city || item.city === city) : undefined;
+  const rows = ready ? lookup.data?.entries.filter(item => !city || item.city === city) : undefined;
   const selected = rows?.find(item => item.ref === value);
   const buttons = directory || kind === 'cities';
   return (
@@ -57,7 +58,7 @@ export function NpLookup({ kind, parent, value, choose, city }: LookupProps) {
             {rows.map(item => <option key={item.ref} value={item.ref}>{item.name}</option>)}
           </Select>)}
         {page > 1 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page-1)}>{t('npOrigin.back')}</Button>}
-        {ready && lookup.data?.length === 50 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page+1)}>{t('npOrigin.more')}</Button>}
+        {ready && lookup.data?.has_more && page < 1000 && <Button type="button" size="sm" variant="secondary" onClick={() => setPage(page+1)}>{t('npOrigin.more')}</Button>}
       </>}
     </div>
   );
@@ -126,7 +127,7 @@ export function Origins({ userId }: { userId: number }) {
       {status.isError && <p role="alert">{t('npOrigin.failed')}</p>}
       {opened && status.data && <fieldset className="flex flex-wrap items-center gap-2" disabled={!!form || busy || save.isPending || check.isPending}>
         <label className="grow">{t('npOrigin.key')}
-          <input ref={keyInput} type="password" autoComplete="new-password" className={field}
+          <input ref={keyInput} type="password" {...NO_AUTOFILL_SECRET} className={field}
             onChange={e => { setEdited(!!e.currentTarget.value.trim()); setKeyError(''); check.reset(); }}
             maxLength={256} />
         </label>
@@ -143,19 +144,19 @@ export function Origins({ userId }: { userId: number }) {
         <p className="w-full" role="status">{t(status.data.configured ? 'npOrigin.stored' : 'npOrigin.off')}</p>
         {status.data.configured && edited && <p className="w-full">{t('npOrigin.unsaved')}</p>}
         {status.data.configured && !edited && checked?.status === 'ok' && (
-          <p role="status" className={checked.senders ? 'w-full text-bambu-green' : 'w-full text-amber-500'}>
+          <p role="status" className={checked.senders ? 'w-full text-bambu-green' : 'w-full text-amber-700 dark:text-amber-400'}>
             {checked.senders === 0 ? t('npOrigin.noSenders')
               : t('npOrigin.connected', { total: String(checked.senders) + (checked.at_least ? '+' : '') })}
           </p>
         )}
-        {checked && checked.status !== 'ok' && <p role="alert" className="w-full text-amber-500">{labels[checked.status]}</p>}
-        {check.isError && <p role="alert" className="w-full text-amber-500">{t('npOrigin.checkError')}</p>}
+        {checked && checked.status !== 'ok' && <p role="alert" className="w-full text-amber-700 dark:text-amber-400">{labels[checked.status]}</p>}
+        {check.isError && <p role="alert" className="w-full text-amber-700 dark:text-amber-400">{t('npOrigin.checkError')}</p>}
         {!window.isSecureContext && <p>{t('npOrigin.tls')}</p>}
         {keyError && <p role="alert">{keyError}</p>}
       </fieldset>}
       {list.map((origin, i) => (
         <div key={origin.name} className="flex flex-wrap items-center gap-2">
-          <strong>{origin.name}</strong> В· {t(`npOrigin.${origin.kind}`)} В· {t(`npOrigin.${origin.payer}`)}
+          <strong>{origin.name}</strong> · {t(`npOrigin.${origin.kind}`)} · {t(`npOrigin.${origin.payer}`)}
           {!i ? <span>{t('npOrigin.default')}</span> :
             <Button type="button" size="sm" variant="secondary" disabled={save.isPending || !!form}
               onClick={() => save.mutate([origin, ...list.filter(o => o !== origin)])}>{t('npOrigin.first')}</Button>}
@@ -173,7 +174,7 @@ export function Origins({ userId }: { userId: number }) {
           choose={(contact, phone) => set({ contact, phone: phone ?? '', city: '', address: '' })} />}
         {form.contact && <>
           <label className="block">{t('npOrigin.phone')}<input value={form.phone} type="tel" className={field}
-            placeholder="380XXXXXXXXX" onChange={e => set({ phone: e.target.value.replace(/[^0-9]/g,'').replace(/^0/,'380') })} /></label>
+            placeholder={t('npOrigin.phoneExample')} onChange={e => set({ phone: e.target.value.replace(/[^0-9]/g,'').replace(/^0/,'380') })} /></label>
           <h3 className="border-t border-bambu-gray/30 pt-3 font-semibold text-bambu-green">2 · {t('npOrigin.service')}</h3>
           <div className="grid gap-2 sm:grid-cols-2">{(['Warehouse','Doors'] as const).map(kind =>
             <button type="button" key={kind} aria-pressed={kind===form.kind}
@@ -187,8 +188,8 @@ export function Origins({ userId }: { userId: number }) {
           <h3 className="border-t border-bambu-gray/30 pt-3 font-semibold text-bambu-green">3 · {t('npOrigin.defaults')}</h3>
           <div className="grid gap-3 md:grid-cols-2">
           <label>{t('npOrigin.name')}<input value={form.name} placeholder={t('npOrigin.example')} maxLength={80} className={field} onChange={e => set({ name: e.target.value })} /></label>
-        <label>{t('npOrigin.value')}<NumberInput className={field} integer min={1} max={1000000} value={form.declared_per_unit}
-          onChange={declared_per_unit => set({ declared_per_unit })} /></label>
+        <label>{t('npOrigin.value')}<NumberInput className={field} integer min={1} max={1000000} value={form.declared_uah}
+          onChange={declared_uah => set({ declared_uah })} /></label>
         <label>{t('npOrigin.payer')}<Select className={field} value={form.payer} onChange={e => set({ payer: e.target.value as NpOrigin['payer'] })}>
           <option value="Sender">{t('npOrigin.Sender')}</option><option value="Recipient">{t('npOrigin.Recipient')}</option>
         </Select></label>

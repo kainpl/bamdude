@@ -91,7 +91,15 @@ def test_the_allowlist_is_the_commands_this_release_was_built_with():
     assertion is the review gate for it: a new name here has to be argued for
     in a diff, which is exactly what "hardcoded" was ever meant to buy.
     """
-    assert set(ALLOWED_COMMANDS) == {"ping", "resync", "revoke", "camera_snapshot"}
+    assert set(ALLOWED_COMMANDS) == {
+        "ping",
+        "resync",
+        "revoke",
+        "camera_snapshot",
+        "tunnel_open",
+        "remote_rules",
+        "tunnel_close",
+    }
 
 
 def test_the_handler_table_is_exactly_the_allowlist():
@@ -438,3 +446,85 @@ async def test_an_unreachable_database_does_not_break_dispatch():
     assert result.data.ok is False
     assert result.data.error == "unknown_command"
     assert post is None
+
+
+# ------------------------------------------------------- the access from afar
+
+OPEN = {"token": "the-key", "host": "abc.bamdude.farm", "actions": {"files": "view"}, "seconds_left": 60, "term": None}
+
+
+class Access:
+    """``RemoteAccess`` narrowed to what the commands ask of it."""
+
+    def __init__(self, refusal=None):
+        self.refusal = refusal
+        self.asked = []
+
+    async def open(self, order):
+        self.asked.append(("open", order.key, order.host, order.actions, order.seconds_left))
+        return self.refusal
+
+    def take_rules(self, actions, seconds_left, term):
+        self.asked.append(("rules", actions, seconds_left, term))
+        return self.refusal
+
+    def close(self, reason):
+        self.asked.append(("close", reason))
+
+
+def remote_ctx(session_factory, refusal=None) -> CommandContext:
+    return CommandContext(session_factory=session_factory, uplink=Uplink(), remote=Access(refusal))
+
+
+async def test_the_three_commands_reach_the_owner_of_the_access(session_factory):
+    ctx = remote_ctx(session_factory)
+    for name, args in (
+        ("tunnel_open", OPEN),
+        ("remote_rules", {"actions": {"files": "full"}, "seconds_left": None}),
+        ("tunnel_close", {"reason": "package_ended"}),
+    ):
+        result, post = await dispatch(cmd_frame(name, args), ctx)
+        assert (result.data.ok, result.data.error, post) == (True, None, None)
+    assert ctx.remote.asked == [
+        ("open", "the-key", "abc.bamdude.farm", {"files": "view"}, 60.0),
+        ("rules", {"files": "full"}, None, None),
+        ("close", "package_ended"),
+    ]
+    rows = await audit_rows(session_factory)
+    assert [(row.kind, row.ok) for row in rows] == [("cmd:remote_access", True)] * 3
+    assert "abc.bamdude.farm" in rows[0].summary
+    assert "the-key" not in " ".join(row.summary for row in rows)
+
+
+@pytest.mark.parametrize("name", ["tunnel_open", "remote_rules"])
+async def test_what_the_access_refuses_is_the_portals_answer(session_factory, name):
+    ctx = remote_ctx(session_factory, "remote_off")
+    result, _ = await dispatch(cmd_frame(name, OPEN), ctx)
+    assert (result.data.ok, result.data.error) == (False, "remote_off")
+    (row,) = await audit_rows(session_factory)
+    assert not row.ok and "remote_off" in row.summary
+
+
+@pytest.mark.parametrize("name", ["tunnel_open", "remote_rules"])
+async def test_unusable_arguments_reach_nobody(session_factory, name):
+    ctx = remote_ctx(session_factory)
+    result, _ = await dispatch(cmd_frame(name, {**OPEN, "actions": "the-key"}), ctx)
+    assert (result.data.ok, result.data.error) == (False, "bad_args")
+    assert ctx.remote.asked == []
+    (row,) = await audit_rows(session_factory)
+    assert "the-key" not in row.summary
+
+
+async def test_a_link_without_the_access_opens_nothing(ctx):
+    for name, error in (("tunnel_open", "remote_off"), ("remote_rules", "not_open"), ("tunnel_close", None)):
+        result, _ = await dispatch(cmd_frame(name, OPEN), ctx)
+        assert result.data.error == error
+
+
+async def test_the_rows_of_the_access_are_bounded_per_connection(session_factory):
+    ctx = remote_ctx(session_factory)
+    for _ in range(25):
+        result, _ = await dispatch(cmd_frame("remote_rules", {"actions": {}, "seconds_left": None}), ctx)
+        assert result.data.ok
+    assert len(await audit_rows(session_factory)) == commands.REMOTE_ACCESS_AUDIT_LIMIT == 20
+    assert ctx.remote_audit.suppressed == 5

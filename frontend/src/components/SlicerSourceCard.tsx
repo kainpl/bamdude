@@ -8,7 +8,9 @@ import { useSlicerHealth, type SlicerKind } from '../hooks/useSlicerHealth';
 import { useSettingsDraft } from '../pages/settings/settingsDraftContext';
 import { formatFileSize } from '../utils/file';
 import { checkedWithAnother, isPassing, PASSING_POLL_MS } from '../utils/installedSlicer';
+import { SidecarIdentity } from './SidecarIdentity';
 import { SlicerHealthIndicator } from './SlicerHealthIndicator';
+import { SlicerOutdatedNote } from './SlicerOutdatedNote';
 
 const SLICERS = {
   bambu_studio: {
@@ -163,6 +165,7 @@ export function SlicerSourceCard({ kind }: { kind: SlicerKind }) {
             </p>
           )}
           {!unusable && <p>{t('slicerSource.noProgress')}</p>}
+          {health.data?.source === 'installed' && <SidecarIdentity health={health.data} />}
         </div>
       ) : (
         <div className="space-y-2">
@@ -176,6 +179,12 @@ export function SlicerSourceCard({ kind }: { kind: SlicerKind }) {
             className="w-full px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
           />
           <p className="text-xs text-bambu-gray">{t(slicer.fallback)}</p>
+          {health.data?.source === 'sidecar' && (
+            <>
+              <SidecarIdentity health={health.data} />
+              <SlicerOutdatedNote kind={kind} />
+            </>
+          )}
           {mine?.source === 'sidecar' && mine.installed.state === 'available' && health.data?.healthy === false && (
             <p role="status" className="text-xs text-white">{t('slicerSource.offer', facts)}</p>
           )}

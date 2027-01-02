@@ -1,6 +1,5 @@
 """What a dispatch note is reported to DrukArmy with. Apart from ``schemas/drukarmy``: an order's shapes use it."""
 
-from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -8,19 +7,6 @@ from pydantic import BaseModel, Field
 from backend.app.models.stock_issue import WAYBILL_MAX
 
 PhotoId = Annotated[int, Field(ge=1, le=2**31 - 1)]
-
-
-class SaveParcelSticker(BaseModel):
-    waybill: str = Field(pattern=r"^[0-9]{14}$")
-
-
-class ParcelDocumentOut(BaseModel):
-    id: int
-    kind: str
-    place: int | None
-    version: int
-    created_at: datetime
-    current: bool
 
 
 class DrukArmyReportIn(BaseModel):

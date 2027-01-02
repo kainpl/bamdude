@@ -49,7 +49,10 @@ async def test_restore_joint_commit_and_recovery(test_engine, monkeypatch, tmp_p
         db.add(user)
         await db.flush()
         issued = await auth_lifetime.stage_session(
-            db, auth_lifetime.VerifiedOutcome(auth_lifetime.capture_account(user), "local"), remember_me=False
+            db,
+            auth_lifetime.VerifiedOutcome(auth_lifetime.capture_account(user), "local"),
+            remember_me=False,
+            remote=False,
         )
         db.add(Settings(key=connector_submissions.STORAGE_EPOCH_KEY, value="old-epoch"))
         await db.commit()

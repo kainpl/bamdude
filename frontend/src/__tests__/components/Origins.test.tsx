@@ -60,7 +60,7 @@ it('checks only the saved key on demand and clears the result when editing', asy
 });
 
 it('requires a choice even for a single branch and clears stale matches', async () => {
-  const search = vi.spyOn(api, 'npDirectory').mockResolvedValue([{ ref: 'one', name: 'Example' }]);
+  const search = vi.spyOn(api, 'npDirectory').mockResolvedValue({ entries: [{ ref: 'one', name: 'Example' }], has_more: false });
   const choose = vi.fn();
   render(<NpLookup kind="branches" parent="city" value="" choose={choose} />);
   const select = await screen.findByRole('combobox');
@@ -75,8 +75,8 @@ it('requires a choice even for a single branch and clears stale matches', async 
 
 it('shows account choices and fills the contact phone without a search', async () => {
   const status = vi.spyOn(api, 'npOrigins').mockResolvedValue({configured:true, origins:[]});
-  const search = vi.spyOn(api,'npDirectory').mockImplementation(async kind => kind==='senders'
-    ? [{ref:'one',name:'Test sender'}] : [{ref:'contact', name:'Test person', phone:'380000000000'}]);
+  const search = vi.spyOn(api,'npDirectory').mockImplementation(async kind => ({has_more:false,entries:kind==='senders'
+    ? [{ref:'one',name:'Test sender'}] : [{ref:'contact', name:'Test person', phone:'380000000000'}]}));
   try {
     render(<Origins userId={245} />);
     fireEvent.click(await screen.findByRole('button',{name:/Add .*|Додати місце/i}));

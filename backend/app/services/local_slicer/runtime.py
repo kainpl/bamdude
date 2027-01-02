@@ -340,6 +340,7 @@ class LocalSlicers:
         else:
             found = await asyncio.to_thread(discovery.find, kind)
             state = found.state if isinstance(found, Missing) else "available"
+        service = slicer.current if slicer else None
         return {
             "state": state,
             "reason": slicer.reason if slicer else None,
@@ -348,7 +349,9 @@ class LocalSlicers:
             "checked_version": checked_version(kind),
             "downloaded_bytes": slicer.downloaded if slicer else None,
             "restarts": slicer.restarts if slicer else 0,
-            "sidecar_version": slicer.current.bundle.sidecar_version if slicer and slicer.current else None,
+            "sidecar_version": str(service.bundle.sidecar_version) if service else None,
+            "sidecar_node_version": service.node_version if service else None,
+            "sidecar_commit": service.bundle.commit if service else None,
         }
 
     async def shutdown(self) -> None:

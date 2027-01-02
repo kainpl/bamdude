@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "type": "printer_slots",
+  "id": "f-printer-slots",
+  "ts": "2026-08-24T12:00:00Z",
+  "data": {
+    "printers": {
+      "1": "ok",
+      "2": "no_slot",
+      "3": "other_account"
+    },
+    "places": {
+      "total": {
+        "taken": 5,
+        "of": 5
+      },
+      "farm": {
+        "taken": 1,
+        "of": 3
+      },
+      "frees_at": "2026-08-25T09:30:00.000Z"
+    }
+  }
+}

@@ -21,6 +21,9 @@ export default defineConfig({
     // failures and made the CI log itself slow to write (upstream e290a57c8).
     silent: 'passed-only',
     globals: true,
+    // Node 25 and later have a `localStorage` of their own, undefined without a file to keep it in,
+    // and it hides jsdom's: every test that touches it failed. Node 22.4 and later know the flag.
+    execArgv: ['--no-experimental-webstorage'],
     environment: 'jsdom',
     environmentOptions: {
       jsdom: {

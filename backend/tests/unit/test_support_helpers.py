@@ -620,10 +620,14 @@ class TestSlicerHealthVersionParsing:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {
+            "apiVersion": "1.10.0",
+            "sidecarVersion": 10,
+            "nodeVersion": "26.15.1",
+            "commit": "a" * 40,
             "checks": {
                 "dataPath": {"writable": True},
                 "orcaslicer": {"version": "2.1.1-bambu"},
-            }
+            },
         }
         mock_client = AsyncMock()
         mock_client.get = AsyncMock(return_value=mock_resp)
@@ -633,7 +637,13 @@ class TestSlicerHealthVersionParsing:
         with patch("httpx.AsyncClient", return_value=mock_client):
             result = await support._fetch_slicer_health("http://localhost:3001/")
 
-        assert result == {"reachable": True, "version": "2.1.1-bambu"}
+        assert result == {
+            "reachable": True,
+            "version": "2.1.1-bambu",
+            "sidecar_version": "1.10.0",
+            "sidecar_node_version": "26.15.1",
+            "sidecar_commit": "a" * 40,
+        }
 
     @pytest.mark.asyncio
     async def test_trailing_slash_stripped_before_health_path(self):
@@ -655,11 +665,13 @@ class TestSlicerHealthVersionParsing:
         assert called_url == "http://localhost:3001/health"
 
     @pytest.mark.asyncio
-    async def test_non_200_reports_reachable_no_version(self):
+    async def test_an_unhealthy_sidecar_still_says_how_old_it_is(self):
+        """503 with its version is how a sidecar answers while its slicer does not start."""
         from backend.app.api.routes import support
 
         mock_resp = MagicMock()
         mock_resp.status_code = 503
+        mock_resp.json.return_value = {"status": "unhealthy", "sidecarVersion": 7, "error": "no slicer"}
         mock_client = AsyncMock()
         mock_client.get = AsyncMock(return_value=mock_resp)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -668,7 +680,13 @@ class TestSlicerHealthVersionParsing:
         with patch("httpx.AsyncClient", return_value=mock_client):
             result = await support._fetch_slicer_health("http://localhost:3001")
 
-        assert result == {"reachable": True, "version": None}
+        assert result == {
+            "reachable": True,
+            "version": None,
+            "sidecar_version": "1.7.0",
+            "sidecar_node_version": None,
+            "sidecar_commit": None,
+        }
 
     @pytest.mark.asyncio
     async def test_connection_failure_reports_unreachable(self):
@@ -682,7 +700,8 @@ class TestSlicerHealthVersionParsing:
         with patch("httpx.AsyncClient", return_value=mock_client):
             result = await support._fetch_slicer_health("http://localhost:3001")
 
-        assert result == {"reachable": False, "version": None}
+        assert result["reachable"] is False
+        assert {value for key, value in result.items() if key != "reachable"} == {None}
 
 
 class TestSensitiveKeyRedaction:

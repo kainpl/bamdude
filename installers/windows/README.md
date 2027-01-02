@@ -34,7 +34,7 @@ building from Linux is possible via Wine but not officially supported.
 - Windows 10/11 x64 (or `windows-latest` GitHub Actions runner)
 - Python 3.12+ (for running `build.py`; the embedded Python that ships
   in the installer is downloaded fresh by the build script)
-- Node.js 22.22.0+ (22 LTS) + npm (for building the frontend bundle)
+- Node.js 22.22.0+ + npm (for building the frontend bundle; the workflow uses 26 LTS)
 - [Inno Setup 6](https://jrsoftware.org/isdl.php) (for compiling
   `bamdude.iss` → `.exe`)
 - `psutil` for the Python that runs `build.py` (the pin in `requirements.lock`): the build owns every

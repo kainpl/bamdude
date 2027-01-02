@@ -1,5 +1,5 @@
 """DrukArmy client: connecting an account, asking whose it is, reading print requests, taking them,
-reporting what was shipped.
+showing a test print, reporting what was shipped.
 
 DrukArmy (https://drukarmy.org.ua) is a Ukrainian volunteer 3D-printing community. BamDude is a
 public client of its OAuth 2.0 device authorization grant (RFC 8628): no secret, no redirect URL.
@@ -23,6 +23,8 @@ What this module knows of DrukArmy's rules; what to do about them is
 - A report of a parcel is as little repeatable as a take. Its waybill lives in two places there: the
   report's own number and a list of numbers. A number in either is taken for every report of the
   request, and a saved number of the report comes back into its list.
+- A file of a test print is kept under the name it came with, and only ever added. A new one sends the
+  take back to its curator: an accepted take as well, and the check its person has passed is taken away.
 - Pictures and files are presigned storage links, signed anew in every answer, or an address of
   DrukArmy's own file door, which wants a person signed in to its site: no token of ours opens it.
 - Revoking by the refresh token closes the connection for every BamDude that shares it (DrukArmy
@@ -52,6 +54,7 @@ from backend.app.core.config import APP_VERSION
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://api.drukarmy.org.ua"
+SITE = "https://app.drukarmy.org.ua"
 # BamDude's own public client, registered by DrukArmy. Not a secret: it is shown to anyone who connects.
 CLIENT_ID = "4326d729-09fe-47c4-8661-41cff8ab73ac"
 # Only what BamDude does today: the person reads this on DrukArmy's consent screen.
@@ -62,7 +65,7 @@ DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 # DrukArmy's Cloudflare lets a client past its browser check by this name: it must start with "BamDude/".
 USER_AGENT = f"BamDude/{APP_VERSION}"
 TIMEOUT = 15.0
-# A report carries up to ten photos, over a farm's line.
+# A report carries up to ten photos, a test print a video, over a farm's line.
 _REPORT_TIMEOUT = httpx.Timeout(300.0, connect=TIMEOUT, pool=TIMEOUT)
 
 # DrukArmy's ``OAUTH_REFRESH_TOKEN_TTL``, counted from the pairing. A hint for the person only:
@@ -146,11 +149,12 @@ class RefusedFor(StrEnum):
     CHANGE = "change"  # a number of a take it does not accept
     WAYBILL_TAKEN = "waybill_taken"  # another parcel of the same request has this number
     REPORT = "report"  # anything else in a report it does not accept
+    SAMPLE = "sample"  # a file of a test print, or what is said of it
 
 
 class RequestsRefused(DrukArmyError):
     """DrukArmy does not show or give its requests, with a reason the person can act on. ``said`` –
-    its own words about a report, for the person only: they are no part of the message, which is logged."""
+    its own words about what was sent, for the person only: they are no part of the message, which is logged."""
 
     def __init__(self, call: str, reason: RefusedFor, said: str | None = None):
         super().__init__(f"{call}: refused ({reason})")
@@ -511,17 +515,47 @@ async def change(
     printed: int | None = None,
     archived: bool | None = None,
     touch: bool = False,
+    minutes: int | None = None,
+    comment: str | None = None,
 ) -> None:
-    """Set a take's numbers; ``touch`` says only that it is still in work. The numbers are whole ones,
-    so a second time does nothing more. What became of the take is read afterwards: DrukArmy may close
-    it or open it again by what it is sent, and an ``AnswerLost`` may have been carried out."""
+    """Set a take's numbers; ``touch`` says only that it is still in work. ``minutes`` and ``comment`` are of
+    its test print, and "" empties the comment. What is set is whole, so a second time does nothing more.
+    What became of the take is read afterwards: DrukArmy may close it or open it again by what it is sent,
+    and an ``AnswerLost`` may have been carried out."""
     call = "change"
     said = {"reserved": reserved, "printed": printed, "archived": archived, "touch": touch or None}
     form = {name: str(value).lower() for name, value in said.items() if value is not None}
+    of_sample = {"time_to_print": minutes, "quality_check_comment": comment}
+    form |= {name: str(value) for name, value in of_sample.items() if value is not None}
     resp = await _send(call, "PUT", f"/api/fulfillment_requests/{take_id}", form=form, token=access_token)
     if resp.status_code == 422:
+        if minutes is not None or comment is not None:
+            raise RequestsRefused(call, RefusedFor.SAMPLE, _said(resp))
         raise RequestsRefused(call, RefusedFor.CHANGE)
     await _written(call, resp, access_token)
+
+
+async def attach(access_token: str, take_id: int, file: Path, *, content_type: str) -> None:
+    """Add a file to a take's test print, under its own name: that is how it is found there afterwards.
+
+    Sent once. ``AnswerLost`` means that it may be there: the caller reads the take before it sends it
+    again. ``OSError`` – it could not be opened, and nothing was sent."""
+    call = "sending a test print"
+    form = {"record_type": "FulfillmentRequest", "record_id": str(take_id), "name": "quality_checks"}
+    (opened,) = await asyncio.to_thread(_opened, [file])
+    try:
+        resp = await _send(
+            call,
+            "POST",
+            "/api/attachments",
+            form=form,
+            files=[("file", (file.name, opened, content_type))],
+            token=access_token,
+            timeout=_REPORT_TIMEOUT,
+        )
+    finally:
+        opened.close()
+    await _given(call, resp, access_token, RefusedFor.SAMPLE)
 
 
 async def takes(
@@ -612,13 +646,20 @@ def _opened(paths: Iterable[Path]) -> list[IO[bytes]]:
 
 async def _reported(call: str, resp: httpx.Response, access_token: str) -> None:
     """What the answer to a write on a report says; nothing – it was carried out."""
+    if resp.status_code == 422 and "taken_for_shipment" in _field_codes(resp):
+        raise RequestsRefused(call, RefusedFor.WAYBILL_TAKEN, _said(resp))
+    await _given(call, resp, access_token, RefusedFor.REPORT)
+
+
+async def _given(call: str, resp: httpx.Response, access_token: str, refused: RefusedFor) -> None:
+    """What the answer to a form with files says; nothing – it was carried out. ``refused`` – what it means
+    when DrukArmy does not like what it was given."""
     if resp.status_code == 408:
         raise AnswerLost(f"{call}: answered 408")
     if resp.status_code == 403 and _code(resp) == "forbidden":
         raise RequestsRefused(call, RefusedFor.NO_ACCESS)
     if resp.is_client_error and resp.status_code not in (401, 403, 404, 429) and _code(resp) != "insufficient_scope":
-        taken = "taken_for_shipment" in _field_codes(resp)
-        raise RequestsRefused(call, RefusedFor.WAYBILL_TAKEN if taken else RefusedFor.REPORT, _said(resp))
+        raise RequestsRefused(call, refused, _said(resp))
     await _written(call, resp, access_token)
 
 
@@ -696,6 +737,11 @@ def _https_host(url: object) -> str:
     except ValueError:
         return ""
     return (parts.hostname or "") if plain else ""
+
+
+def is_page_link(url: object) -> bool:
+    """Whether this may be opened as a page: nothing but a plain https address."""
+    return bool(_https_host(url))
 
 
 def is_storage_link(url: object) -> bool:

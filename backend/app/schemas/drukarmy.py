@@ -75,6 +75,18 @@ class DrukArmyFolderChoice(BaseModel):
 # --- Taking one --------------------------------------------------------------
 
 
+class DrukArmyLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    project_id: int = Field(gt=0)
+    line_id: int = Field(gt=0)
+    product_id: int = Field(gt=0)
+    quantity: int = Field(gt=0)
+    issued: int = Field(ge=0)
+    request_id: int = Field(gt=0)
+    reserved: int = Field(gt=0)
+    shipped: int = Field(ge=0)
+
+
 class DrukArmyOrderIn(BaseModel):
     """What the order's line says besides the take itself. ``material`` is the farm's word, ``material_name``
     PrintArmy's own for the same: the files name theirs so. ``separate_product`` – make a product of its own,
@@ -295,8 +307,19 @@ class DrukArmyRequestFilters(BaseModel):
     counts: dict[DrukArmySection, int]
 
 
+class DrukArmyVideo(BaseModel):
+    """What a photo has no need to say."""
+
+    state: Literal["processing", "ready", "failed"]
+    seconds: int | None
+    #: How much of it is processed; None – it waits for its turn, or is not being processed.
+    percent: int | None
+    #: Why it was not made.
+    failure: str | None
+
+
 class DrukArmyPhotoOut(BaseModel):
-    """A photo of what was printed for an order; the picture itself is at ``/drukarmy/photos/{id}``."""
+    """A photo or a video of what was printed for an order; the file itself is at ``/drukarmy/photos/{id}``."""
 
     id: int
     name: str | None
@@ -304,9 +327,73 @@ class DrukArmyPhotoOut(BaseModel):
     height: int
     #: The report it goes with; None – no parcel yet.
     report_id: int | None
-    #: False while DrukArmy does not have that report.
+    #: The test print it goes with.
+    sample_id: int | None
+    #: DrukArmy has it, as a file of that test print.
+    arrived: bool
+    #: False while that report or that test print is on its way.
     removable: bool
+    #: None – a photo.
+    video: DrukArmyVideo | None
     created_at: datetime
+
+
+class DrukArmyReason(BaseModel):
+    """Why a test print was returned, and where DrukArmy writes how to put it right."""
+
+    text: DrukArmyText
+    article: DrukArmyText
+
+
+class DrukArmySampleOut(BaseModel):
+    """One test print of an order: what was sent, how far it is, and what the curator said of it."""
+
+    id: int
+    state: Literal["waiting", "refused", "there", "ended"]
+    created_at: datetime
+    created_by: str | None
+    minutes: int | None
+    comment: str
+    #: With those that did not go: they are not ``arrived``.
+    files: list[DrukArmyPhotoOut]
+    #: What of it is being sent now; of photos – which of how many. ``answer`` – nothing: whether the last file got
+    #: there is not known yet.
+    going: Literal["fields", "video", "photo", "answer"] | None
+    number: int | None
+    of: int | None
+    waits_for_video: bool
+    reason: str | None
+    verdict: Literal["accepted", "rejected"] | None
+    reasons: list[DrukArmyReason]
+    words: str | None
+    answered_at: datetime | None
+    actions: list[Literal["retry", "change", "drop"]]
+
+
+class DrukArmyCheck(BaseModel):
+    """Where the quality check of an order's take stands, as it was last read."""
+
+    #: Whose turn it is: ``needed`` and ``rejected`` – the maker's, ``curator`` – the curator's. ``over`` – the
+    #: take ended, and only the tries are left to look at.
+    state: Literal["needed", "going", "curator", "rejected", "accepted", "over"]
+    #: What the curator looks at, however it got there; a kit they returned is not counted.
+    photos_there: int
+    videos_there: int
+    #: Of a take that is returned; an older refusal is with its own try.
+    reasons: list[DrukArmyReason]
+    words: str | None
+    #: The product itself is passed already: a returned take of it opens with one photo.
+    passed: bool
+    #: The curator has shown what is looked at.
+    has_video: bool
+    #: How many photos a new test print needs; 1 – one file of any kind.
+    at_least: int
+    #: The one the state is about: on its way, before the curator, or answered last.
+    sample: DrukArmySampleOut | None
+    earlier: list[DrukArmySampleOut]
+    #: ``full`` – the order has as many as may wait; ``unavailable`` – the server cannot make them.
+    videos: Literal["yes", "full", "unavailable"]
+    actions: list[Literal["send", "more"]]
 
 
 class DrukArmyNoteRef(BaseModel):
@@ -644,8 +731,10 @@ class DrukArmyOrder(BaseModel):
     #: The take on DrukArmy's site, which shows it to its maker only.
     take_url: str | None = None
     shipments: list[DrukArmyShipment] = []
-    #: The photos that belong to no parcel yet.
+    #: The photos and videos that belong to no parcel and no test print yet.
     photos: list[DrukArmyPhotoOut] = []
+    #: None – nobody checks this take, or it was checked without anything from here.
+    check: DrukArmyCheck | None = None
     #: None – the reader may not issue the order's goods.
     shipping: DrukArmyShipping | None = None
 

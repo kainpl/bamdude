@@ -6,6 +6,10 @@ request that is full or not shown), the other one the requests and their files. 
 there -- shipped, rated, cancelled, restored, a number typed on its page -- moves its numbers as their
 ``FulfillmentRequest`` and ``FulfillmentReport`` do. A waybill lives in two places of a report there: its
 own ``ttn`` and a list of numbers, and a number in either is taken for every report of the request.
+
+A test print (read 2027-01-01) is files added to a take one by one. A new one sends the take back to its
+curator, an accepted one too, and then the passed check is gone: that one is the person's for the product,
+not the take's.
 """
 
 from __future__ import annotations
@@ -29,11 +33,19 @@ pytestmark = pytest.mark.asyncio
 
 TAKES = "/api/fulfillment_requests"
 REPORTS = "/api/fulfillment_reports"
+FILES = "/api/attachments"
 _ACTIVE = ("application", "accepted")
 TOKEN = "ACCESS-SECRET-TEST"  # noqa: S105
 
 
-def _typed(value: str) -> int | bool:
+#: What their server takes as a file of a test print: its kind, and how large it may be.
+_SHOWN = ("image/jpeg", "image/png", "video/mp4", "video/quicktime", "video/webm")
+SHOWN_BYTES = 100 * 1024 * 1024
+
+
+def _typed(name: str, value: str) -> int | bool | str:
+    if name == "quality_check_comment":
+        return value
     return value == "true" if value in ("true", "false") else int(value)
 
 
@@ -103,6 +115,12 @@ class Takes(Requests):
         self.report_puts: list[tuple[int, str]] = []
         self.restored: list[int] = []
         self.warned: list[int] = []
+        #: Every file of a test print that was sent: its take, its name, its kind and its bytes.
+        self.file_posts: list[tuple[int, str, str, bytes]] = []
+        #: What the answers to the next of them are instead, each with whether the file was kept.
+        self.file_answers: list[tuple[httpx.Response | Exception, bool]] = []
+        #: The products whose check the person has passed.
+        self.passed: set[str] = set()
         # What the answer to the next take, refusal or change is instead; ``recorded`` says whether it was carried out.
         self.lost: httpx.Response | Exception | None = None
         self.recorded = True
@@ -130,7 +148,7 @@ class Takes(Requests):
             if hook := self.before.get(str(request.url).partition("?")[0]):
                 await hook()
             return await super().__call__(request)
-        if path.startswith((TAKES, REPORTS)):
+        if path.startswith((TAKES, REPORTS, FILES)):
             if (hook := self.before.get(path)) and (request.method == "POST" or path.startswith(REPORTS)):
                 await hook()
             if hook := self.before.get(f"{request.method} {path}"):
@@ -162,10 +180,13 @@ class Takes(Requests):
             return self.refused(int(path.split("/")[-2]), archived=form.get("archived") == ["true"])
         if request.method == "POST" and path.endswith("/restore"):
             return self.brought_back(int(path.split("/")[-2]))
+        if path == FILES:
+            return self.shown(request)
         if path.startswith(REPORTS) and (request.method != "GET" or path.endswith("/trackings")):
             return self.parcel(request, path.removeprefix(REPORTS).strip("/").split("/"))
         if request.method == "PUT":
-            form = {k: _typed(v[0]) for k, v in parse_qs(request.content.decode()).items()}
+            said = parse_qs(request.content.decode(), keep_blank_values=True)
+            form = {name: _typed(name, values[0]) for name, values in said.items()}
             return self.changed(int(path.split("/")[-1]), form)
         if path.startswith(REPORTS):
             return self.reported(int(path.split("/")[-1]))
@@ -183,7 +204,9 @@ class Takes(Requests):
 
     def listing(self, take: dict) -> dict:
         shown = [row for row in take["fulfillment_reports"] if row["id"] not in self.unlisted]
-        return {**take, "fulfillment_reports": shown}
+        passed = take["state"] in ("accepted", "fulfilled") or self.product(take) in self.passed
+        checked = {"quality_check_passed": passed, "has_accepted_before": passed}
+        return {**checked, **take, "fulfillment_reports": shown}
 
     def taken(self, form: dict[str, int]) -> httpx.Response:
         self.posts.append(form)
@@ -196,6 +219,9 @@ class Takes(Requests):
         card["reserved"] += form["reserved_quantity"]
         self.next_take += 1
         made = fulfillment(self.next_take, card, form["reserved_quantity"], updated_at=self.clock.now.isoformat())
+        if self.product(made) in self.passed:
+            words = "Auto-accepted because the quality check for this product passed."
+            made.update(state="accepted", curator_comment=words)
         self.takes.append(made)
         return self.give(lost) if lost is not None else httpx.Response(201, json=self.takes[-1])
 
@@ -219,7 +245,10 @@ class Takes(Requests):
             return self.give(lost)
         if not any(take["id"] == number for take in self.takes):
             return self.error(404, "not_found")
-        if any(form.get(name, 0) < 0 for name in ("reserved", "printed")):
+        if (
+            any(form.get(name, 0) < 0 for name in ("reserved", "printed"))
+            or len(form.get("quality_check_comment", "")) > 2000
+        ):
             return self.error(422, "validation_error")
         self.put(number, **form)
         return self.give(lost) if lost is not None else httpx.Response(200, json=self.one(number))
@@ -326,6 +355,68 @@ class Takes(Requests):
         self.settled(found[0])
         return self.give(lost) if lost is not None else httpx.Response(201, json=found[0])
 
+    # --- a test print ---
+    @staticmethod
+    def product(take: dict) -> str | None:
+        return (take["request"].get("product") or {}).get("code")
+
+    def shown(self, request: httpx.Request) -> httpx.Response:
+        fields, ((field, name, content),) = parcel_form(request)
+        assert (fields["record_type"], fields["name"], field) == ("FulfillmentRequest", "quality_checks", "file")
+        number = int(fields["record_id"])
+        kind = re.search(rb"Content-Type: ([^\r\n]+)", request.content)[1].decode()
+        self.file_posts.append((number, name, kind, content))
+        answer, kept = self.file_answers.pop(0) if self.file_answers else (None, True)
+        if answer is not None and not kept:
+            return self.give(answer)
+        if not any(take["id"] == number for take in self.takes):
+            return self.error(404, "not_found")
+        if kind not in _SHOWN or len(content) >= SHOWN_BYTES:
+            return self.refused_field("quality_checks", "invalid", "має неправильний формат")
+        row = self.hand_in(number, name, kind)
+        return self.give(answer) if answer is not None else httpx.Response(201, json=row)
+
+    files_there = 0
+
+    def hand_in(self, number: int, name: str, kind: str = "image/jpeg") -> dict:
+        """One more file of a test print, sent by us or added on the site: it is kept first, and then the take
+        goes back to the curator."""
+        self.files_there += 1
+        row = {
+            "id": self.files_there,
+            "filename": name,
+            "content_type": kind,
+            "byte_size": 5,
+            "url": f"{STORAGE}/check{self.files_there}?X-Amz-Signature=SECRET",
+            "created_at": self.clock.now.isoformat(),
+        }
+        take = self.one(number)
+        take.setdefault("quality_checks", []).append(row)
+        if take["state"] == "accepted":
+            self.passed.discard(self.product(take))
+        if take["state"] in ("accepted", "rejected"):
+            take["state"] = "application"
+        take["updated_at"] = self.clock.now.isoformat()
+        return row
+
+    def answer(self, number: int, verdict: str, *, reasons: list[dict] | None = None, words: str | None = None) -> None:
+        """The curator. What they accept is the product, so every take of it that waits is in work as well; one
+        they have returned stays returned. Words are only ever replaced by new ones."""
+        take = self.one(number)
+        take["state"] = verdict
+        if verdict == "accepted":
+            self.passed.add(self.product(take))
+            take["curator_comment"] = f"<div>{words or 'Approved by Somebody'}</div>"
+            return
+        self.passed.discard(self.product(take))
+        take["reject_reasons"] = reasons or [{"id": 1, "value": "Слабкі шари", "locale": "uk"}]
+        if words:
+            take["curator_comment"] = f"<div>{words}</div>"
+
+    def names(self, number: int) -> list[str]:
+        """The files of a test print that are there."""
+        return [row["filename"] for row in self.one(number).get("quality_checks", [])]
+
     # --- what becomes of a take there ---
     def one(self, number: int) -> dict:
         return next(take for take in self.takes if take["id"] == number)
@@ -338,7 +429,7 @@ class Takes(Requests):
         if take["state"] == "fulfilled" and form.get("reserved", take["reserved"]) != take["reserved"]:
             if take["request"].get("state") == "confirmed":
                 take["state"] = "accepted"
-        if touch or any(take[name] != value for name, value in form.items()):
+        if touch or any(take.get(name) != value for name, value in form.items()):
             take["updated_at"] = self.clock.now.isoformat()
         take.update(form)
         self.settled(take)
@@ -636,6 +727,108 @@ class TestChanging:
         with pytest.raises(AnswerLost) as e:
             await drukarmy.change(TOKEN, number, reserved=25)
         assert "SECRET" not in str(e.value) and signed_in.takes[0]["reserved"] == 25
+
+    async def test_the_time_and_the_comment(self, signed_in):
+        """What the maker says of a test print. An empty comment takes away the one that is there."""
+        number = await drukarmy.take(TOKEN, 7, 12)
+        await drukarmy.change(TOKEN, number, minutes=95, comment="Принтер: P1S\nдругий рядок")
+        await drukarmy.change(TOKEN, number, comment="")
+        await drukarmy.change(TOKEN, number, minutes=None, comment=None, touch=True)
+        assert signed_in.puts == [
+            {"time_to_print": 95, "quality_check_comment": "Принтер: P1S\nдругий рядок"},
+            {"quality_check_comment": ""},
+            {"touch": True},
+        ]
+        assert (signed_in.takes[0]["time_to_print"], signed_in.takes[0]["quality_check_comment"]) == (95, "")
+        signed_in.lost, signed_in.recorded = signed_in.refused_field("x", "too_long", "занадто довгий"), False
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.change(TOKEN, number, comment="ще")
+        assert (e.value.reason, e.value.said) == (RefusedFor.SAMPLE, "занадто довгий")
+
+
+# --- a test print -----------------------------------------------------------------
+
+
+@pytest.fixture
+def sample(signed_in, tmp_path):
+    """A take of twelve and a picture of the first one made of it."""
+    signed_in.taken({"request_id": 7, "reserved_quantity": 12})
+    signed_in.photo = tmp_path / f"{'a' * 32}.jpg"
+    signed_in.photo.write_bytes(b"\xff\xd8--\r\n" + bytes(range(256)) * 700)
+    return signed_in
+
+
+class TestShowing:
+    async def test_a_file_goes_under_its_own_name(self, sample, tmp_path):
+        """The name is what it is found by afterwards."""
+        video = tmp_path / f"{'b' * 32}.mp4"
+        video.write_bytes(b"ftyp")
+        assert await drukarmy.attach(TOKEN, 901, sample.photo, content_type="image/jpeg") is None
+        await drukarmy.attach(TOKEN, 901, video, content_type="video/mp4")
+        assert sample.file_posts == [
+            (901, sample.photo.name, "image/jpeg", sample.photo.read_bytes()),
+            (901, video.name, "video/mp4", b"ftyp"),
+        ]
+        assert sample.names(901) == [sample.photo.name, video.name]
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            httpx.ReadTimeout("SECRET"),
+            httpx.WriteTimeout("SECRET"),
+            httpx.Response(502, text="<html>"),
+            httpx.Response(408),
+        ],
+    )
+    async def test_a_lost_file_says_so(self, sample, answer):
+        sample.file_answers = [(answer, True)]
+        with pytest.raises(AnswerLost) as e:
+            await drukarmy.attach(TOKEN, 901, sample.photo, content_type="image/jpeg")
+        assert "SECRET" not in str(e.value) and sample.names(901) == [sample.photo.name]
+
+    async def test_a_refused_file_keeps_their_words(self, sample):
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.attach(TOKEN, 901, sample.photo, content_type="text/plain")
+        assert (e.value.reason, e.value.said) == (RefusedFor.SAMPLE, "має неправильний формат")
+        assert "формат" not in str(e.value)  # the message is what goes to the log
+        sample.file_answers = [(httpx.Response(413, text="<html>"), False)]
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.attach(TOKEN, 901, sample.photo, content_type="image/jpeg")
+        assert (e.value.reason, e.value.said) == (RefusedFor.SAMPLE, None)
+
+    @pytest.mark.parametrize(
+        ("answer", "scope", "reason"),
+        [
+            ((404, "not_found"), None, RefusedFor.GONE),
+            ((404, "insufficient_scope"), "user read:requests", RefusedFor.TAKE_SCOPE),
+            ((403, "forbidden"), None, RefusedFor.NO_ACCESS),
+        ],
+    )
+    async def test_a_missing_right_is_no_fault_of_the_file(self, sample, answer, scope, reason):
+        sample.scope = scope or sample.scope
+        sample.file_answers = [(sample.error(*answer), False)]
+        with pytest.raises(RequestsRefused) as e:
+            await drukarmy.attach(TOKEN, 901, sample.photo, content_type="image/jpeg")
+        assert e.value.reason is reason
+
+    @pytest.mark.parametrize(
+        "answer",
+        [httpx.Response(429), httpx.Response(403, text="<html>"), httpx.Response(302), httpx.ConnectError("no")],
+    )
+    async def test_what_only_waits(self, sample, answer):
+        sample.file_answers = [(answer, False)]
+        with pytest.raises(DrukArmyError) as e:
+            await drukarmy.attach(TOKEN, 901, sample.photo, content_type="image/jpeg")
+        assert not isinstance(e.value, AnswerLost | RequestsRefused)
+
+    async def test_what_is_not_sent(self, sample):
+        """An unknown token, and a file that is not there any more."""
+        with pytest.raises(TokenRejected):
+            await drukarmy.attach("another", 901, sample.photo, content_type="image/jpeg")
+        sample.photo.unlink()
+        with pytest.raises(FileNotFoundError):
+            await drukarmy.attach(TOKEN, 901, sample.photo, content_type="image/jpeg")
+        assert sample.file_posts == []
 
 
 # --- a parcel ---------------------------------------------------------------------

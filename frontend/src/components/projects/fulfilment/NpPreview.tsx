@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import { newOperationId } from '../../../utils/swapCompatibility';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -50,11 +51,15 @@ export function NpPreview({ boxes, units, suggestedContents = '', person, source
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [description, setDescription] = useParcelDescription(suggestedContents);
+  const [value, setValue] = useState<string>();
   const [chosen, setChosen] = useState('');
   const settings = useQuery({ queryKey: ['np-origins', user?.id], queryFn: () => api.npOrigins(),
     enabled: open && !!user, retry: false, gcTime: 0 });
   const locations = settings.data?.origins ?? [];
   const origin = locations.find(o => o.name === (chosen || locations[0]?.name));
+  const amount = value ?? String(origin?.declared_uah ?? '');
+  const declared = Number(amount);
+  const validValue = /^\d+$/.test(amount) && declared >= 1 && declared <= 1000000;
   const hints = deliveryHints(person, source);
   const enabled = open && !!origin && !!settings.data?.configured;
   const booking = enabled && !!settings.data?.creation_enabled && !!confirm;
@@ -63,8 +68,8 @@ export function NpPreview({ boxes, units, suggestedContents = '', person, source
   const recipients = useDirectoryMatch(booking && !!source, user?.id, 'recipients', hints.name, hints.recipients);
   const contacts = useDirectoryMatch(booking && !!source, user?.id, 'contacts', hints.number, hints.contacts, recipients.value);
   const city = cities.value, branch = branches.value, recipient = recipients.value, contact = contacts.value;
-  const route: NpRoute = { origin: origin?.name ?? '', city, branch, units, packing: { groups: boxes } };
-  const priceKey = enabled && city && branch && boxes.length && validPacking(boxes, units)
+  const route: NpRoute = { declared_uah: declared, origin: origin?.name ?? '', city, branch, units, packing: { groups: boxes } };
+  const priceKey = validValue && enabled && city && branch && boxes.length && validPacking(boxes, units)
     ? JSON.stringify(route) : '';
   const [settled, setSettled] = useState('');
   useEffect(() => {
@@ -74,21 +79,26 @@ export function NpPreview({ boxes, units, suggestedContents = '', person, source
   // A new route or weight has a different cache key. Never display the previous price.
   const preview = useQuery({ queryKey: ['np-price', user?.id, route, origin], queryFn: () => api.npQuote(route),
     enabled: !!priceKey && priceKey === settled, retry: false, gcTime: 0, staleTime: Infinity, refetchOnWindowFocus: false });
-  const info = preview.data;
+  const info = validValue ? preview.data : undefined;
   if (!user || !boxes.length) return null;
   return (
     <details className="space-y-3 rounded-lg border border-bambu-gray/30 p-3 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer font-semibold">{t('npQuote.preview')}</summary>
       {settings.isError && <p role="alert">{t('npOrigin.failed')}</p>}
-      {settings.data && (!settings.data.configured || !locations.length) && <p>{t('npQuote.none')}</p>}
+      {settings.data && (!settings.data.configured || !locations.length) && <Link className="text-bambu-green underline" to="/settings?tab=nova-poshta" target="_blank">{t('npQuote.none')}</Link>}
       {settings.data?.configured && !!locations.length && <>
         <label className="block">{t('npQuote.origin')}
-          <Select value={origin?.name ?? ''} onChange={e => setChosen(e.target.value)}
+          <Select value={origin?.name ?? ''} onChange={e => { setValue(undefined); setChosen(e.target.value); }}
             className="block w-full rounded border border-bambu-gray/40 bg-bambu-dark p-2 text-white">
             {!origin && <option value="">{t('npOrigin.choose')}</option>}
             {locations.map(o => <option key={o.name} value={o.name}>{o.name} · {t(`npOrigin.${o.payer}`)} · {t(`npOrigin.${o.payment}`)}</option>)}
           </Select>
         </label>
+        <label className="block">{t('npOrigin.value')}
+          <input className="block w-full rounded border border-bambu-gray/40 bg-bambu-dark p-2 text-white"
+            inputMode="numeric" value={amount} onChange={e => setValue(e.target.value)} aria-invalid={!validValue} />
+        </label>
+        {!validValue && <p role="alert">{t('npQuote.InvalidValue')}</p>}
         <div className="grid gap-2 sm:grid-cols-2">
           <DirectoryField field={cities} reset={branches.reset} />
           {city && <DirectoryField key={city} field={branches} />}
@@ -99,12 +109,12 @@ export function NpPreview({ boxes, units, suggestedContents = '', person, source
           <input className="block w-full rounded bg-bambu-dark p-2" value={description} maxLength={100}
             onChange={e => setDescription(e.target.value)} />
         </label>}
-        <Button size="sm" variant="secondary" type="button" disabled={!origin || !branch || !validPacking(boxes, units) || preview.isFetching}
+        <Button size="sm" variant="secondary" type="button" disabled={!validValue || !origin || !branch || !validPacking(boxes, units) || preview.isFetching}
           onClick={() => void preview.refetch()}>{t('npQuote.price')}</Button>
         <div aria-live="polite">
           {preview.isError ? <p>{t('npQuote.Unverified')}</p> : info && !preview.isFetching && <>
             <p>{t('npQuote.result', { places: info.places, gross: info.gross_g / 1000, volume: info.volume_g / 1000, value: info.declared_uah })}</p>
-            {info.issues.map(reason => <p className="text-amber-500" key={reason}>{t(`npQuote.${reason}`, { defaultValue: t('npQuote.Unverified') })}</p>)}
+            {info.issues.map(reason => <p className="text-amber-700 dark:text-amber-400" key={reason}>{t(`npQuote.${reason}`, { defaultValue: t('npQuote.Unverified') })}</p>)}
             {info.cost_uah !== null && <strong>{t('npQuote.estimate', { price: info.cost_uah })} · {t(`npOrigin.${info.payer}`)}</strong>}
             {settings.data.creation_enabled && confirm && !info.issues.length && info.cost_uah !== null && (
               <div className="mt-2 space-y-2">

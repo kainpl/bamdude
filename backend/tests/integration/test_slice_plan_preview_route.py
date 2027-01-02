@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from backend.app.services.slice_nozzle_plan import SIDECAR_OUTDATED_REFUSAL
+from backend.app.services.slicer_api import SidecarVersion
 from backend.tests.integration.test_slice_nozzle_plan_route import (
     RIGHT_SPOOL,
     Sidecar,
@@ -172,7 +173,7 @@ async def test_old_sidecar_with_a_persons_side_is_a_refusal(async_client, db_ses
     *_, manager = two_printers
     lib = await library_file(db_session, base_dir)
     body = {**BODY, "filament_map": [2]}
-    with slicer_patched(Sidecar(health=(True, 2)), manager):
+    with slicer_patched(Sidecar(health=(True, SidecarVersion(1, 2))), manager):
         response = await async_client.post(f"/api/v1/library/files/{lib.id}/slice-plan", json=body)
         uk = await async_client.post(
             f"/api/v1/library/files/{lib.id}/slice-plan", json=body, headers={"X-BamDude-Language": "uk"}

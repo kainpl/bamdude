@@ -74,9 +74,9 @@ def _words(what: str, facts: dict[str, Any]) -> tuple[str, str]:
             facts[name] = here(value).strftime(said("day"))
         elif isinstance(value, DrukArmyText):
             facts[name] = in_language(value, lang)
-    if what == "unsent":
-        asks, reason = facts.pop("asks"), facts["reason"]
-        waits = said("unsent.asks" if asks else "unsent.waits")
+    if what in ("unsent", "sample_unsent"):
+        asks, reason = facts.pop("asks", False), facts["reason"]
+        waits = said(f"{what}.asks" if asks else f"{what}.waits")
         facts["reason"] = translate_sentence(reason, lang) if reason and not asks else waits
     if what == "list":
         said_of_each = [said(f"list.{kind}", number=facts[kind]) for kind in KINDS if facts.get(kind)]

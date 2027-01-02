@@ -15,6 +15,7 @@ import { useCameraImageRef } from '../hooks/useCameraImageRef';
 import { STREAM_STRIKES, strikesAfter, useViewerId } from '../hooks/useCameraStreamRecovery';
 import { useStreamStop } from '../hooks/useStreamStop';
 import { containLimits, fillStyle, useRotatedBox } from '../hooks/useRotatedFit';
+import { REMOTE_PICTURE_MS, useFromAfar } from '../utils/fromAfar';
 import {
   currentViewport, defaultCameraWindow, draggedCameraWindow, resizedCameraWindow, restoredCameraWindow,
   type CameraWindowState,
@@ -127,14 +128,15 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
   // Released like a minimised window: the img goes, and the hook that owns its
   // src closes the connection. The slot in the live budget goes back as well.
   const released = useHiddenFor(CAMERA_HIDDEN_RELEASE_MS);
-  const { granted, ready, protocol, limit } = useCameraLiveBudget(isMinimized || released ? 0 : 1);
+  const fromAfar = useFromAfar();
+  const { granted, ready, protocol, limit } = useCameraLiveBudget(isMinimized || released || fromAfar ? 0 : 1);
   const isLive = granted > 0;
   // One id per stream opened: the status read below asks about THIS viewer,
   // because the upstream is shared with every other view of the camera.
   const viewerId = useViewerId(imageKey);
   const sendStop = useStreamStop(source, viewerId, isLive);
   const streamUrl = withStreamToken(streamPath(source, 15, imageKey, viewerId));
-  const { imageRef: imgRef, attachImage } = useCameraImageRef(streamUrl);
+  const { attachImage } = useCameraImageRef(streamUrl);
   const reconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const stallCheckIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -401,7 +403,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
 
   // Calculate max pan based on container size and zoom level
   const getMaxPan = useCallback(() => {
-    if (!containerRef.current || !imgRef.current) {
+    if (!containerRef.current) {
       return { x: 200, y: 150 };
     }
     const container = containerRef.current.getBoundingClientRect();
@@ -409,7 +411,7 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
     const maxX = (container.width * (zoomLevel - 1)) / 2;
     const maxY = (container.height * (zoomLevel - 1)) / 2;
     return { x: Math.max(50, maxX), y: Math.max(50, maxY) };
-  }, [zoomLevel, imgRef]);
+  }, [zoomLevel]);
 
   const handleImageMouseMove = (e: React.MouseEvent) => {
     if (isPanning && zoomLevel > 1) {
@@ -686,14 +688,14 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
           >
             <SkipObjectsIcon className="w-3.5 h-3.5 text-bambu-gray" />
           </button>
-          <button
+          {!fromAfar && <button
             onClick={refresh}
             disabled={streamLoading || isReconnecting}
             className="p-1 hover:bg-bambu-dark-tertiary rounded disabled:opacity-50"
             aria-label={t('embeddedCameraViewer.refreshStream')} data-hint={t('embeddedCameraViewer.refreshStream')}
           >
             <RefreshCw className={`w-3.5 h-3.5 text-bambu-gray ${streamLoading ? 'animate-spin' : ''}`} />
-          </button>
+          </button>}
           <button
             onClick={() => setShowDiagnoseModal(true)}
             className="p-1 hover:bg-bambu-dark-tertiary rounded"
@@ -801,10 +803,16 @@ export function EmbeddedCameraViewer({ source: sourceProp, name, onClose }: Embe
           /> : released ? (
             <p className="px-3 text-center text-xs text-bambu-gray">{t('embeddedCameraViewer.pausedHidden')}</p>
           ) : ready ? <>
-            <CameraSnapshotImage source={source} name={name} intervalMs={5000}
-              style={fillStyle(videoArea, rotation, `scale(${zoomLevel})`)} />
+            <div
+              className="absolute inset-0"
+              style={{ cursor: zoomLevel > 1 ? (isPanning ? 'grabbing' : 'grab') : 'default' }}
+              onMouseDown={handleImageMouseDown}
+            >
+              <CameraSnapshotImage source={source} name={name} intervalMs={fromAfar ? REMOTE_PICTURE_MS : 5000}
+                style={fillStyle(videoArea, rotation, `scale(${zoomLevel}) translate(${panOffset.x / zoomLevel}px, ${panOffset.y / zoomLevel}px)`)} />
+            </div>
             <span className="absolute top-1 left-1 right-1 bg-black/70 px-2 py-1 text-xs text-white">
-              {t('printers.camWall.transportLimit', { protocol: protocol === 'unknown' ? t('printers.camWall.transportUnknown') : protocol, limit })}
+              {fromAfar ? t('remote.camera.pictures', { seconds: REMOTE_PICTURE_MS / 1000 }) : t('printers.camWall.transportLimit', { protocol: protocol === 'unknown' ? t('printers.camWall.transportUnknown') : protocol, limit })}
             </span>
           </> : null}
 

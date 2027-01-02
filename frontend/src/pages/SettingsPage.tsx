@@ -28,6 +28,7 @@ import { FilamentMarkingPage } from './settings/FilamentMarkingPage';
 import { FilamentPage } from './settings/FilamentPage';
 import { UsersPage } from './settings/UsersPage';
 import { useSettingsDraftController } from './settings/useSettingsDraftController';
+import { useFromAfar } from '../utils/fromAfar';
 import { SettingsDraftContext } from './settings/settingsDraftContext';
 
 /**
@@ -219,11 +220,14 @@ export function SettingsPage() {
   // The gate below used to replace the whole page with a spinner, so the
   // navigation — local state that needs nothing from the server — went with
   // it, and a slow settings query looked like a page that had failed to open.
+  const fromAfar = useFromAfar();
   const renderShell = (content: ReactNode) => (
     <div className="p-4">
       <div className="mb-4">
         <h1 className="text-2xl font-bold text-white flex items-center gap-3"><Settings className="w-6 h-6 text-bambu-green" />{t('settings.title')}</h1>
         <p className="text-sm text-bambu-gray">{t('settings.configureBamdude')}</p>
+        {/* From afar nobody is an administrator, and the cards that ask for one say only that. */}
+        {fromAfar && <p className="mt-1 text-sm text-yellow-700 dark:text-yellow-400">{t('remote.settings')}</p>}
       </div>
       <div className="flex flex-col lg:flex-row lg:items-start gap-4 lg:gap-6">
         {/* The tree keeps its width. Up to Full HD the cards stand in one column of

@@ -117,14 +117,21 @@ async def test_personal_origins(committing_client, monkeypatch):
         phone="380000000000",
         payer="Sender",
         payment="Cash",
-        declared_per_unit=20,
+        declared_uah=20,
         kind="Warehouse",
         **{k: str(uuid4()) for k in ["sender", "contact", "city", "address"]},
     )
     url = ROOT + "/origins"
-    assert (await committing_client.get(url)).json() == {"configured": False, "origins": [], "creation_enabled": False}
+    assert (await committing_client.get(url)).json() == {
+        "configured": False,
+        "origins": [],
+        "creation_enabled": False,
+    }
     for bad in [[row, row], [dict(row, apiKey="forbidden")], [dict(row, phone="bad")]]:
         assert (await committing_client.put(url, json={"origins": bad})).status_code == 422
+    legacy = dict(row)
+    legacy["declared_per_unit"] = legacy.pop("declared_uah")
+    assert (await committing_client.put(url, json={"origins": [legacy]})).json()["origins"] == [row]
     rows = [row, dict(row, name="Office", kind="Doors")]
     assert (await committing_client.put(url, json={"origins": rows})).status_code == 200
     result = await committing_client.get(url)
@@ -184,7 +191,7 @@ async def test_rotation_retains_key_on_incompatible_contact_and_outage(committin
         phone="380000000000",
         payer="Sender",
         payment="Cash",
-        declared_per_unit=1,
+        declared_uah=1,
         kind="Doors",
         **{k: str(uuid4()) for k in ["sender", "contact", "city", "address"]},
     )
@@ -222,3 +229,71 @@ async def test_rotation_retains_key_on_incompatible_contact_and_outage(committin
         await client.request("POST", url + "/check")
         assert seen[-1] == (new if code == 200 else old)
         assert (await client.get(ROOT + "/origins")).json()["origins"] == [origin]
+
+
+@pytest.mark.asyncio
+async def test_replacement_checks_second_directory_pages(monkeypatch):
+    sender, contact, city, address = [uuid4() for _ in range(4)]
+    origin = np.Origin(
+        name="Demo",
+        phone="380000000000",
+        payer="Sender",
+        payment="Cash",
+        declared_uah=500,
+        kind="Doors",
+        sender=sender,
+        contact=contact,
+        city=city,
+        address=address,
+    )
+    seen = []
+
+    async def read(secret, model, method, props):
+        seen.append((method, props["Page"]))
+        if props["Page"] == "1":
+            return [{"Ref": str(uuid4()), "Description": "Unrelated"} for _ in range(50)]
+        assert props["Page"] == "2"
+        ref = {
+            "getCounterparties": sender,
+            "getCounterpartyContactPersons": contact,
+            "getCounterpartyAddresses": address,
+        }[method]
+        return [{"Ref": str(ref), "Description": "Example", "CityRef": str(city)}]
+
+    monkeypatch.setattr(np, "call", read)
+    assert await np.verify_replacement("test", [origin])
+    assert len(seen) == 6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("door", ["replace_key", "check_key", "directory"])
+async def test_no_transaction_is_open_while_the_carrier_answers(db_session, monkeypatch, door):
+    """A slow carrier would otherwise hold SQLite's one writer for as long as it takes to answer."""
+    from types import SimpleNamespace
+
+    from backend.app.api.routes import nova_poshta as routes
+    from backend.app.models.user import User
+
+    user = User(username="shipper", password_hash="-", np_secret="fernet:saved", np_origins=[])
+    db_session.add(user)
+    await db_session.commit()
+    asked = []
+
+    async def response(key, model, method, props):
+        asked.append(db_session.in_transaction())
+        return {"data": [{"Ref": str(uuid4()), "Description": "Example"}]}
+
+    async def body():
+        return {"key": uuid4().hex}
+
+    monkeypatch.setattr(np, "_response", response)
+    monkeypatch.setattr(np, "mfa_decrypt", lambda _: "test")
+    monkeypatch.setattr(np, "mfa_encrypt", lambda _: "fernet:new")
+    if door == "replace_key":
+        request = SimpleNamespace(headers={"content-type": "application/json"}, json=body)
+        assert await routes.replace_key(request, user, db_session) == {"configured": True}
+    elif door == "check_key":
+        assert (await routes.check_key(user, db_session)).status == "ok"
+    else:
+        assert len(await routes.directory(np.DirectoryRequest(kind="senders"), user, db_session)) == 1
+    assert asked and not any(asked)

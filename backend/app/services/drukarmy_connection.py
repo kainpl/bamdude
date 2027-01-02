@@ -168,7 +168,7 @@ WAYBILL_TAKEN = "PrintArmy already has this waybill in another report of the sam
 
 
 def _refuse_requests(reason: RefusedFor, said: str | None = None) -> NoReturn:
-    """DrukArmy answers, and shows or gives no request, or takes no report: what the person can do about it."""
+    """DrukArmy answers, and shows or gives no request, or takes no report or test print: what the person can do about it."""
     if reason is RefusedFor.SCOPE:
         raise _refusal(
             409,
@@ -205,6 +205,10 @@ def _refuse_requests(reason: RefusedFor, said: str | None = None) -> NoReturn:
         if said:
             raise _refusal(409, "drukarmy_report_refused", f"PrintArmy did not accept this report: {said}")
         raise _refusal(409, "drukarmy_report_refused", "PrintArmy did not accept this report.")
+    if reason is RefusedFor.SAMPLE:
+        if said:
+            raise _refusal(409, "drukarmy_sample_refused", f"PrintArmy did not accept this test print: {said}")
+        raise _refusal(409, "drukarmy_sample_refused", "PrintArmy did not accept this test print.")
     if reason is RefusedFor.PRINTER:
         raise _refusal(
             409, "drukarmy_printer_missing", "PrintArmy shows no print requests until your profile there has a printer."

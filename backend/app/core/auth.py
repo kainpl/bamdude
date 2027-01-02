@@ -38,6 +38,7 @@ from backend.app.core.auth_lifetime import (
     capture_account,
     capture_ephemeral,
     capture_key,
+    check_side,
     guard_accounts,
     refused,
     stage_session,
@@ -48,6 +49,8 @@ from backend.app.core.auth_lifetime import (
 from backend.app.core.auth_runtime import auth_runtime
 from backend.app.core.database import async_session, get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import ONLY_AT_HOME, Asks, asking
 from backend.app.models.api_key import APIKey
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
@@ -466,6 +469,7 @@ async def redeem_media_download_grant(raw: str, requirements):
         principal = await validate_captured(
             db, capture, required_permissions=required_permissions, printer_id=printer_id, proof=proof
         )
+        check_side(principal)
         result = await db.execute(
             delete(AuthEphemeralToken)
             .where(
@@ -635,6 +639,7 @@ async def create_refresh_token(db, *, authority: FrozenAuthority, remember_me: b
         db,
         VerifiedOutcome(capture_account(principal.user), principal.auth_source),
         remember_me=remember_me,
+        remote=principal.remote,
         existing_sid=authority.sid,
     )
     return issued.raw_refresh, issued.sid, issued.expires_at
@@ -670,7 +675,7 @@ async def verify_and_consume_refresh_token(db, raw_token: str):
     try:
         capture = capture_ephemeral(row)
         proof = await guard_accounts(db, [capture])
-        await validate_captured(db, capture, proof=proof)
+        check_side(await validate_captured(db, capture, proof=proof))
     except HTTPException as exc:
         if exc.status_code != 401:
             raise
@@ -1019,6 +1024,8 @@ async def _scan_api_key(credential: str, candidates: list[tuple[int, str]]) -> t
 
 
 async def _validate_api_key_authority(credential: str) -> APIKeyAuthority:
+    if arrived_remote():
+        raise APIKeyValidationFailure("invalid")  # a key is for programs on the farm's own network
     async with async_session() as db:
         auth_runtime.track_transaction(db)
         rows = (
@@ -1174,6 +1181,7 @@ async def _validate_jwt_authority(token: str) -> JWTAuthority:
             raise JWTValidationFailure("revoked")
         try:
             principal = await validate_captured(db, capture)
+            check_side(principal)
         except HTTPException as exc:
             if exc.status_code != 401:
                 raise
@@ -1631,6 +1639,8 @@ _APIKEY_DENIED_PERMISSIONS: frozenset[Permission] = frozenset(
         Permission.DRUKARMY_AUTH,
         # Settings administration (cred storage; rewriting these reaches SMTP/LDAP/MQTT).
         Permission.SETTINGS_UPDATE,
+        # Installing an update of BamDude restarts the farm's server: a person's decision.
+        Permission.UPDATES_APPLY,
         Permission.SETTINGS_BACKUP,
         Permission.SETTINGS_RESTORE,
         # User / group / API-key administration.
@@ -1984,7 +1994,7 @@ def require_admin():
             )
         return current_user
 
-    return admin_checker
+    return asking(admin_checker, ONLY_AT_HOME)
 
 
 def RequireAdmin():
@@ -2072,12 +2082,35 @@ def require_permission(*permissions: str | Permission):
             remember_live_authority(request, authority, perm_strings)
             return authority.user
 
-    return permission_checker
+    return asking(permission_checker, Asks(tuple(perm_strings)))
 
 
 def RequirePermission(*permissions: str | Permission):
     """Convenience dependency that requires ALL specified permissions."""
     return Depends(require_permission(*permissions))
+
+
+def RequirePermissionFromBothSides(permission: Permission):
+    """``RequirePermission`` at home; from afar the right of the account itself is asked.
+
+    For what shuts the access from afar: the list must not keep out whoever wants to close the farm.
+    """
+    at_home = require_permission(permission)
+
+    async def permission_checker(
+        request: Request,
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)] = None,
+        x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    ) -> User | None:
+        if not arrived_remote():
+            return await at_home(request, credentials, x_api_key)
+        async with _auth_database_errors():
+            user = await get_current_user(credentials, request)
+        if not user.holds(permission.value):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing required permissions: {permission.value}")
+        return user
+
+    return Depends(asking(permission_checker, Asks(())))
 
 
 def require_energy_cost_update():
@@ -2155,7 +2188,7 @@ def require_energy_cost_update():
                 )
             return authority.user
 
-    return permission_checker
+    return asking(permission_checker, Asks((Permission.SETTINGS_UPDATE.value,)))
 
 
 def require_external_message_sender():
@@ -2207,7 +2240,7 @@ def require_external_message_sender():
                 owner_name=owner.username,
             )
 
-    return sender_checker
+    return asking(sender_checker, ONLY_AT_HOME)
 
 
 def require_any_permission(*permissions: str | Permission):
@@ -2287,7 +2320,7 @@ def require_any_permission(*permissions: str | Permission):
             request.state.live_descriptor = replace(request.state.live_descriptor, any_permissions=tuple(perm_strings))
             return authority.user
 
-    return permission_checker
+    return asking(permission_checker, Asks(tuple(perm_strings), any_of=True))
 
 
 def RequireAnyPermission(*permissions: str | Permission):
@@ -2351,7 +2384,7 @@ def require_camwall_token():
 
         set_request_scope(request, owner_scope, "person")
 
-    return checker
+    return asking(checker, ONLY_AT_HOME)
 
 
 async def verify_overlay_token(token: str) -> bool:
@@ -2398,7 +2431,7 @@ def require_overlay_token():
         if raw is not None and not allows(owner_scope, int(raw)):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Printer not found")
 
-    return checker
+    return asking(checker, ONLY_AT_HOME)
 
 
 def require_camera_stream_token():
@@ -2425,7 +2458,7 @@ def require_camera_stream_token():
                 ),
             )
 
-    return checker
+    return asking(checker, Asks((Permission.CAMERA_VIEW.value,)))
 
 
 @dataclass(frozen=True, repr=False)
@@ -2486,7 +2519,7 @@ def require_camera_token_or_headers():
         await token_checker(token=token, request=request)
         return CameraAccess(via="token")
 
-    return checker
+    return asking(checker, Asks(tuple(perm_strings)))
 
 
 async def _media_token_person_scope(request: Request, user: User) -> None:
@@ -2526,7 +2559,7 @@ def require_media_permission(*permissions: str | Permission):
             return authority.user
         return await header_checker(request=request, credentials=credentials, x_api_key=x_api_key)
 
-    return media_checker
+    return asking(media_checker, Asks(tuple(perm_strings)))
 
 
 def require_media_any_permission(*permissions: str | Permission):
@@ -2555,7 +2588,7 @@ def require_media_any_permission(*permissions: str | Permission):
             return authority.user
         return await header_checker(request=request, credentials=credentials, x_api_key=x_api_key)
 
-    return media_checker
+    return asking(media_checker, Asks(tuple(perm_strings), any_of=True))
 
 
 def require_media_ownership_permission(all_permission: str | Permission, own_permission: str | Permission):
@@ -2593,7 +2626,7 @@ def require_media_ownership_permission(all_permission: str | Permission, own_per
             )
         return await header_checker(request=request, credentials=credentials, x_api_key=x_api_key)
 
-    return media_checker
+    return asking(media_checker, Asks((all_perm, own_perm), any_of=True))
 
 
 RequireOverlayToken = Depends(require_overlay_token())
@@ -2740,7 +2773,7 @@ def require_ownership_permission(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    return checker
+    return asking(checker, Asks((all_perm, own_perm), any_of=True))
 
 
 @dataclass(frozen=True)
@@ -2895,6 +2928,7 @@ async def resolve_ephemeral_authority(
         principal = await validate_captured(
             db, capture, required_permissions=required_permissions, printer_id=printer_id, proof=proof
         )
+        check_side(principal)
         # An initial SELECT is only a candidate. Guard/authority reads can
         # suspend past expiry, deletion or numeric-PK reuse by another token.
         criteria = [

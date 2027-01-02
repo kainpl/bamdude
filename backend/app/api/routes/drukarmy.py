@@ -33,8 +33,15 @@
     POST /drukarmy/reports/{id}/drop    leave its dispatch note without a report
     POST /drukarmy/reports/{id}/answer  is the report made on the site this one
     POST /drukarmy/reports/{id}/note    which dispatch note a report made on the site is of
+    GET  /drukarmy/orders/{id}/sample   what the window of a test print opens with, once the take is read
+    GET  /drukarmy/orders/{id}/sample-kit  the plates of one kit, and how long it prints
+    POST /drukarmy/orders/{id}/samples  send a test print to the curator
+    POST /drukarmy/samples/{id}/retry   send one that did not go once more
+    POST /drukarmy/samples/{id}/change  send it with what is said now
+    POST /drukarmy/samples/{id}/drop    send no more of it
     GET  /drukarmy/orders/{id}/photos  the photos of what was printed for it
     POST /drukarmy/orders/{id}/photos  add one
+    POST /drukarmy/orders/{id}/videos  add a video of its test print (the body is the file)
     GET  /drukarmy/photos/{id}        a photo, for an ``<img>``; ``?small=true`` – its small copy
     DELETE /drukarmy/photos/{id}      one no report is waiting for
     GET  /drukarmy/pictures/{key}     a picture of theirs, for an ``<img>``
@@ -42,7 +49,7 @@
 Each person reads and changes their own row only. API keys do not hold ``drukarmy:auth``.
 The rules are ``services/drukarmy_connection``'s, ``services/drukarmy_requests``'s,
 ``services/drukarmy_folders``'s, ``services/drukarmy_takes``'s, ``services/drukarmy_changes``'s,
-``services/drukarmy_reports``'s and ``services/drukarmy_photos``'s.
+``services/drukarmy_reports``'s, ``services/drukarmy_samples``'s and ``services/drukarmy_photos``'s.
 """
 
 from __future__ import annotations
@@ -56,6 +63,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.api.routes._workshop_rights import GATES
 from backend.app.api.routes.library import file_name_visible
 from backend.app.api.routes.library_thumbnail_jobs import request_authority
+from backend.app.api.routes.projects import plan_row_out
 from backend.app.core.auth import (
     RequestCredentials,
     RequirePermission,
@@ -65,7 +73,9 @@ from backend.app.core.auth import (
 )
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.printer_scope import request_printer_scope
 from backend.app.i18n.api_errors import refusal_language, translate_sentence
+from backend.app.models.library import LibraryFile
 from backend.app.models.user import User
 from backend.app.schemas.drukarmy import (
     DrukArmyBringBack,
@@ -78,6 +88,7 @@ from backend.app.schemas.drukarmy import (
     DrukArmyFolderChoice,
     DrukArmyFolderSetting,
     DrukArmyKnownProduct,
+    DrukArmyLinkIn,
     DrukArmyOrder,
     DrukArmyOrderIn,
     DrukArmyPairing,
@@ -100,23 +111,30 @@ from backend.app.schemas.drukarmy_report import (
     DrukArmyReportAnswer,
     DrukArmyReportChange,
     DrukArmyReportRef,
-    ParcelDocumentOut,
-    SaveParcelSticker,
+)
+from backend.app.schemas.drukarmy_sample import (
+    DrukArmySampleIn,
+    DrukArmySampleKit,
+    DrukArmySampleRef,
+    DrukArmySampleWindow,
 )
 from backend.app.services import (
     drukarmy_catalog,
     drukarmy_changes,
     drukarmy_connection,
     drukarmy_folders,
+    drukarmy_kit,
     drukarmy_parcels,
     drukarmy_photos,
     drukarmy_recipient,
     drukarmy_reports,
     drukarmy_requests,
+    drukarmy_samples,
     drukarmy_sticker,
     drukarmy_sync,
     drukarmy_takes,
-    parcel_documents,
+    drukarmy_videos,
+    part_images,
 )
 from backend.app.services.drukarmy_connection import Connection
 from backend.app.services.library_folder_access import FolderActor, request_actor
@@ -321,6 +339,27 @@ async def list_unordered(db: AsyncSession = Depends(get_db), user: User = Depend
     return await drukarmy_parcels.strip(db, user)
 
 
+async def _linker(
+    current_user: User | None = RequirePermission(
+        Permission.DRUKARMY_AUTH, Permission.ORDERS_READ, Permission.ORDERS_UPDATE
+    ),
+) -> User:
+    return _a_person(current_user)
+
+
+@router.get("/takes/link-options")
+async def link_options(db: AsyncSession = Depends(get_db), user: User = Depends(_linker)):
+    return await drukarmy_takes.link_options(db)
+
+
+@router.post("/takes/{take_id}/link", response_model=DrukArmyTakeOut)
+async def link_take(
+    take_id: Number, body: DrukArmyLinkIn, db: AsyncSession = Depends(get_db), user: User = Depends(_linker)
+):
+    await drukarmy_takes.link_existing(db, user, take_id, body)
+    return DrukArmyTakeOut(state="ordered", take_id=take_id, project_id=body.project_id)
+
+
 @router.post("/takes/{take_id}/order", response_model=DrukArmyTakeOut)
 async def order_take(
     take_id: Number,
@@ -388,7 +427,8 @@ async def read_order(
     else:
         take_id = await drukarmy_takes.own_take(db, user, project_id)
         try:
-            await drukarmy_sync.settle(db, take_id, by_person=True)
+            if not drukarmy_sync.sync_runtime.sends_sample(take_id):  # it goes for minutes, and is read there
+                await drukarmy_sync.settle(db, take_id, by_person=True)
         except HTTPException as e:
             if drukarmy_connection.code_of(e) != "drukarmy_busy":  # its photos are going there now
                 raise
@@ -539,59 +579,6 @@ async def _shipper(
     return _a_person(current_user)
 
 
-@router.get(
-    "/reports/{report_id}/sticker.pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}}
-)
-async def parcel_sticker(
-    report_id: Number, dpi: int = Query(203), db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
-):
-    """A single 101 mm PrintArmy sticker for the batch, read on explicit request."""
-    if dpi not in (203, 300):
-        raise HTTPException(status_code=422, detail="Supported resolutions are 203 and 300 dpi.")
-    pdf = await drukarmy_sticker.sticker(db, report_id, dpi=dpi)
-    return Response(
-        pdf,
-        media_type="application/pdf",
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f'inline; filename="parcel-{report_id}.pdf"',
-        },
-    )
-
-
-@router.get("/reports/{report_id}/documents", response_model=list[ParcelDocumentOut])
-async def documents(
-    report_id: Number, response: Response, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
-):
-    response.headers["Cache-Control"] = "private, no-store"
-    return await parcel_documents.versions(db, report_id)
-
-
-@router.post("/reports/{report_id}/documents/sticker")
-async def save_document(
-    report_id: Number, body: SaveParcelSticker, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
-) -> dict[str, int]:
-    return {"id": await parcel_documents.save_sticker(db, report_id, expected=body.waybill)}
-
-
-@router.get(
-    "/reports/{report_id}/documents/{document_id}",
-    response_class=Response,
-    responses={200: {"content": {"application/pdf": {}}}},
-)
-async def read_document(
-    report_id: Number, document_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
-):
-    return Response(
-        await parcel_documents.read(db, report_id, document_id),
-        media_type="application/pdf",
-        headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f'inline; filename="parcel-{report_id}-{document_id}.pdf"',
-        },
-    )
-
-
 @router.get("/orders/{project_id}/recipient", response_model=DrukArmyRecipient | None)
 async def get_recipient(
     project_id: Number,
@@ -614,6 +601,26 @@ async def report_note(
     report_id = await drukarmy_sync.report_note(db, project_id, wanted.issue_id, wanted, actor=user)
     await drukarmy_sync.hurry(db, report_id)
     return DrukArmyReportRef(report_id=report_id)
+
+
+@router.get(
+    "/reports/{report_id}/sticker.pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}}
+)
+async def parcel_sticker(
+    report_id: Number, dpi: int = Query(203), db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)
+):
+    """A single 101 mm PrintArmy sticker for the batch, read on explicit request."""
+    if dpi not in (203, 300):
+        raise HTTPException(status_code=422, detail="Supported resolutions are 203 and 300 dpi.")
+    pdf = await drukarmy_sticker.sticker(db, report_id, dpi=dpi)
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'inline; filename="parcel-{report_id}.pdf"',
+        },
+    )
 
 
 @router.post("/reports/{report_id}/retry", status_code=204)
@@ -665,6 +672,84 @@ async def note_of_report(
     await drukarmy_sync.hurry(db, report_id)
 
 
+# --- The test print ------------------------------------------------------------------
+
+
+async def _editor(
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ, Permission.ORDERS_UPDATE),
+) -> User:
+    """Whoever keeps the order, not only who took the request: a picture or a test print moves no stock."""
+    return _a_person(current_user)
+
+
+@router.get("/orders/{project_id}/sample", response_model=DrukArmySampleWindow)
+async def get_sample_window(
+    project_id: Number, request: Request, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)
+):
+    """What the window of a test print opens with, once the take is read with the connection of who took it."""
+    return await drukarmy_sync.sample_window(db, project_id, printers=request_printer_scope(request))
+
+
+@router.get("/orders/{project_id}/sample-kit", response_model=DrukArmySampleKit)
+@part_images.attach
+async def get_sample_kit(
+    project_id: Number,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = RequirePermission(Permission.ORDERS_READ),
+):
+    """The plates that print one kit of what the take is of, and how long it takes. Nothing is planned by it."""
+    user = _a_person(current_user)
+    scope = await library_name_scope(request, db, user)
+    files: dict[int, str] = {}
+
+    def sees(file: LibraryFile) -> bool:
+        if visible := file_name_visible(file, user, scope):
+            files[file.id] = file.filename
+        return visible
+
+    kit = await drukarmy_kit.of_order(db, await drukarmy_takes.made_of(db, project_id), sees)
+    return DrukArmySampleKit(
+        line_id=kit.line_id,
+        others=kit.others,
+        rows=[plan_row_out(row, kit.part_names, files) for row in kit.rows],
+        minutes=kit.minutes,
+        busy=kit.busy,
+    )
+
+
+@router.post("/orders/{project_id}/samples", response_model=DrukArmySampleRef, status_code=201)
+async def send_sample(
+    project_id: Number, wanted: DrukArmySampleIn, db: AsyncSession = Depends(get_db), user: User = Depends(_editor)
+):
+    """Send a test print to the take's curator. It is written down, and goes by itself from here on."""
+    sample_id = await drukarmy_sync.press_sample(db, project_id, wanted, actor=user)
+    await drukarmy_sync.hurry_sample(db, sample_id)
+    return DrukArmySampleRef(sample_id=sample_id)
+
+
+@router.post("/samples/{sample_id}/retry", status_code=204)
+async def retry_sample(sample_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)):
+    """Send a test print that did not go once more, as it is."""
+    await drukarmy_samples.retry(db, sample_id)
+    await drukarmy_sync.hurry_sample(db, sample_id)
+
+
+@router.post("/samples/{sample_id}/change", status_code=204)
+async def change_sample(
+    sample_id: Number, wanted: DrukArmySampleIn, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)
+):
+    """Send it with what is said now; the files that are there already stay."""
+    await drukarmy_samples.change(db, sample_id, wanted)
+    await drukarmy_sync.hurry_sample(db, sample_id)
+
+
+@router.post("/samples/{sample_id}/drop", status_code=204)
+async def drop_sample(sample_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)):
+    """Send no more of it; a file that is going is cut off. With nothing there its files are free again."""
+    await drukarmy_samples.drop(db, sample_id)
+
+
 # --- The photos of the batch --------------------------------------------------------
 
 
@@ -683,14 +768,29 @@ async def add_photo(
     project_id: Number,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(_shipper),
+    user: User = Depends(_editor),
 ):
     """Add a photo (PNG, JPEG or WebP); what is kept says nothing of where it was taken."""
     return await drukarmy_photos.add(db, project_id, file, user)
 
 
+@router.post("/orders/{project_id}/videos", response_model=DrukArmyPhotoOut, status_code=201)
+async def add_video(
+    project_id: Number,
+    request: Request,
+    name: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_editor),
+):
+    """Add a video (MP4, MOV, WebM or MKV), the file itself as the body. It is made into what goes to PrintArmy
+    afterwards; what is kept says nothing of where it was taken."""
+    length = request.headers.get("content-length", "")
+    length = int(length) if length.isdecimal() else None
+    return await drukarmy_videos.receive(db, project_id, name, request.stream(), length, user)
+
+
 @router.delete("/photos/{photo_id}", status_code=204)
-async def delete_photo(photo_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_shipper)):
+async def delete_photo(photo_id: Number, db: AsyncSession = Depends(get_db), _: User = Depends(_editor)):
     await drukarmy_photos.delete(db, photo_id)
 
 
@@ -701,14 +801,16 @@ async def get_photo(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(require_media_permission(Permission.ORDERS_READ)),
 ):
-    """A photo by a media token (``<img>``) or the headers. It never changes and its number is not given
-    again, so the browser may keep it."""
+    """A photo by a media token (``<img>``) or the headers; a video is given by its parts, ``small`` – its picture.
+    It never changes and its number is not given again, so the browser may keep it."""
     _a_person(current_user)
-    path = drukarmy_photos.file_of(await drukarmy_photos.shown(db, photo_id), small=small)
+    photo = await drukarmy_photos.shown(db, photo_id)
+    path = drukarmy_photos.file_of(photo, small=small)
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="Photo not found")
     headers = {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"}
-    return FileResponse(str(path), media_type="image/jpeg", headers=headers)
+    kind = "image/jpeg" if small else drukarmy_photos.content_type_of(photo)
+    return FileResponse(str(path), media_type=kind, headers=headers)
 
 
 @router.get("/pictures/{key}")

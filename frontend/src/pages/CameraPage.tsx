@@ -1,7 +1,7 @@
 import { isIdleCameraImage, useCameraImageRef } from '../hooks/useCameraImageRef';
 import { STREAM_STRIKES, strikesAfter, useViewerId } from '../hooks/useCameraStreamRecovery';
 import { useStreamStop } from '../hooks/useStreamStop';
-import { containLimits, useRotatedBox } from '../hooks/useRotatedFit';
+import { containLimits, fillStyle, useRotatedBox } from '../hooks/useRotatedFit';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +14,9 @@ import { useStreamTokenSync } from '../hooks/useCameraStreamToken';
 import { ChamberLight } from '../components/icons/ChamberLight';
 import { SkipObjectsModal, SkipObjectsIcon } from '../components/SkipObjectsModal';
 import { CameraDiagnoseModal } from '../components/CameraDiagnoseModal';
+import { CameraSnapshotImage } from '../components/CameraSnapshotImage';
 import { snapshotPath, streamPath, type CameraSource } from '../utils/cameraSource';
+import { REMOTE_PICTURE_MS, useFromAfar } from '../utils/fromAfar';
 import { isHomeScreenApp } from '../utils/standaloneApp';
 
 const MAX_RECONNECT_ATTEMPTS = 5;
@@ -59,7 +61,9 @@ export function CameraPage() {
   });
   const streamTokenValue = streamTokenData?.token ?? getStreamToken();
 
-  const [streamMode, setStreamMode] = useState<'stream' | 'snapshot'>('stream');
+  const fromAfar = useFromAfar();
+  const [chosenMode, setStreamMode] = useState<'stream' | 'snapshot'>('stream');
+  const streamMode = fromAfar ? 'snapshot' : chosenMode;
   const [showSkipObjectsModal, setShowSkipObjectsModal] = useState(false);
   const [showDiagnoseModal, setShowDiagnoseModal] = useState(false);
   const [streamError, setStreamError] = useState(false);
@@ -633,7 +637,7 @@ export function CameraPage() {
   const waitingForStreamToken = !streamTokenValue;
   const appendToken = (url: string) =>
     streamTokenValue ? `${url}&token=${encodeURIComponent(streamTokenValue)}` : withStreamToken(url);
-  const currentUrl = transitioning || waitingForStreamToken
+  const currentUrl = fromAfar || transitioning || waitingForStreamToken
     ? ''
     : streamMode === 'stream'
       ? appendToken(streamPath(source, fps, imageKey, viewerId))
@@ -697,8 +701,12 @@ export function CameraPage() {
           </h1>
         </div>
         <div className="flex items-center gap-2">
-          {/* Mode toggle */}
-          <div className="flex bg-bambu-dark rounded p-0.5">
+          {/* Mode toggle. From afar there is one mode, and it refreshes itself. */}
+          {fromAfar ? (
+            <span className="text-xs text-bambu-gray">
+              {t('remote.camera.pictures', { seconds: REMOTE_PICTURE_MS / 1000 })}
+            </span>
+          ) : <div className="flex bg-bambu-dark rounded p-0.5">
             <button
               onClick={() => switchToMode('stream')}
               disabled={isDisabled}
@@ -721,7 +729,7 @@ export function CameraPage() {
             >
               {t('camera.snapshot')}
             </button>
-          </div>
+          </div>}
           <button
             onClick={() => chamberLightMutation.mutate(!status?.chamber_light)}
             disabled={!status?.connected || chamberLightMutation.isPending || !hasPermission('printers:control')}
@@ -750,14 +758,14 @@ export function CameraPage() {
           >
             <SkipObjectsIcon className="w-4 h-4 text-bambu-gray" />
           </button>
-          <button
+          {!fromAfar && <button
             onClick={refresh}
             disabled={isDisabled}
             className="p-1.5 hover:bg-bambu-dark-tertiary rounded disabled:opacity-50"
             aria-label={streamMode === 'stream' ? t('camera.restartStream') : t('camera.refreshSnapshot')} data-hint={streamMode === 'stream' ? t('camera.restartStream') : t('camera.refreshSnapshot')}
           >
             <RefreshCw className={`w-4 h-4 text-bambu-gray ${isDisabled ? 'animate-spin' : ''}`} />
-          </button>
+          </button>}
           <button
             onClick={() => setShowDiagnoseModal(true)}
             className="p-1.5 hover:bg-bambu-dark-tertiary rounded"
@@ -791,8 +799,9 @@ export function CameraPage() {
         onTouchEnd={handleTouchEnd}
         style={{ touchAction: 'none' }}
       >
-        <div ref={videoAreaRef} className="relative w-full h-full flex items-center justify-center">
-          {(streamLoading || transitioning) && !isReconnecting && (
+        {/* The snapshots fill the area instead of holding it open: it takes its height from the row. */}
+        <div ref={videoAreaRef} className={`relative w-full ${fromAfar ? 'self-stretch' : 'h-full'} flex items-center justify-center`}>
+          {!fromAfar && (streamLoading || transitioning) && !isReconnecting && (
             <div className="absolute inset-0 flex items-center justify-center bg-black/50 z-10">
               <div className="text-center">
                 <RefreshCw className="w-8 h-8 text-bambu-gray animate-spin mx-auto mb-2" />
@@ -844,7 +853,23 @@ export function CameraPage() {
               </div>
             </div>
           )}
-          <img
+          {fromAfar ? !waitingForStreamToken && (
+            <div
+              className="absolute inset-0"
+              style={{ cursor: zoomLevel > 1 ? (isPanning ? 'grabbing' : 'grab') : 'default' }}
+              onMouseDown={handleImageMouseDown}
+            >
+              <CameraSnapshotImage
+                source={source}
+                name={t('camera.cameraStream')}
+                intervalMs={REMOTE_PICTURE_MS}
+                style={fillStyle(
+                  videoArea, rotation,
+                  `scale(${zoomLevel}) translate(${panOffset.x / zoomLevel}px, ${panOffset.y / zoomLevel}px)`,
+                )}
+              />
+            </div>
+          ) : <img
             ref={attachStreamImage}
             key={imageKey}
             alt={t('camera.cameraStream')}
@@ -865,7 +890,7 @@ export function CameraPage() {
             }}
             onMouseDown={handleImageMouseDown}
             draggable={false}
-          />
+          />}
 
           {/* Zoom controls */}
           <div className="absolute bottom-4 left-4 flex items-center gap-1.5 bg-black/60 rounded-lg px-2 py-1.5">

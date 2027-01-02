@@ -30,7 +30,7 @@ from backend.app.services.slice_nozzle_plan import (
     profile_extruders,
     read_printer_nozzles,
 )
-from backend.app.services.slicer_api import SIDECAR_RACK_VERSION, SlicerApiService
+from backend.app.services.slicer_api import SIDECAR_RACK_VERSION, SidecarVersion, SlicerApiService
 from backend.app.utils.color_utils import color_match_key
 from backend.app.utils.direct_rack import RackHotend
 from backend.tests.unit.services.test_slice_nozzle_plan_build import Service, filament, plan, request
@@ -594,7 +594,7 @@ async def test_a_flow_a_person_named_is_sent_and_no_rack(db_session, farm):
 
 async def test_an_older_sidecar_slices_as_before(db_session, farm):
     manager, first, _second = farm
-    result = await plan(db_session, rack_service(SIDECAR_RACK_VERSION - 1), manager)
+    result = await plan(db_session, rack_service(SidecarVersion(1, 7)), manager)
     assert result.rack is None
     assert result.flow == ("Standard",) and result.flow_sources == (("printer", first.id),)
     assert any("too old for the rack" in line for line in result.log)
@@ -614,7 +614,7 @@ async def test_a_mixed_rack_alone_asks_the_sidecars_version(db_session, printer_
     service = rack_service()
     result = await plan(db_session, service, manager)
     assert result.rack is not None and service.health_calls == 1
-    old = await plan(db_session, rack_service(SIDECAR_RACK_VERSION - 1), manager)
+    old = await plan(db_session, rack_service(SidecarVersion(1, 7)), manager)
     assert old.rack is None and old.flow is None
 
 

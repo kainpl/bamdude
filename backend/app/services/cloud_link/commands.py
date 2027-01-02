@@ -4,7 +4,9 @@ The uplink decides what leaves the farm; this module decides what the farm does
 when the portal talks back. The answer is deliberately tiny: prove the link is
 alive (``ping``), resend the full picture (``resync``), end the pairing
 (``revoke``), and push one camera frame to a URL the portal supplies
-(``camera_snapshot``). Nothing here moves a printer — the one command that
+(``camera_snapshot``), and open the farm from afar, change what may be done there
+and close it (``tunnel_open``, ``remote_rules``, ``tunnel_close``) – where a
+person at home has turned that on. Nothing here moves a printer — the one command that
 reaches hardware only *reads* a camera, and it does so on the client loop's
 time rather than the dispatcher's.
 
@@ -57,9 +59,11 @@ from backend.app.services.cloud_link.schemas import (
     new_frame_id,
 )
 from backend.app.services.cloud_link.store import write_audit
+from backend.app.services.remote_access.service import read_order, read_rules
 
 if TYPE_CHECKING:  # pragma: no cover — the dispatcher never touches the uplink at runtime
     from backend.app.services.cloud_link.uplink import Uplink
+    from backend.app.services.remote_access.service import RemoteAccess
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +74,9 @@ logger = logging.getLogger(__name__)
 #:
 #: A frozenset because the set is a fact about the release, not a collection
 #: anything mutates; it still compares equal to the plain set it is written as.
-ALLOWED_COMMANDS = frozenset({"ping", "resync", "revoke", "camera_snapshot"})
+ALLOWED_COMMANDS = frozenset(
+    {"ping", "resync", "revoke", "camera_snapshot", "tunnel_open", "remote_rules", "tunnel_close"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +134,13 @@ PER_CONNECTION_AUDIT_LIMIT = 5
 CAMERA_SNAPSHOT_KIND = "cmd:camera_snapshot"
 
 
+#: The kind of every row about the access from afar, and how many of them one
+#: connection may write: a portal changes the rules now and then, so there are
+#: more of them than of the refusals above.
+REMOTE_ACCESS_KIND = "cmd:remote_access"
+REMOTE_ACCESS_AUDIT_LIMIT = 20
+
+
 @dataclass
 class CameraAuditBudget:
     """The whole per-connection bound on ``cmd:camera_snapshot`` audit rows.
@@ -155,10 +168,12 @@ class CameraAuditBudget:
             already seen a failed statement refuses the next commit.
         limit: Rows per connection. Cleared by :meth:`reset` when a new
             connection starts.
+        kind: What the rows are about. The access from afar counts its own.
     """
 
     session_factory: async_sessionmaker[AsyncSession]
     limit: int = PER_CONNECTION_AUDIT_LIMIT
+    kind: str = CAMERA_SNAPSHOT_KIND
     #: Rows actually written on this connection.
     written: int = 0
     #: Outcomes that happened and went unrecorded. Logged once at disconnect —
@@ -171,12 +186,12 @@ class CameraAuditBudget:
         self.suppressed = 0
 
     async def write(self, summary: str, *, ok: bool) -> None:
-        """Record one camera-snapshot outcome, if this connection still may."""
+        """Record one outcome, if this connection still may."""
         if self.written >= self.limit:
             self.suppressed += 1
             return
         self.written += 1
-        await _write_row(self.session_factory, CAMERA_SNAPSHOT_KIND, summary, ok)
+        await _write_row(self.session_factory, self.kind, summary, ok)
 
 
 @dataclass
@@ -213,6 +228,9 @@ class CommandContext:
     session_factory: async_sessionmaker[AsyncSession]
     uplink: Uplink
     budget: InitVar[CameraAuditBudget | None] = None
+    #: The owner of the access from afar. ``None`` – this link has nothing to do with it, and refuses.
+    remote: RemoteAccess | None = None
+    remote_audit: CameraAuditBudget = field(init=False)
     _camera_audit: CameraAuditBudget = field(init=False)
     #: Cache slot for :mod:`~backend.app.services.cloud_link.remote_ops`'s own
     #: per-connection audit budget. Typed ``Any`` and left ``None`` here — not
@@ -227,6 +245,9 @@ class CommandContext:
 
     def __post_init__(self, budget: CameraAuditBudget | None) -> None:
         self._camera_audit = budget or CameraAuditBudget(session_factory=self.session_factory)
+        self.remote_audit = CameraAuditBudget(
+            session_factory=self.session_factory, limit=REMOTE_ACCESS_AUDIT_LIMIT, kind=REMOTE_ACCESS_KIND
+        )
 
     @property
     def camera_audit(self) -> CameraAuditBudget:
@@ -384,12 +405,53 @@ async def _camera_snapshot(cmd_frame: Cmd, ctx: CommandContext) -> tuple[CmdResu
     return CmdResultData(ok=True), PostAction("upload_snapshot", {"printer_id": printer_id, "upload_url": upload_url})
 
 
+async def _tunnel_open(cmd_frame: Cmd, ctx: CommandContext) -> tuple[CmdResultData, PostAction | None]:
+    """Open this farm from afar, if a person here has turned that on.
+
+    ``ok=True`` says that the order was taken: what becomes of it goes in ``tunnel_state``.
+
+    ⚠️ The arguments carry the key of the tunnel. Only the address is written down.
+    """
+    try:
+        order = read_order(cmd_frame.data.args)
+    except ValueError:
+        return await _remote_done(ctx, "open the farm", "bad_args")
+    refused = await ctx.remote.open(order) if ctx.remote is not None else "remote_off"
+    return await _remote_done(ctx, f"open the farm at {order.host}", refused)
+
+
+async def _remote_rules(cmd_frame: Cmd, ctx: CommandContext) -> tuple[CmdResultData, PostAction | None]:
+    """What may be done from afar, or for how long, has changed. The tunnel stays as it is."""
+    try:
+        rules = read_rules(cmd_frame.data.args)
+    except ValueError:
+        return await _remote_done(ctx, "change what may be done from afar", "bad_args")
+    refused = ctx.remote.take_rules(*rules) if ctx.remote is not None else "not_open"
+    return await _remote_done(ctx, "change what may be done from afar", refused)
+
+
+async def _tunnel_close(cmd_frame: Cmd, ctx: CommandContext) -> tuple[CmdResultData, PostAction | None]:
+    """Close the farm from afar. Closing what is closed is no error."""
+    if ctx.remote is not None:
+        ctx.remote.close(cmd_frame.data.args.get("reason"))
+    return await _remote_done(ctx, "close the farm from afar", None)
+
+
+async def _remote_done(ctx: CommandContext, asked: str, refused: str | None) -> tuple[CmdResultData, None]:
+    outcome = f"portal asked to {asked}" if refused is None else f"refused to {asked} – {refused}"
+    await ctx.remote_audit.write(outcome, ok=refused is None)
+    return CmdResultData(ok=refused is None, error=refused), None
+
+
 #: Name → handler. The keys ARE :data:`ALLOWED_COMMANDS`; a test pins that.
 _HANDLERS: dict[str, _Handler] = {
     "ping": _ping,
     "resync": _resync,
     "revoke": _revoke,
     "camera_snapshot": _camera_snapshot,
+    "tunnel_open": _tunnel_open,
+    "remote_rules": _remote_rules,
+    "tunnel_close": _tunnel_close,
 }
 
 

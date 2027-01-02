@@ -13,18 +13,7 @@ snapshot — lines, supplier, basis, performer, units — once (spec workshop-di
 
 from datetime import datetime
 
-from sqlalchemy import (
-    JSON,
-    CheckConstraint,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    LargeBinary,
-    String,
-    Text,
-    UniqueConstraint,
-)
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -84,22 +73,6 @@ class StockIssue(Base):
     order_external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     #: Σ quantity of the lines — stored so the list sorts and shows it without a join.
     units: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-
-
-class ParcelDocument(Base):
-    """Immutable document bytes. Place zero denotes a batch-wide document."""
-
-    __tablename__ = "parcel_documents"
-    __table_args__ = (UniqueConstraint("issue_id", "kind", "place", "version"), {"sqlite_autoincrement": True})
-    id: Mapped[int] = mapped_column(primary_key=True)
-    issue_id: Mapped[int] = mapped_column(ForeignKey("stock_issues.id", ondelete="CASCADE"))
-    kind: Mapped[str] = mapped_column(String(32))
-    place: Mapped[int] = mapped_column(Integer)
-    version: Mapped[int] = mapped_column(Integer)
-    waybill: Mapped[str] = mapped_column(String(WAYBILL_MAX))
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime)
-    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
 
 
 class StockIssueLine(Base):

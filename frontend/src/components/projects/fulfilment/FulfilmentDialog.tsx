@@ -327,8 +327,11 @@ function FulfilmentForm({
         ...(issuing && totals.issue && boxes.length ? { packing: { groups: boxes } } : {}),
       }),
     onSuccess: (result) => {
+      if (boxes.some(box => box.remember)) void qc.invalidateQueries({ queryKey: ['shipping-boxes'] });
       invalidateOrderViews(qc, { orderId: order.id });
-      if (result.booking?.needs_check) showToast(t('npBatch.check'));
+      if (result.booking?.waybill) showToast(t('npBatch.confirmed', { number: result.booking.waybill }));
+      else if (result.booking?.refused) showToast(t('npBatch.refused'));
+      else if (result.booking?.needs_check) showToast(t('npBatch.check'));
       onDone?.(result);
       if (result.issue_id != null && result.issue_code) {
         onIssued({
@@ -619,12 +622,7 @@ function FulfilmentForm({
                   person={recipient}
                   source={theirs.found}
                   suggestedContents={parcelContents(order.drukarmy_request_id, ship.block, ship.units, totals.issue, theirs.found)}
-                  confirm={compatible && !pending ? body => {
-                    if (!recipient.delivery_method?.trim()) {
-                      setRecipient({ ...recipient, delivery_method: t('npOrigin.nav') });
-                    }
-                    setBooking(body);
-                  } : undefined}
+                  confirm={compatible && !pending ? setBooking : undefined}
                 />
               )}
             </section>

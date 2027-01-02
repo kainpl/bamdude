@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "tunnel_state",
+  "id": "f-tunnel-state",
+  "ts": "2027-01-02T12:00:00Z",
+  "data": {
+    "state": "open",
+    "reason": null
+  }
+}

@@ -10,7 +10,7 @@ _TABLES = {"StockIssue", "StockIssueLine"}
 #: Columns of the note's snapshot and the waybill — assigned only by the writer.
 _COLUMNS = {"waybill", "supplier", "created_by_name", "order_code", "order_name", "units"}
 #: The write-off act keeps a snapshot with the same column names; it may assign them, never the tables.
-_SAME_COLUMNS = {APP / "services" / "stock_write_offs.py"}
+_SAME_COLUMNS = {APP / "services" / "stock_write_offs.py", APP / "services" / "np_booking.py"}
 
 
 def _writes(tree: ast.AST, *, columns: bool = True) -> list[int]:
