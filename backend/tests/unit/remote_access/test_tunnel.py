@@ -153,6 +153,19 @@ async def test_a_program_whose_end_is_not_proven_has_no_successor(stage, monkeyp
     assert not psutil.pid_exists(stage.starts[0]["pid"])
 
 
+async def test_one_that_ends_by_itself_and_cannot_be_proven_gone_says_so(stage, monkeypatch):
+    def unproven(self):
+        raise tunnel.PreviewError("unavailable")
+
+    real = tunnel.PreviewProcess.stop
+    monkeypatch.setattr(tunnel.PreviewProcess, "stop", unproven)
+    stage.acts("3")
+    await stage.program.start(KEY, 50123)
+    await until(lambda: stage.program.exit)
+    assert (stage.program.exit, stage.heard[-1]) == ("unproven", {"event": "ended", "exit": "unproven"})
+    monkeypatch.setattr(tunnel.PreviewProcess, "stop", real)
+
+
 def test_it_does_not_outlive_bamdude(tmp_path):
     (tmp_path / "acts").write_text("stay", "utf-8")
     owner = subprocess.Popen(

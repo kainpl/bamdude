@@ -1373,6 +1373,7 @@
   "Setup failed": "Не вдалося виконати початкове налаштування",
   "Setup has already been completed. An admin user already exists.": "Початкове налаштування вже завершено. Адміністратор уже існує.",
   "Sheet {} not found": "Аркуш {} не знайдено",
+  "Sign in at home first: BamDude makes no new account when it is opened from afar.": "Перший вхід має бути вдома: здалеку BamDude нових акаунтів не створює.",
   "Signing in to Bambu Cloud is required for {}": "Для {} потрібно увійти в Bambu Cloud",
   "SKU not found": "Артикул не знайдено",
   "Slice job not found or expired": "Завдання нарізки не знайдено або строк його дії минув",

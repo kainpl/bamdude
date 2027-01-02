@@ -74,7 +74,14 @@ from backend.app.core.credential_config import canonical_url, lock_credential_co
 from backend.app.core.database import take_write_lock
 from backend.app.core.oidc_env import env_bool
 from backend.app.core.permissions import Permission
+from backend.app.core.rate_limit import (
+    MAX_2FA_ATTEMPTS,  # noqa: F401 – named by its tests
+    check_rate_limit,
+    event_here,
+    record_failed_attempt,
+)
 from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import FIRST_SIGN_IN_AT_HOME
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, AuthRateLimitEvent, EventType, TokenType
 from backend.app.models.group import Group
 from backend.app.models.oidc_provider import OIDCProvider, UserOIDCLink, assign_group_mapping
@@ -130,7 +137,6 @@ pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 # ---------------------------------------------------------------------------
 # TTL / rate-limit constants
 # ---------------------------------------------------------------------------
-MAX_2FA_ATTEMPTS = 5
 MAX_LOGIN_ATTEMPTS = 10
 LOCKOUT_WINDOW = timedelta(minutes=15)
 MAX_EMAIL_OTP_SENDS = 3
@@ -283,61 +289,6 @@ async def peek_pre_auth_token(db: AsyncSession, token: str, challenge_id: str | 
 # ---------------------------------------------------------------------------
 # DB-backed rate-limiting helpers
 # ---------------------------------------------------------------------------
-async def check_rate_limit(
-    db: AsyncSession,
-    username: str,
-    event_type: str = EventType.TWO_FA_ATTEMPT,
-    max_attempts: int = MAX_2FA_ATTEMPTS,
-) -> None:
-    """Raise HTTP 429 if the user has exceeded the failed attempt limit.
-
-    The username is normalised to lower-case so case-variant attempts
-    (which all resolve to the same user) share the same rate-limit bucket.
-
-    L-2: Known TOCTOU — the SELECT (count) and the subsequent INSERT
-    (record_failed_attempt) are not atomic.  Two concurrent requests can both
-    read a count below the threshold and both proceed.  This is an inherent
-    trade-off of the event-log rate-limit pattern: fixing it would require
-    a serialising lock (SELECT FOR UPDATE on a dedicated counter row), which
-    adds contention and is not worth it for a soft rate-limit whose window is
-    already measured in minutes.  In practice the race window is microseconds
-    and the limit can be slightly exceeded only under precise concurrent timing.
-    """
-    username_key = username.lower()
-    now = utcnow()
-    cutoff = now - LOCKOUT_WINDOW
-    result = await db.execute(
-        select(AuthRateLimitEvent).where(
-            AuthRateLimitEvent.username == username_key,
-            AuthRateLimitEvent.event_type == event_type,
-            AuthRateLimitEvent.occurred_at > cutoff,
-        )
-    )
-    recent_count = len(result.scalars().all())
-    if recent_count >= max_attempts:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many failed attempts. Please try again later.",
-        )
-
-
-async def record_failed_attempt(db: AsyncSession, username: str, event_type: str = EventType.TWO_FA_ATTEMPT) -> None:
-    """Record a failed attempt for rate-limiting purposes."""
-    db.add(AuthRateLimitEvent(username=username.lower(), event_type=event_type))
-    await db.commit()
-
-
-async def clear_failed_attempts(db: AsyncSession, username: str, event_type: str = EventType.TWO_FA_ATTEMPT) -> None:
-    """Delete all recorded failed attempts for a user on successful verification."""
-    await db.execute(
-        delete(AuthRateLimitEvent).where(
-            AuthRateLimitEvent.username == username.lower(),
-            AuthRateLimitEvent.event_type == event_type,
-        )
-    )
-    await db.commit()
-
-
 async def check_email_otp_send_rate(db: AsyncSession, username: str) -> None:
     """Raise HTTP 429 if the user has requested too many OTP emails recently.
 
@@ -353,7 +304,7 @@ async def check_email_otp_send_rate(db: AsyncSession, username: str) -> None:
     result = await db.execute(
         select(AuthRateLimitEvent).where(
             AuthRateLimitEvent.username == username_key,
-            AuthRateLimitEvent.event_type == EventType.EMAIL_SEND,
+            AuthRateLimitEvent.event_type == event_here(EventType.EMAIL_SEND),
             AuthRateLimitEvent.occurred_at > cutoff,
         )
     )
@@ -371,7 +322,7 @@ async def record_email_otp_send(db: AsyncSession, username: str) -> None:
     Must be called *after* the email has been sent successfully so that failed
     sends do not consume a slot from the user's quota.
     """
-    db.add(AuthRateLimitEvent(username=username.lower(), event_type=EventType.EMAIL_SEND))
+    db.add(AuthRateLimitEvent(username=username.lower(), event_type=event_here(EventType.EMAIL_SEND)))
     await db.commit()
 
 
@@ -974,7 +925,7 @@ async def send_email_otp(request: Request, body: EmailOTPSendRequest, db: AsyncS
             expires_at=utcnow() + timedelta(minutes=UserOTPCode.OTP_TTL_MINUTES),
         )
     )
-    db.add(AuthRateLimitEvent(username=username, event_type=EventType.EMAIL_SEND, occurred_at=utcnow()))
+    db.add(AuthRateLimitEvent(username=username, event_type=event_here(EventType.EMAIL_SEND), occurred_at=utcnow()))
     fresh = await create_pre_auth_token(
         db,
         username,
@@ -1107,7 +1058,7 @@ async def verify_2fa(
     await db.execute(
         delete(AuthRateLimitEvent).where(
             AuthRateLimitEvent.username == username,
-            AuthRateLimitEvent.event_type == EventType.TWO_FA_ATTEMPT,
+            AuthRateLimitEvent.event_type == event_here(EventType.TWO_FA_ATTEMPT),
         )
     )
     if carried is not None:
@@ -1985,6 +1936,11 @@ async def oidc_callback(
                 email_user: User | None = None
                 if provider_email:
                     email_user = await get_user_by_email(db, provider_email)
+
+                would_link = email_user is not None and provider.auto_link_existing_accounts
+                if arrived_remote() and (would_link or provider.auto_create_users):
+                    # Accounts and their links are made at home alone: a provider may be one that lets anybody in.
+                    return await refusal(await policy_gate() or FIRST_SIGN_IN_AT_HOME)
 
                 if email_user and provider.auto_link_existing_accounts:
                     await guard_accounts(db, [capture_account(email_user)])

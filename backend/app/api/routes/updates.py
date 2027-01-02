@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from backend.app.core.auth import RequirePermission
 from backend.app.core.config import APP_VERSION, GITHUB_REPO, settings
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
+from backend.app.core.tasks import spawn_background_task
 from backend.app.models.settings import Settings
 from backend.app.models.user import User
 from backend.app.services import render_runtime_child
@@ -910,7 +911,6 @@ class ApplyUpdateRequest(BaseModel):
 
 @router.post("/apply")
 async def apply_update(
-    background_tasks: BackgroundTasks,
     body: ApplyUpdateRequest | None = None,
     db: AsyncSession = Depends(get_db),
     _: User | None = RequirePermission(Permission.UPDATES_APPLY),
@@ -992,8 +992,9 @@ async def apply_update(
             ),
         }
 
-    # Start update in background
-    background_tasks.add_task(_perform_update, target_ref)
+    # Never a job of the request (``BackgroundTasks``): asked for from afar, it would be broken off half-way
+    # the moment the access closes – new code beside old packages.
+    spawn_background_task(_perform_update(target_ref), name="update")
 
     _update_status = {
         "status": "downloading",

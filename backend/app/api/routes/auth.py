@@ -66,6 +66,7 @@ from backend.app.core.auth_runtime import auth_runtime
 from backend.app.core.oidc_env import env_bool
 from backend.app.core.permissions import DEFAULT_GROUPS
 from backend.app.core.remote_arrival import arrived_remote
+from backend.app.core.remote_gate import first_sign_in_at_home
 from backend.app.models.auth_ephemeral import AuthEphemeralToken, TokenType
 from backend.app.models.auth_session import AuthSession
 from backend.app.models.group import Group
@@ -616,6 +617,8 @@ async def login(
             elif not user:
                 if not ldap_config.auto_provision:
                     ldap_user = None
+                elif arrived_remote():
+                    raise first_sign_in_at_home()
                 else:
                     user = await _provision_ldap_user(db, ldap_user, ldap_config)
                     newly_provisioned = True

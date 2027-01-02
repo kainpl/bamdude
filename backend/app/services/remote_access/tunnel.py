@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # "refused": Cloudflare does not take the key any more, and a new one is needed. "misused": started in a way this
 # program does not know, and another start would not help. The other two may pass.
-TunnelExit = Literal["failed", "refused", "misused", "crashed"]
+TunnelExit = Literal["failed", "refused", "misused", "crashed", "unproven"]
 
 PAUSES = (1.0, 5.0, 30.0, 60.0)
 # After running this long, what ended it is another trouble than the last one: the pauses begin anew.
@@ -125,7 +125,7 @@ class TunnelProgram:
                 await self._end()
             except (SpawnUnproven, PreviewError) as exc:
                 self._lost = self._lost or isinstance(exc, SpawnUnproven)
-                self.ready, self.exit = 0, "crashed"
+                self.ready, self.exit = 0, "unproven"
                 logger.error("The tunnel program: its end could not be proven, so it is not started again")
                 self._on_event({"event": "ended", "exit": self.exit})
                 return

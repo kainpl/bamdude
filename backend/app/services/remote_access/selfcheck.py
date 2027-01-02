@@ -9,13 +9,13 @@ import hashlib
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Literal
 
 import httpx
 
 from backend.app.services.remote_access.entrance import PROBE
-from backend.app.services.remote_access.page import Page, without_carriage_returns
+from backend.app.services.remote_access.page import Page, page_on_disk, without_carriage_returns
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +72,14 @@ class SelfCheck:
         page: Page,
         online: Callable[[], bool],
         *,
+        page_on_disk: Callable[[], Awaitable[Page]] = page_on_disk,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         """``online`` says whether BamDude Cloud is reached: without it a silence is not the tunnel's."""
         self._address = f"https://{host}"
         self._page = page
         self._online = online
+        self._page_on_disk = page_on_disk
         self._transport = transport
         self._answers: dict[str, str] = {}
         self._files_read: float | None = None
@@ -110,19 +112,28 @@ class SelfCheck:
             return "not_arrived"
         if not secrets.compare_digest(said, expected.encode()):
             return "someone_else"
-        seen = await self._same(client, "/", "index.html")
+        seen = await self._is(client, self._page)
+        if seen == "page_differs":
+            # An update has put the next version's page on the disk and waits for the restart.
+            now = await self._page_on_disk()
+            if now.fingerprint != self._page.fingerprint:
+                seen = await self._is(client, now)
+        return seen
+
+    async def _is(self, client: httpx.AsyncClient, page: Page) -> Seen:
+        seen = await self._same(client, "/", page.files["index.html"])
         if seen == "fine" and (self._files_read is None or _now() - self._files_read >= FILES_EVERY):
-            for path in self._page.entry:
-                if (seen := await self._same(client, path, path[1:])) != "fine":
+            for path in page.entry:
+                if (seen := await self._same(client, path, page.files[path[1:]])) != "fine":
                     return seen
             self._files_read = _now()
         return seen
 
-    async def _same(self, client: httpx.AsyncClient, path: str, name: str) -> Seen:
+    async def _same(self, client: httpx.AsyncClient, path: str, digest: str) -> Seen:
         body = await self._get(client, path)
         if body is None:
             return "not_arrived"
-        same = hashlib.sha256(without_carriage_returns(body)).hexdigest() == self._page.files[name]
+        same = hashlib.sha256(without_carriage_returns(body)).hexdigest() == digest
         return "fine" if same else "page_differs"
 
     async def _get(self, client: httpx.AsyncClient, path: str) -> bytes | None:

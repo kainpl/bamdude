@@ -199,7 +199,11 @@ def _caller_can_view_printer_secrets(user: User | None) -> bool:
 def _addresses_called(config: dict) -> tuple[str | None, ...]:
     """Where BamDude itself calls for a printer, its camera and its lights: changed at home alone."""
     lights = config.get("wled_config") or {}
-    return (*(config.get(key) or None for key in sorted(CAMERA_SECRET_FIELDS)), lights.get("base_url") or None)
+    return (
+        config.get("ip_address") or None,  # it is given the access code there
+        *(config.get(key) or None for key in sorted(CAMERA_SECRET_FIELDS)),
+        lights.get("base_url") or None,
+    )
 
 
 def _serialize_printer(printer: Printer, *, include_secret: bool):
@@ -720,7 +724,7 @@ async def update_printer(
     for key in CAMERA_SECRET_FIELDS & (update_data.keys() | (camera_actions or {}).keys()):
         update_data[key] = resolved_camera.get(key)
     if arrived_remote():
-        stored = {key: getattr(printer, key) for key in (*CAMERA_SECRET_FIELDS, "wled_config")}
+        stored = {key: getattr(printer, key) for key in (*CAMERA_SECRET_FIELDS, "ip_address", "wled_config")}
         if _addresses_called({**stored, **update_data}) != _addresses_called(stored):
             raise refused_from_afar()
     if "tag_ids" in update_data:

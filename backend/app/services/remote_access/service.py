@@ -306,8 +306,11 @@ class RemoteAccess:
         if self._off is not None or self._order is None or not rules.current.open_now():
             await self._down_or_trouble()
             return
+        if self._program.exit == "unproven":
+            await self._down_or_trouble()  # no entrance without a program; the proof is asked for anew
         try:
-            await self._up(self._order)
+            if self._program.exit != "unproven":
+                await self._up(self._order)
         except PreviewError:
             self._stuck()
         await self._tell()

@@ -58,7 +58,12 @@ async def own_page() -> Page:
     """This farm's, read once: another page comes with another version, and a restart."""
     global _own
     if _own is None:
-        from backend.app.core.config import settings
-
-        _own = await asyncio.to_thread(read_page, settings.static_dir)
+        _own = await page_on_disk()
     return _own
+
+
+async def page_on_disk() -> Page:
+    """What ``/`` gives now: after an update, and until the restart, it is the page of the next version."""
+    from backend.app.core.config import settings
+
+    return await asyncio.to_thread(read_page, settings.static_dir)

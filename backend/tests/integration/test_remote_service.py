@@ -352,6 +352,18 @@ class TestTheKeyAndTheProgram:
                     writer.close()
                     await asyncio.sleep(0.02)
 
+    async def test_one_that_ended_by_itself_unproven_closes_the_entrance_and_says_what_helps(self, farm, monkeypatch):
+        monkeypatch.setattr(service, "LOOK_SECONDS", 0.1)
+        await farm.open()
+        farm.program.stuck = True
+        farm.program.end("unproven")
+        await farm.comes("unreachable", "stuck")
+        await until(lambda: farm.access._entrance is None)
+        assert len(farm.program.starts) == 1
+        farm.program.stuck = False  # it has gone after all, and that is proven now
+        await farm.comes("open")
+        assert len(farm.program.starts) == 2
+
 
 class TestTheProgramItself:
     """The real owner of the program, with a stand-in only for what it starts."""

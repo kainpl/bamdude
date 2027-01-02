@@ -63,12 +63,17 @@ def test_what_follows(history, verdict):
 class Outside:
     """What answers at the farm's address, seen from the internet."""
 
-    def __init__(self, *, online: bool = True) -> None:
+    def __init__(self, *, online: bool = True, on_disk: Page = PAGE) -> None:
         self.asked: list[str] = []
         self.files = {"/": INDEX, "/assets/index-aaaaaaaa.js": SCRIPT}
         self.headers: dict[str, str] = {}
         self.probe = None
-        self.check = SelfCheck(HOST, PAGE, lambda: online, transport=httpx.MockTransport(self.answer))
+
+        async def now() -> Page:
+            return on_disk
+
+        transport = httpx.MockTransport(self.answer)
+        self.check = SelfCheck(HOST, PAGE, lambda: online, page_on_disk=now, transport=transport)
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         assert (request.url.scheme, request.url.host) == ("https", HOST)
@@ -145,6 +150,26 @@ async def test_without_the_internet_nothing_is_wrong_with_the_tunnel():
 async def test_another_page_at_the_farms_address():
     outside = Outside()
     outside.files["/"] = INDEX + b"<script src=//elsewhere></script>"
+    assert await outside.check.run_once() == "page_differs"
+
+
+async def test_a_page_replaced_by_an_update_before_the_restart_is_the_farms_own():
+    index, script = b"<html>new</html>", b"let newer;\n"
+    new = Page(
+        MappingProxyType(
+            {
+                "index.html": hashlib.sha256(index).hexdigest(),
+                "assets/index-bbbbbbbb.js": hashlib.sha256(script).hexdigest(),
+            }
+        ),
+        "another fingerprint",
+        ("/assets/index-bbbbbbbb.js",),
+    )
+    outside = Outside(on_disk=new)
+    assert await outside.check.run_once() == "fine"  # the cloud still gives the page of the version that runs
+    outside.files = {"/": index, "/assets/index-bbbbbbbb.js": script}
+    assert await outside.check.run_once() == "fine"
+    outside.files["/"] = index + b"<script src=//elsewhere></script>"
     assert await outside.check.run_once() == "page_differs"
 
 

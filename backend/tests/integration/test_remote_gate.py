@@ -159,7 +159,7 @@ async def test_a_printers_camera_and_lights_are_not_pointed_elsewhere_from_afar(
     everything(remote_rules)
     lights = {"enabled": True, "base_url": "http://192.168.1.60"}
     printer = await printer_factory(external_camera_url="rtsp://192.168.1.50/live", external_camera_enabled=True)
-    printer_id = printer.id
+    printer_id, address = printer.id, printer.ip_address
     await set_publish_set(db_session, [printer_id])
     path = f"{API}/printers/{printer_id}"
     saved = await async_client.patch(path, json={"wled_config": lights})
@@ -168,6 +168,8 @@ async def test_a_printers_camera_and_lights_are_not_pointed_elsewhere_from_afar(
 
     assert (await afar.patch(path, json={"name": "Renamed from afar"})).status_code == 200
     for change in (
+        {"ip_address": "203.0.113.5"},  # BamDude signs in there with the printer's access code
+        {"ip_address": "203.0.113.5", "access_code": "12345678"},
         {"external_camera_url": "rtsp://203.0.113.5/x"},
         {"external_camera_snapshot_url": "http://203.0.113.5/x.jpg"},
         {"secret_actions": {"external_camera_url": "clear"}, "external_camera_enabled": False},
@@ -178,7 +180,8 @@ async def test_a_printers_camera_and_lights_are_not_pointed_elsewhere_from_afar(
         assert refused(response), (change, response.text)
     # A form that sends back what it was given changes nothing; which light means what is not an address.
     lights["presets"]["printing"] = 3
-    assert (await afar.patch(path, json={"name": "Kept", "wled_config": lights})).status_code == 200
+    kept = {"name": "Kept", "wled_config": lights, "ip_address": address}
+    assert (await afar.patch(path, json=kept)).status_code == 200
 
     db_session.expire_all()
     row = await db_session.get(Printer, printer_id)

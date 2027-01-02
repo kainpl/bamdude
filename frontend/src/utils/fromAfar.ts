@@ -5,8 +5,9 @@
  */
 import { useSyncExternalStore } from 'react';
 
-/** From afar a camera shows pictures this often, and never live video. */
-export const REMOTE_PICTURE_MS = 3000;
+/** From afar a camera shows pictures this often, and never live video. The farm keeps one picture for five
+ *  seconds (`_SNAPSHOT_CACHE_TTL_SECONDS`): asked sooner, it gives the same one again. */
+export const REMOTE_PICTURE_MS = 6000;
 
 let fromAfar = false;
 const listeners = new Set<() => void>();

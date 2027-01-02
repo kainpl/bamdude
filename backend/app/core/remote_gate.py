@@ -60,10 +60,24 @@ def route_open(route, method: str, limits: RemoteLimits) -> bool:
     return all(asks.met_by(limits) for asks in asked)
 
 
+FIRST_SIGN_IN_AT_HOME = "first_sign_in_at_home"
+
+
 def refused_from_afar() -> HTTPException:
     return HTTPException(
         status.HTTP_403_FORBIDDEN,
         {"error": "remote_not_allowed", "message": "This is not available when BamDude is opened from afar."},
+    )
+
+
+def first_sign_in_at_home() -> HTTPException:
+    """Somebody a directory or a provider knows and this farm does not: an account is made at home alone."""
+    return HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        {
+            "error": FIRST_SIGN_IN_AT_HOME,
+            "message": "Sign in at home first: BamDude makes no new account when it is opened from afar.",
+        },
     )
 
 

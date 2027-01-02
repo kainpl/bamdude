@@ -10382,6 +10382,7 @@ export function EditPrinterModal({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const fromAfar = useFromAfar();
   const [form, setForm] = useState({
     name: printer.name,
     ip_address: printer.ip_address,
@@ -10527,8 +10528,9 @@ export function EditPrinterModal({
                   {...NO_AUTOFILL}
                   type="text"
                   required
+                  disabled={fromAfar}
                   pattern="(\d{1,3}(\.\d{1,3}){3}|[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*)"
-                  className="w-full px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none"
+                  className="w-full px-3 py-1.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white focus:border-bambu-green focus:outline-none disabled:text-bambu-gray disabled:cursor-not-allowed"
                   value={form.ip_address}
                   onChange={(e) => {
                     preflight.reset();
@@ -10536,6 +10538,7 @@ export function EditPrinterModal({
                   }}
                   placeholder="192.168.1.100 or printer.local"
                 />
+                {fromAfar && <p className="text-xs text-bambu-gray mt-1">{t('remote.printerAddress')}</p>}
               </div>
               <div>
                 <label className="block text-sm text-bambu-gray mb-1">{t('printers.serialNumber')}</label>

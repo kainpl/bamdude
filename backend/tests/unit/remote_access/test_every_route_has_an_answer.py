@@ -4,7 +4,8 @@ import re
 import typing
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Form as FormField
+from fastapi.params import Form
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from pydantic import BaseModel
 
@@ -109,8 +110,7 @@ WORD = re.compile(
 
 # Every field so named on a route that may be opened from afar, and why it may be sent.
 SENDABLE = {
-    # A printer is moved with the group «printers»; its camera and its lights are not (below).
-    "PrinterUpdate.ip_address",
+    # Written, never read back; where BamDude signs in with it is changed at home (below).
     "PrinterUpdate.access_code",
     # What is typed to sign in.
     "LoginRequest.password",
@@ -162,7 +162,13 @@ SENDABLE = {
 # On such a route too, and refused by the route itself from afar: ``test_remote_gate.py`` sends each of them.
 REFUSED_BY_THE_ROUTE = {
     "PrinterCreate": {"external_camera_url", "external_camera_snapshot_url", "secret_actions", "base_url"},
-    "PrinterUpdate": {"external_camera_url", "external_camera_snapshot_url", "secret_actions", "base_url"},
+    "PrinterUpdate": {
+        "ip_address",
+        "external_camera_url",
+        "external_camera_snapshot_url",
+        "secret_actions",
+        "base_url",
+    },
     "AppSettingsUpdate": None,  # ADMIN_SETTING_FIELDS, whole
 }
 
@@ -179,9 +185,93 @@ def _models(annotation, found):
 
 
 def _bodies(dependant):
-    yield from dependant.body_params
+    return _params(dependant, "body_params")
+
+
+def _params(dependant, kind):
+    yield from getattr(dependant, kind)
     for inner in dependant.dependencies:
-        yield from _bodies(inner)
+        yield from _params(inner, kind)
+
+
+# What the address of a request or a form may name so. ``token`` anywhere is the short-lived one of a picture, the
+# camera or a download: whoever shows it is checked.
+ASKABLE = {
+    # Compared with the saved one, never called.
+    "GET /api/v1/settings/spoolman/address-change-preview: url",
+    # Only from the picture servers of MakerWorld, by a list in the code.
+    "GET /api/v1/makerworld/thumbnail: url",
+    # A file on the printer, within its own storage.
+    "DELETE /api/v1/printers/{printer_id}/files: path",
+    "GET /api/v1/printers/{printer_id}/files: path",
+    "GET /api/v1/printers/{printer_id}/files/download: path",
+    "GET /api/v1/printers/{printer_id}/files/gcode: path",
+    "GET /api/v1/printers/{printer_id}/files/plates: path",
+}
+# A body that says nothing of what is in it: read by hand, no address and no secret.
+WITHOUT_A_MODEL = {
+    "PATCH /api/v1/archives/{archive_id}/project-page",
+    "POST /api/v1/archives/{archive_id}/geometry-preview",
+    "POST /api/v1/archives/{archive_id}/slice",
+    "POST /api/v1/archives/{archive_id}/slice-mixes",
+    "POST /api/v1/archives/{archive_id}/slice-plan",
+    "POST /api/v1/inventory/spools/reset-consumed-counter-bulk",
+    "POST /api/v1/library/files/{file_id}/geometry-preview",
+    "POST /api/v1/library/files/{file_id}/slice",
+    "POST /api/v1/library/files/{file_id}/slice-mixes",
+    "POST /api/v1/library/files/{file_id}/slice-plan",
+    "POST /api/v1/printers/{printer_id}/files/download-zip",
+    "POST /api/v1/printers/{printer_id}/files/import-to-library",
+    "POST /api/v1/spoolman/inventory/spools/reset-consumed-counter-bulk",
+}
+
+
+def _beside_the_models(routes):
+    """Of every route that may be opened: addresses and secrets in the query or a form, and bodies without a model."""
+    named, loose = set(), set()
+    for method, route in routes:
+        if not isinstance(route, APIRoute) or not route_open(route, method, EVERYTHING):
+            continue
+        where = f"{method} {route.path}"
+        forms = [param for param in _bodies(route.dependant) if isinstance(param.field_info, Form)]
+        for param in [*_params(route.dependant, "query_params"), *forms]:
+            if param.alias != "token" and WORD.search(param.alias):
+                named.add(f"{where}: {param.alias}")
+        if any(_says_nothing(param.field_info.annotation) for param in _bodies(route.dependant)):
+            loose.add(where)
+    return named, loose
+
+
+def _says_nothing(annotation) -> bool:
+    parts = typing.get_args(annotation)
+    if annotation in (dict, typing.Any) or typing.get_origin(annotation) is dict:
+        return True
+    return any(_says_nothing(part) for part in parts)
+
+
+def test_an_address_in_the_query_a_form_or_a_body_without_a_model_is_thought_of_too():
+    assert _beside_the_models(API_ROUTES) == (ASKABLE, WITHOUT_A_MODEL)
+
+
+def test_one_added_there_is_seen():
+    made = FastAPI()
+
+    @made.get("/api/v1/printers/{printer_id}/camera/status")
+    async def status(stream_url: str | None = None, _=RequirePermission(Permission.PRINTERS_READ)): ...
+
+    @made.post("/api/v1/printers/{printer_id}/jog")
+    async def form(server_host: str = FormField(""), _=RequirePermission(Permission.PRINTERS_CONTROL)): ...
+
+    @made.post("/api/v1/macros/{macro_id}/execute")
+    async def body(what: dict[str, str], _=RequirePermission(Permission.PRINTERS_CONTROL)): ...
+
+    assert _beside_the_models(list(routes_of(made))) == (
+        {
+            "GET /api/v1/printers/{printer_id}/camera/status: stream_url",
+            "POST /api/v1/printers/{printer_id}/jog: server_host",
+        },
+        {"POST /api/v1/macros/{macro_id}/execute"},
+    )
 
 
 def test_every_address_and_secret_a_request_may_carry_is_thought_of():

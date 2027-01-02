@@ -285,6 +285,41 @@ async def test_what_does_not_end_is_stopped_within_five_seconds(caplog):
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
 
 
+async def test_an_update_begun_from_afar_goes_on_when_the_access_closes(
+    async_client,
+    db_session,
+    monkeypatch,
+    remote_rules,  # noqa: F811
+):
+    from backend.app.api.routes import updates
+    from backend.app.main import app
+
+    done = []
+
+    async def perform(ref):
+        done.append("code replaced")
+        await asyncio.sleep(4)
+        done.append("packages installed")
+
+    monkeypatch.setattr(updates, "_update_status", dict(updates._update_status))
+    monkeypatch.setattr(updates, "_is_docker_environment", lambda: False)
+    monkeypatch.setattr(updates, "_perform_update", perform)
+    person = (await db_session.execute(select(User).where(User.username == "test_admin"))).scalar_one()
+    session = await sign_in(db_session, person, remote=True)
+    remote_rules.take({"update": "full"}, None, None)
+    async with opened(app) as (entrance, client):
+        answer = await client.post(
+            "/api/v1/updates/apply",
+            json={"tag_name": "v9.9.9"},
+            headers={"Authorization": f"Bearer {session.access_token}"},
+        )
+        assert answer.json()["success"] is True, answer.text
+        await entrance.close()
+    async with asyncio.timeout(10):
+        while len(done) < 2:
+            await asyncio.sleep(0.05)
+
+
 async def test_the_entrance_is_one_port_of_this_computer_alone_and_goes_with_it():
     before = listening()
     handlers = signal.getsignal(signal.SIGINT)

@@ -46,14 +46,14 @@ const at = (address: string, path: string, page: React.ReactElement) => {
   return render(<Routes><Route path={path} element={page} /></Routes>);
 };
 
-it('the camera page shows a picture every three seconds', async () => {
+it('the camera page shows a picture every six seconds', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   at('/camera/1', '/camera/:printerId', <CameraPage />);
   await waitFor(() => expect(pictures).toBe(1));
-  expect(await screen.findByText('From afar – a picture every 3 s')).toBeInTheDocument();
+  expect(await screen.findByText('From afar – a picture every 6 s')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Live' })).toBeNull();
   expect(screen.queryByText(/Capturing|Connecting/)).toBeNull();
-  await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(6100); });
   await waitFor(() => expect(pictures).toBe(2));
   expect(streams.records).toEqual([]);
 });
@@ -62,7 +62,7 @@ it('so does the floating window', async () => {
   setFromAfar(true);
   render(<EmbeddedCameraViewer source={printerSource(1)} name="X1 Carbon" onClose={() => {}} />);
   await waitFor(() => expect(pictures).toBe(1));
-  expect(screen.getByText('From afar – a picture every 3 s')).toBeInTheDocument();
+  expect(screen.getByText('From afar – a picture every 6 s')).toBeInTheDocument();
   expect(streams.records).toEqual([]);
 });
 
