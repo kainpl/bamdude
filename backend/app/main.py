@@ -128,6 +128,7 @@ from backend.app.api.routes.support import init_debug_logging
 from backend.app.core import process_gc, process_resources, query_timing
 from backend.app.core.config import APP_VERSION, settings as app_settings
 from backend.app.core.database import async_session, engine, init_db
+from backend.app.core.page_headers import page_headers
 from backend.app.core.remote_gate import remote_gate
 from backend.app.core.tasks import spawn_background_task
 from backend.app.core.websocket import ws_manager
@@ -16016,24 +16017,8 @@ async def security_headers_middleware(request, call_next):
     Registered AFTER auth_middleware so it runs OUTERMOST — meaning it also
     patches the early JSONResponse returns auth_middleware uses for 401/503.
 
-    CSP notes:
-    - ``script-src 'self'``: hard XSS-exfiltration guard. Inline scripts are
-      not allowed; the SW registration script lives at ``/sw-register.js``
-      (see ``serve_sw_register`` below) so the strict directive holds.
-    - ``style-src 'unsafe-inline'``: React + several UI libs inject inline
-      styles at runtime; we cannot drop this without rewriting them.
-    - ``connect-src 'self' ws: wss:``: API + the same-origin /api/v1/ws
-      WebSocket. ``ws:``/``wss:`` is permissive on protocol but not host —
-      Safari historically does not accept ``'self'`` for WebSockets, hence
-      the explicit scheme allow.
-    - ``img-src``/``media-src`` accept ``data:``/``blob:`` for base64
-      thumbnails and Blob-URL timelapse previews.
-    - ``frame-src 'self' http: https:``: BamDude embeds Spoolman via
-      reverse-proxy (same origin) and arbitrary external links from the
-      sidebar. ``http:`` is allowed because self-hosted Spoolman typically
-      runs on plain HTTP on a LAN address (upstream #1054). ``frame-ancestors``
-      below still blocks BamDude being framed cross-origin (default ``'none'``)
-      — that's the clickjacking defense that actually matters.
+    The page's own are in ``core/page_headers.py``, which BamDude Cloud serves its copy of the page with.
+
     - ``frame-ancestors``: by default ``'none'`` — nobody may embed BamDude.
       This is the modern equivalent of ``X-Frame-Options: DENY``. Operators
       can opt into trusted-origin embedding (e.g. HA Webpage panel) via the
@@ -16052,10 +16037,6 @@ async def security_headers_middleware(request, call_next):
     # https://developers.cloudflare.com/cloudflare-challenges/challenge-types/javascript-detections/#if-you-have-a-content-security-policy-csp
     csp_nonce = secrets.token_urlsafe(16)
     response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    if not _TRUSTED_FRAME_ORIGINS:
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     # ⚠️ The streaming overlay is embedded SAME-ORIGIN by the URL builder's
     # preview in Settings. Every SPA route otherwise sends
     # ``frame-ancestors 'none'``, which is stricter than the SAMEORIGIN in
@@ -16071,6 +16052,14 @@ async def security_headers_middleware(request, call_next):
     # ``TRUSTED_FRAME_ORIGINS`` is for, and ``_frame_ancestors`` already folds
     # that allowlist in. Every other path keeps ``'none'``.
     embeddable_same_origin = request.url.path.startswith("/overlay/")
+    response.headers.update(
+        page_headers(
+            nonce=csp_nonce,
+            frame_ancestors=_frame_ancestors("'self'" if embeddable_same_origin else "'none'"),
+            trusted_frames=bool(_TRUSTED_FRAME_ORIGINS),
+            https=request.url.scheme == "https",
+        )
+    )
 
     if request.url.path in ("/docs", "/redoc", "/docs/oauth2-redirect"):
         # FastAPI's built-in Swagger UI / ReDoc pages load assets from
@@ -16087,21 +16076,6 @@ async def security_headers_middleware(request, call_next):
             "object-src 'none'; "
             "base-uri 'self'; " + _frame_ancestors("'none'")
         )
-    else:
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            f"script-src 'self' 'nonce-{csp_nonce}'; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; "
-            "media-src 'self' blob:; "
-            "connect-src 'self' ws: wss:; "
-            "font-src 'self' data:; "
-            "object-src 'none'; "
-            "base-uri 'self'; "
-            "frame-src 'self' http: https:; " + _frame_ancestors("'self'" if embeddable_same_origin else "'none'")
-        )
-    if request.url.scheme == "https":
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
 

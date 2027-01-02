@@ -13,6 +13,7 @@ Gap 8: challenge_id cookie binding untested
 from __future__ import annotations
 
 import base64
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
+from backend.app.core.page_headers import page_headers
 from backend.app.models.auth_ephemeral import AuthEphemeralToken
 from backend.app.models.user import User
 
@@ -749,6 +751,27 @@ class TestSecurityHeaders:
         assert "script-src 'self'" in csp
         assert "frame-ancestors 'none'" in csp
         assert "object-src 'none'" in csp
+
+    @pytest.mark.asyncio
+    @pytest.mark.integration
+    async def test_the_copy_of_the_page_in_the_cloud_has_the_farms_own_headers(self, async_client: AsyncClient):
+        """BamDude Cloud serves the page with what ``scripts/page_fingerprint.py`` prints: a header added to the
+        farm's answers anywhere else would be missing there."""
+        resp = await async_client.get("https://test/manifest.json")
+        about_this_answer = {
+            "accept-ranges",
+            "cache-control",
+            "content-length",
+            "content-type",
+            "etag",
+            "last-modified",
+            "server-timing",
+            "x-trace-id",
+        }
+        farm = {name: value for name, value in resp.headers.items() if name not in about_this_answer}
+        farm["content-security-policy"] = re.sub(r" 'nonce-[^']+'", "", farm["content-security-policy"])
+        copy = page_headers(nonce=None, frame_ancestors="frame-ancestors 'none';")
+        assert farm == {name.lower(): value for name, value in copy.items()}
 
     @pytest.mark.asyncio
     @pytest.mark.integration

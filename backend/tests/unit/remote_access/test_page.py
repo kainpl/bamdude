@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.app.core.page_headers import page_headers
 from backend.app.services.remote_access.page import read_page
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -78,7 +79,10 @@ def test_the_script_says_what_the_farm_says(static):
         [sys.executable, ROOT / "scripts" / "page_fingerprint.py", folder], capture_output=True, text=True, check=True
     )
     page = read_page(folder)
-    assert json.loads(said.stdout) == {"fingerprint": page.fingerprint, "files": dict(page.files)}
+    told = json.loads(said.stdout)
+    headers = told.pop("headers")
+    assert told == {"fingerprint": page.fingerprint, "files": dict(page.files)}
+    assert headers == page_headers(nonce=None, frame_ancestors="frame-ancestors 'none';")
 
 
 def test_the_page_of_this_checkout():

@@ -104,4 +104,6 @@ Guard: `backend/tests/unit/services/test_worker_group_has_every_broker_consumer.
 
 ## CSP + security headers
 
-`security_headers_middleware` registered AFTER `auth_middleware` so it wraps 401/503. `script-src 'self'`; `connect-src 'self' ws: wss:`; `frame-src 'self' http: https:` (Spoolman and external links are embedded, also over plain http on a LAN); `frame-ancestors 'none'`. HSTS on HTTPS. `/sw-register.js` served by `serve_sw_register()` so strict `script-src 'self'` holds.
+`security_headers_middleware` registered AFTER `auth_middleware` so it wraps 401/503. `script-src 'self'`; `connect-src 'self' ws: wss:`; `frame-src 'self' http: https:` (Spoolman and external links are embedded, also over plain http on a LAN); `frame-ancestors 'none'`. HSTS on HTTPS. What the page is served with is written in `core/page_headers.py` alone: `scripts/page_fingerprint.py` prints it for the copy of the page in BamDude Cloud, so a header added in the middleware itself would be missing there. `/sw-register.js` served by `serve_sw_register()` so strict `script-src 'self'` holds.
+
+Guard: `tests/integration/test_security.py::TestSecurityHeaders`.
